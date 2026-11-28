@@ -1,3 +1,3 @@
 <template>
-  <h1>TODO</h1>
+  <h1 class="font-bold text-5xl">TODO</h1>
 </template>
