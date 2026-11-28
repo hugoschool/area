@@ -1,8 +1,15 @@
 <script setup lang="ts">
-import { ref } from 'vue'
+import { onMounted, ref } from 'vue'
 
 const todoInput = ref('')
 const todos = ref<string[]>([])
+const ip = ref('')
+
+onMounted(() => {
+  fetch('https://httpbin.org/anything')
+    .then((res) => res.json())
+    .then((data) => (ip.value = data.origin))
+})
 
 function addTodo() {
   todos.value.push(todoInput.value)
@@ -39,4 +46,8 @@ function removeTodo(index: number) {
     />
     <button class="border-2 px-2" @click="addTodo">Add</button>
   </div>
+
+  <footer>
+    <h4>IP: {{ ip }}</h4>
+  </footer>
 </template>
