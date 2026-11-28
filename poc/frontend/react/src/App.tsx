@@ -1,8 +1,15 @@
-import { useState } from 'react'
+import { useState, useEffect } from 'react'
 
 function App() {
   const [todoInput, setTodoInput] = useState('')
   const [todos, setTodos] = useState<string[]>([])
+  const [ip, setIp] = useState('')
+
+  useEffect(() => {
+    fetch('https://httpbin.org/anything')
+      .then((res) => res.json())
+      .then((data) => setIp(data.origin))
+  }, [])
 
   function addTodo() {
     setTodos([...todos, todoInput])
@@ -42,6 +49,10 @@ function App() {
         />
         <button className="border-2 px-2" onClick={addTodo}>Add</button>
       </div>
+
+      <footer>
+        <h4>IP: {ip}</h4>
+      </footer>
     </>
   )
 }
