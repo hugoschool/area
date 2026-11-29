@@ -7,7 +7,7 @@ def main():
     except IndexError as e:
         print(e, file=stderr)
     for i in range(nb_users):
-        print(f"INSERT INTO app.users (name) VALUES (\'user{i}\');", file=stderr)
+        print(f"INSERT INTO app.users (name) VALUES (\'user{i}\');")
 
 if __name__ == "__main__":
     main()

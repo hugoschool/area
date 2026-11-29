@@ -1,0 +1,2 @@
+ALTER TABLE IF EXISTS app.users ADD description VARCHAR(4096);
+ALTER TABLE IF EXISTS app.posts ADD nb_likes INT DEFAULT 0;
