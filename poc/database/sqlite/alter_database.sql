@@ -1,0 +1,2 @@
+ALTER TABLE users ADD description VARCHAR(4096) DEFAULT '';
+ALTER TABLE posts ADD nb_likes INT DEFAULT 0;
