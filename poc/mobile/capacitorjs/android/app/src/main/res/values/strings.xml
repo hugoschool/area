@@ -1,0 +1,7 @@
+<?xml version='1.0' encoding='utf-8'?>
+<resources>
+    <string name="app_name">capacitorjs</string>
+    <string name="title_activity_main">capacitorjs</string>
+    <string name="package_name">com.area.poc.capacitorjs</string>
+    <string name="custom_url_scheme">com.area.poc.capacitorjs</string>
+</resources>
