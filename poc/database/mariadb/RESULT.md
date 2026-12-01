@@ -14,7 +14,7 @@ MariaDB is a relational database management system that uses SQL as its query la
 
 ### Docker setup
 
-Setting it up using docker was pretty unintuitive when compared to postgresql. The init.sql file needed changes compared to the one used for postgres. Moreover, the docker needs the [.my.cnf](/.my.cnf) or else it will ask for a password.  
+Setting it up using docker was pretty unintuitive when compared to postgresql. The init.sql file needed changes compared to the one used for postgres. Moreover, the docker needs the [.my.cnf](/.my.cnf) or else it will ask for a password.
 
 The docker commands make it easy to test the database as well (refer to [commands.md](/commands.md))
 
@@ -26,7 +26,9 @@ Altering the database is pretty simple, the [alter_database](\alter_database.sql
 
 ### Backup
 
-To make a backup, use mariadb-dump to store the whole database state in a .sql file. The pg_restore utility allows the use of a dump file to restore the db to its previous state. Since the dump is a .sql file, it is possible to directly cat the file into mariadb (Cf [commands.md](/commands.md))
+To make a backup, use mariadb-dump to store the whole database state in a .sql file.
+The mariadb-backup utility with certain flags (--copy-back) allows the use of a dump file to restore the db to its previous state.
+Since the dump is a .sql file, it is possible to directly cat the file into mariadb (Cf [commands.md](/commands.md))
 
 ## Robustness
 
@@ -35,4 +37,4 @@ I saw no performance issue while working with mariadb.
 
 ## Conclusion
 
-I found setting up mariadb pretty unintuitive and had quite a few issues while doing so. Its requirements to set a password, and the fact it doesn't use the same queries as postgres cost me a lot of time and confusion. 
+I found setting up mariadb pretty unintuitive and had quite a few issues while doing so. Its requirements to set a password, and the fact it doesn't use the same queries as postgres cost me a lot of time and confusion.
