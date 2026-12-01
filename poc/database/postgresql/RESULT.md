@@ -31,7 +31,7 @@ To make a backup, use pg_dump to store the whole database state in a .sql file. 
 
 ## Robustness
 
-Locally, it takes me 4s to add 1000 users and 26s to add 10000 posts, one by one. `SELECT *` is instant.
+Locally, it takes me 1.9s to add 1000 users and 20.7s to add 10000 posts, one by one. `SELECT *` is instant.
 I saw no performance issue while working with postgres.
 
 ## Conclusion
