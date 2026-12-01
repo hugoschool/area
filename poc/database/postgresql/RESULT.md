@@ -27,13 +27,13 @@ Altering the database is pretty simple, the [alter_database](\alter_database.sql
 
 ### Backup
 
-To make a backup, use pg_dump to store the whole database state in a .sql file. Pretty easy of use
+To make a backup, use pg_dump to store the whole database state in a .sql file. The pg_restore utility allows the use of a dump file to restore the db to its previous state. Since the dump is a .sql file, it is possible to directly cat the file into psql (Cf [commands.md](/commands.md))
 
 ## Robustness
 
 Locally, it takes me 4s to add 1000 users and 26s to add 10000 posts, one by one. `SELECT *` is instant.
 I saw no performance issue while working with postgres.
 
-## Conclusion (as you wish)
+## Conclusion
 
 Overall, postgresql is a pretty intuitive db to use and we clearly won't have performance issues using it. It is to consider for the final version of the AREA
