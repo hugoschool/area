@@ -1,14 +1,32 @@
 package main
 
 import (
+	"net/http"
+
 	"github.com/gin-gonic/gin"
+	swaggerFiles "github.com/swaggo/files"
+	ginSwagger "github.com/swaggo/gin-swagger"
+
+	_ "github.com/hugoschool/area/backend/docs"
+
 	"github.com/hugoschool/area/backend/routes"
 )
 
+// @title AREA API
+// @version 1.0
+// @description AREA backend API
+// @BasePath /
 func main() {
 	router := gin.Default()
 
+	swaggerHandler := ginSwagger.WrapHandler(swaggerFiles.Handler)
+
 	router.GET("/ping", routes.PingHandler)
+
+	router.GET("/docs", func(c *gin.Context) {
+		c.Redirect(http.StatusMovedPermanently, "/docs/index.html")
+	})
+	router.GET("/docs/*any", swaggerHandler)
 
 	// Uses PORT env by default
 	// See deployment docs
