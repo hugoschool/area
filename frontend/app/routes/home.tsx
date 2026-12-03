@@ -1,3 +1,5 @@
+import { useTranslation } from "react-i18next";
+
 export function meta() {
     return [
         { title: "AREA" },
@@ -6,5 +8,12 @@ export function meta() {
 }
 
 export default function Home() {
-    return <h1 className="font-bold text-6xl">AREA</h1>;
+    const { t } = useTranslation();
+
+    return (
+        <>
+            <h1 className="font-bold text-6xl">AREA</h1>
+            <h2>{t("description")}</h2>
+        </>
+    );
 }
