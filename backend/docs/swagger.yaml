@@ -1,0 +1,18 @@
+basePath: /
+info:
+  contact: {}
+  description: AREA backend API.
+  title: AREA API
+  version: "1.0"
+paths:
+  /ping:
+    get:
+      produces:
+      - text/plain
+      responses:
+        "200":
+          description: pong
+          schema:
+            type: string
+      summary: Ping
+swagger: "2.0"
