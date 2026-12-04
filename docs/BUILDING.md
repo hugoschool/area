@@ -1,0 +1,88 @@
+# Building
+
+This document explains how to build and run every part of the AREA project.
+
+## Local
+
+### Prerequisites
+
+- [Go](https://go.dev) `>= 1.26` (backend)
+- [Node.js](https://nodejs.org) (frontend, mobile)
+- [pnpm](https://pnpm.io) (frontend, mobile)
+- [Android Studio](https://developer.android.com/studio) with the Android SDK (mobile, Android only)
+
+### Backend
+
+From the `backend/` directory:
+
+```sh
+# Download the dependencies
+go mod download
+
+# Run the backend (development)
+go run .
+
+# Build a binary
+go build .
+./backend
+```
+
+The server listens on the port defined by the `PORT` environment variable, `8080` by default:
+
+```sh
+PORT=4000 go run .
+```
+
+The OpenAPI specification is served by Swagger UI at [http://localhost:3000/docs](http://localhost:3000/docs), and a health check is available at `/ping`.
+
+### Frontend
+
+From the `frontend/` directory:
+
+```sh
+# Install the dependencies
+pnpm install
+
+# Run the frontend (development)
+pnpm dev
+
+# Build for production
+pnpm build
+
+# Run the production build
+pnpm start
+```
+
+The development server runs on [http://localhost:5173](http://localhost:5173) by default.
+
+### Mobile
+
+All commands are run from the `frontend/` directory.
+
+```sh
+# Build the frontend first: Capacitor uses build/client as its web assets
+pnpm build
+
+# Sync the web assets and plugins into the native project
+npx cap sync android
+
+# Open the native project in Android Studio to build and run on a device/emulator
+npx cap open android
+```
+
+Alternatively, build the Android APK from the command line:
+
+```sh
+cd android
+./gradlew assembleDebug
+```
+
+The resulting APK is located in `android/app/build/outputs/apk/debug/`.
+
+> [!NOTE]
+> After any change to the frontend code, run `pnpm build && npx cap sync android` again to update the native project.
+
+## Docker
+
+<!-- TODO: do the docker documentation once the project has docker inside of it -->
+To be done.
