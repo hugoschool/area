@@ -1,0 +1,52 @@
+services:
+  frontend:
+    container_name: area-frontend
+    build:
+      context: ./frontend
+    restart: unless-stopped
+    ports:
+      - "3000:3000"
+    networks:
+      - area
+    depends_on:
+      - backend
+
+  backend:
+    container_name: area-backend
+    build:
+      context: ./backend
+    restart: unless-stopped
+    ports:
+      - "0.0.0.0:8080:8080"
+    networks:
+      - area
+      - db
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+  postgres:
+    container_name: area-postgres
+    image: postgres:18.7@sha256:64c8b0d31e4ab6ea665e8426ea406a94bf52de3c05b3a4a8bf713704eefa9328
+    restart: unless-stopped
+    env_file:
+      - .env
+    ports:
+      - "5432:5432"
+    networks:
+      - db
+    volumes:
+      - postgres_data:/var/lib/postgresql
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $$POSTGRES_USER -d $$POSTGRES_DB"]
+      interval: 2s
+      timeout: 5s
+      retries: 20
+      start_period: 10s
+
+networks:
+  area:
+  db:
+
+volumes:
+  postgres_data:
