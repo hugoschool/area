@@ -84,5 +84,33 @@ The resulting APK is located in `android/app/build/outputs/apk/debug/`.
 
 ## Docker
 
-<!-- TODO: do the docker documentation once the project has docker inside of it -->
-To be done.
+The whole project can be built and run with Docker using [Docker Compose](https://docs.docker.com/compose/).
+
+### Prerequisites
+
+- Docker Engine
+- Docker Compose plugin
+
+### Configuration
+
+The database credentials are read from a `.env` file at the root of the repository.
+
+Copy the example and fill in the values:
+
+```sh
+cp .env.example .env
+```
+
+### Running
+
+From the root of the repository:
+
+```sh
+docker compose up --build
+```
+
+Once everything is up:
+
+- the frontend is available at [http://localhost:3000](http://localhost:3000)
+- the backend is available at [http://localhost:8080](http://localhost:8080)
+- the database is reachable on `localhost:5432`
