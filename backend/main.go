@@ -2,6 +2,7 @@ package main
 
 import (
 	"net/http"
+	"os"
 
 	"github.com/gin-gonic/gin"
 	swaggerFiles "github.com/swaggo/files"
@@ -9,6 +10,7 @@ import (
 
 	_ "github.com/hugoschool/area/backend/docs"
 
+	"github.com/hugoschool/area/backend/database"
 	"github.com/hugoschool/area/backend/routes"
 )
 
@@ -17,6 +19,11 @@ import (
 // @description AREA backend API
 // @BasePath /
 func main() {
+	// Applies pending migrations, then opens the GORM connection.
+	if err := database.Connect(os.Getenv("DATABASE_URL")); err != nil {
+		panic(err)
+	}
+
 	router := gin.Default()
 
 	swaggerHandler := ginSwagger.WrapHandler(swaggerFiles.Handler)
