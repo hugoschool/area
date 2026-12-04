@@ -1,0 +1,52 @@
+name: Frontend
+
+on:
+  push:
+    branches: ["main"]
+  pull_request:
+    types: [opened, reopened, synchronize, ready_for_review]
+    branches: ["**"]
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: Build
+    if: ${{ github.repository_owner == 'hugoschool' }}
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repo
+        uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Setup pnpm
+        uses: pnpm/setup@v3.2.0
+        with:
+          working-directory: frontend
+          cache: true
+
+      - name: Build the web
+        run: pnpm build
+        working-directory: frontend
+
+  biome:
+    name: Biome
+    if: ${{ github.repository_owner == 'hugoschool' }}
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repo
+        uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Setup pnpm
+        uses: pnpm/setup@v3.2.0
+        with:
+          working-directory: frontend
+          cache: true
+
+      - name: Build the web
+        run: pnpm biome ci
+        working-directory: frontend

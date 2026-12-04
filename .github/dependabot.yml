@@ -11,39 +11,35 @@ updates:
       prefix: "ci"
 
   - package-ecosystem: "npm"
-    directory: "/"
+    directory: "/frontend"
     schedule:
       interval: "weekly"
     cooldown:
       default-days: 7
     commit-message:
       prefix: "build"
-    exclude-paths:
-      - "poc/**"
 
   - package-ecosystem: "gomod"
-    directory: "/"
+    directory: "/backend"
     schedule:
       interval: "weekly"
     cooldown:
       default-days: 7
     commit-message:
       prefix: "build"
-    exclude-paths:
-      - "poc/**"
 
-  - package-ecosystem: "pip"
-    directory: "/"
+  - package-ecosystem: "docker"
+    directories:
+      - "/backend"
+      - "/frontend"
     schedule:
       interval: "weekly"
     cooldown:
       default-days: 7
     commit-message:
       prefix: "build"
-    exclude-paths:
-      - "poc/**"
 
-  - package-ecosystem: "uv"
+  - package-ecosystem: "docker-compose"
     directory: "/"
     schedule:
       interval: "weekly"
@@ -51,5 +47,3 @@ updates:
       default-days: 7
     commit-message:
       prefix: "build"
-    exclude-paths:
-      - "poc/**"
