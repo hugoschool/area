@@ -17,7 +17,9 @@ services:
       context: ./backend
     restart: unless-stopped
     environment:
-      DATABASE_URL: postgres://$POSTGRES_USER:$POSTGRES_PASSWORD@postgres:5432/$POSTGRES_DB
+      DATABASE_URL: postgres://$POSTGRES_USER:$POSTGRES_PASSWORD@postgres:5432/$POSTGRES_DB?sslmode=disable
+    env_file:
+      - .env
     ports:
       - "0.0.0.0:8080:8080"
     networks:

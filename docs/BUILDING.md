@@ -27,13 +27,11 @@ go build .
 ./backend
 ```
 
-The server listens on the port defined by the `PORT` environment variable, `8080` by default:
+The server listens on the port defined by the `PORT` environment variable, `8080` by default.
 
-```sh
-PORT=4000 go run .
-```
+To run the backend, you must set the environment variables inside of `.env.example` inside your shell then run main.go.
 
-The OpenAPI specification is served by Swagger UI at [http://localhost:3000/docs](http://localhost:3000/docs), and a health check is available at `/ping`.
+The OpenAPI specification is served by Swagger UI at `/docs`.
 
 ### Frontend
 
