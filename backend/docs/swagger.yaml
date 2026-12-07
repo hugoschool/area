@@ -1,10 +1,66 @@
 basePath: /
+definitions:
+  routes.credentials:
+    properties:
+      password:
+        type: string
+      username:
+        type: string
+    required:
+    - password
+    - username
+    type: object
+  routes.errorResponse:
+    properties:
+      error:
+        type: string
+    type: object
+  routes.meResponse:
+    properties:
+      id:
+        type: integer
+      username:
+        type: string
+    type: object
+  routes.tokenResponse:
+    properties:
+      token:
+        type: string
+    type: object
 info:
   contact: {}
-  description: AREA backend API.
+  description: AREA backend API
   title: AREA API
   version: "1.0"
 paths:
+  /login:
+    post:
+      consumes:
+      - application/json
+      description: Checks the credentials and returns a bearer token.
+      parameters:
+      - description: Credentials
+        in: body
+        name: credentials
+        required: true
+        schema:
+          $ref: '#/definitions/routes.credentials'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/routes.tokenResponse'
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/routes.errorResponse'
+        "401":
+          description: Unauthorized
+          schema:
+            $ref: '#/definitions/routes.errorResponse'
+      summary: Login
   /ping:
     get:
       produces:
@@ -15,4 +71,48 @@ paths:
           schema:
             type: string
       summary: Ping
+  /register:
+    post:
+      consumes:
+      - application/json
+      description: Creates a user from a username and a password, and returns a bearer
+        token.
+      parameters:
+      - description: Credentials
+        in: body
+        name: credentials
+        required: true
+        schema:
+          $ref: '#/definitions/routes.credentials'
+      produces:
+      - application/json
+      responses:
+        "201":
+          description: Created
+          schema:
+            $ref: '#/definitions/routes.tokenResponse'
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/routes.errorResponse'
+        "409":
+          description: Conflict
+          schema:
+            $ref: '#/definitions/routes.errorResponse'
+      summary: Register
+  /users/me:
+    get:
+      description: Returns the user linked to the bearer token.
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/routes.meResponse'
+        "401":
+          description: Unauthorized
+          schema:
+            $ref: '#/definitions/routes.errorResponse'
+      summary: Current user
 swagger: "2.0"

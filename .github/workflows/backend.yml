@@ -125,6 +125,24 @@ jobs:
     name: Test
     if: ${{ github.repository_owner == 'hugoschool' }}
     runs-on: ubuntu-latest
+    # Run a temporary testing database
+    services:
+      postgres:
+        image: postgres:18.7@sha256:64c8b0d31e4ab6ea665e8426ea406a94bf52de3c05b3a4a8bf713704eefa9328
+        env:
+          POSTGRES_USER: area
+          POSTGRES_PASSWORD: area
+          POSTGRES_DB: area
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U area -d area"
+          --health-interval 2s
+          --health-timeout 5s
+          --health-retries 20
+          --health-start-period 10s
+    env:
+      TEST_DATABASE_URL: postgres://area:area@localhost:5432/area?sslmode=disable
     steps:
       - name: Checkout repo
         uses: actions/checkout@v7.0.1
