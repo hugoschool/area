@@ -10,11 +10,11 @@ The backend uses [golang-migrate](https://github.com/golang-migrate/migrate) to 
 
 ## Creating a migration
 
-Create **two** files in `backend/database/migrations/`, following the `{version}_{name}.up.sql` / `{version}_{name}.down.sql` naming convention. Version numbers are zero-padded to 6 digits and must increase by 1:
+Create **two** files in `backend/database/migrations/`, following the `{version}_{name}.up.sql` / `{version}_{name}.down.sql` naming convention. Version numbers are zero-padded to 6 digits and must increase by 1 (XXXXXX is used here as an example):
 
 ```
-backend/database/migrations/000002_add_services.up.sql
-backend/database/migrations/000002_add_services.down.sql
+backend/database/migrations/XXXXXX_add_services.up.sql
+backend/database/migrations/XXXXXX_add_services.down.sql
 ```
 
 - `{version}`: the next number after the highest existing one.
@@ -25,7 +25,7 @@ backend/database/migrations/000002_add_services.down.sql
 Contains the schema change itself:
 
 ```sql
--- 000002_add_services.up.sql
+-- XXXXXX_add_services.up.sql
 CREATE TABLE services (
     id BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
     user_id BIGINT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
@@ -39,7 +39,7 @@ CREATE TABLE services (
 Must revert exactly what the up migration did, so a deployment can be rolled back:
 
 ```sql
--- 000002_add_services.down.sql
+-- XXXXXX_add_services.down.sql
 DROP TABLE services;
 ```
 
@@ -51,7 +51,7 @@ DROP TABLE services;
 - Match the SQL style of existing migrations (uppercase keywords, 4-space indent).
 - Since migrations are embedded, make sure the files compile into the build (`go build`)
 
-## Testing locallys
+## Testing locally
 
 1. Start PostgreSQL from the repo root (requires a `.env` with `POSTGRES_USER`, `POSTGRES_PASSWORD`, `POSTGRES_DB`):
 
