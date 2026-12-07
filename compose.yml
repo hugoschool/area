@@ -16,10 +16,10 @@ services:
     build:
       context: ./backend
     restart: unless-stopped
-    environment:
-      DATABASE_URL: postgres://$POSTGRES_USER:$POSTGRES_PASSWORD@postgres:5432/$POSTGRES_DB?sslmode=disable
     env_file:
       - .env
+    environment:
+      DATABASE_URL: postgres://$POSTGRES_USER:$POSTGRES_PASSWORD@postgres:5432/$POSTGRES_DB?sslmode=disable
     ports:
       - "0.0.0.0:8080:8080"
     networks:
