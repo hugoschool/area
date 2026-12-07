@@ -1,9 +1,11 @@
 package main
 
 import (
+	"log"
 	"os"
 
 	"github.com/gin-gonic/gin"
+	"github.com/joho/godotenv"
 
 	_ "github.com/hugoschool/area/backend/docs"
 
@@ -16,6 +18,12 @@ import (
 // @description AREA backend API
 // @BasePath /
 func main() {
+	err := godotenv.Load()
+	if err != nil {
+		// Don't use fatal on this
+		log.Printf("Error loading .env file")
+	}
+
 	if err := database.Connect(os.Getenv("DATABASE_URL")); err != nil {
 		panic(err)
 	}
@@ -29,8 +37,8 @@ func main() {
 	routes.RegisterDocs(router)
 
 	// Uses PORT env by default
-	// See deployment docs
-	err := router.Run()
+	// See Gin's deployment docs
+	err = router.Run()
 	if err != nil {
 		panic(err)
 	}
