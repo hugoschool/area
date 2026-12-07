@@ -11,7 +11,38 @@ This document explains how to build and run every part of the AREA project.
 - [pnpm](https://pnpm.io) (frontend, mobile)
 - [Android Studio](https://developer.android.com/studio) with the Android SDK (mobile, Android only)
 
+### Configuration
+
+The database credentials are read from a `.env` file at the root of the repository.
+
+Copy the example and fill in the values:
+
+```sh
+cp .env.example .env
+```
+
+### Starting the database
+
+Make sure your PostgreSQL database is up when launching the backend.
+
+I recommend still using docker to at least launch the database.
+If you wish to use docker for it, you can run at the root of the repository:
+
+```sh
+docker compose up -d postgres
+```
+
 ### Backend
+
+Copy (or symlink) the `.env` file created previously inside the `backend` directory:
+
+```sh
+# Complete copy of the environment variables
+cp .env backend/.env
+
+# Symlink (keeps a link between the current "root" env vars and the backend ones)
+ln -s ../.env backend/.env
+```
 
 From the `backend/` directory:
 
@@ -28,8 +59,6 @@ go build .
 ```
 
 The server listens on the port defined by the `PORT` environment variable, `8080` by default.
-
-To run the backend, you must set the environment variables inside of `.env.example` inside your shell then run main.go.
 
 The OpenAPI specification is served by Swagger UI at `/docs`.
 
