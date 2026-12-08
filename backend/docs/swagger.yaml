@@ -22,6 +22,30 @@ definitions:
       username:
         type: string
     type: object
+  routes.providerResponse:
+    properties:
+      auth:
+        type: string
+      configured:
+        type: boolean
+      description:
+        type: string
+      id:
+        type: string
+      name:
+        type: string
+      scopes:
+        items:
+          type: string
+        type: array
+    type: object
+  routes.providersResponse:
+    properties:
+      providers:
+        items:
+          $ref: '#/definitions/routes.providerResponse'
+        type: array
+    type: object
   routes.tokenResponse:
     properties:
       token:
@@ -71,6 +95,18 @@ paths:
           schema:
             type: string
       summary: Ping
+  /providers:
+    get:
+      description: Returns the external providers known by the server and whether
+        they are ready to use.
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/routes.providersResponse'
+      summary: List providers
   /register:
     post:
       consumes:

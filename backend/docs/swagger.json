@@ -67,6 +67,23 @@
                 }
             }
         },
+        "/providers": {
+            "get": {
+                "description": "Returns the external providers known by the server and whether they are ready to use.",
+                "produces": [
+                    "application/json"
+                ],
+                "summary": "List providers",
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/routes.providersResponse"
+                        }
+                    }
+                }
+            }
+        },
         "/register": {
             "post": {
                 "description": "Creates a user from a username and a password, and returns a bearer token.",
@@ -166,6 +183,43 @@
                 },
                 "username": {
                     "type": "string"
+                }
+            }
+        },
+        "routes.providerResponse": {
+            "type": "object",
+            "properties": {
+                "auth": {
+                    "type": "string"
+                },
+                "configured": {
+                    "type": "boolean"
+                },
+                "description": {
+                    "type": "string"
+                },
+                "id": {
+                    "type": "string"
+                },
+                "name": {
+                    "type": "string"
+                },
+                "scopes": {
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
+                }
+            }
+        },
+        "routes.providersResponse": {
+            "type": "object",
+            "properties": {
+                "providers": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/routes.providerResponse"
+                    }
                 }
             }
         },
