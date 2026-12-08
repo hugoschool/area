@@ -74,6 +74,23 @@ const docTemplate = `{
                 }
             }
         },
+        "/providers": {
+            "get": {
+                "description": "Returns the external providers known by the server and whether they are ready to use.",
+                "produces": [
+                    "application/json"
+                ],
+                "summary": "List providers",
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/routes.providersResponse"
+                        }
+                    }
+                }
+            }
+        },
         "/register": {
             "post": {
                 "description": "Creates a user from a username and a password, and returns a bearer token.",
