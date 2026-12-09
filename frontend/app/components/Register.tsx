@@ -1,7 +1,6 @@
 import { type FormEvent, useState } from "react";
 import { useTranslation } from "react-i18next";
-
-const API_URL = import.meta.env.VITE_API_URL ?? "http://localhost:8080";
+import { AuthError, registerRequest } from "~/lib/api/auth";
 
 export default function Register() {
     const { t } = useTranslation();
@@ -20,24 +19,15 @@ export default function Register() {
         }
         setLoading(true);
         try {
-            const res = await fetch(`${API_URL}/register`, {
-                method: "POST",
-                headers: { "Content-Type": "application/json" },
-                body: JSON.stringify({ username, password }),
-            });
-            if (!res.ok) {
-                setError(
-                    res.status === 409
-                        ? t("register.taken")
-                        : t("register.error"),
-                );
-                return;
-            }
-            const { token } = (await res.json()) as { token: string };
+            const { token } = await registerRequest(username, password);
             // shortcut: token kept in localStorage, move to a cookie if XSS becomes a concern
             localStorage.setItem("token", token);
-        } catch {
-            setError(t("register.error"));
+        } catch (err) {
+            setError(
+                err instanceof AuthError && err.status === 409
+                    ? t("register.taken")
+                    : t("register.error"),
+            );
         } finally {
             setLoading(false);
         }

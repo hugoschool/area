@@ -1,7 +1,6 @@
 import { type FormEvent, useState } from "react";
 import { useTranslation } from "react-i18next";
-
-const API_URL = import.meta.env.VITE_API_URL ?? "http://localhost:8080";
+import { AuthError, loginRequest } from "~/lib/api/auth";
 
 export default function Login() {
     const { t } = useTranslation();
@@ -15,22 +14,15 @@ export default function Login() {
         setError("");
         setLoading(true);
         try {
-            const res = await fetch(`${API_URL}/login`, {
-                method: "POST",
-                headers: { "Content-Type": "application/json" },
-                body: JSON.stringify({ username, password }),
-            });
-            if (!res.ok) {
-                setError(
-                    res.status === 401 ? t("login.invalid") : t("login.error"),
-                );
-                return;
-            }
-            const { token } = (await res.json()) as { token: string };
+            const { token } = await loginRequest(username, password);
             // shortcut: token kept in localStorage, move to a cookie if XSS becomes a concern
             localStorage.setItem("token", token);
-        } catch {
-            setError(t("login.error"));
+        } catch (err) {
+            setError(
+                err instanceof AuthError && err.status === 401
+                    ? t("login.invalid")
+                    : t("login.error"),
+            );
         } finally {
             setLoading(false);
         }
