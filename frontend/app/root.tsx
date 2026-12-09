@@ -1,5 +1,6 @@
 import {
     isRouteErrorResponse,
+    Links,
     Meta,
     Outlet,
     Scripts,
@@ -27,6 +28,7 @@ export function Layout({ children }: { children: React.ReactNode }) {
                     content="width=device-width, initial-scale=1"
                 />
                 <Meta />
+                <Links />
             </head>
             <body>
                 {children}
