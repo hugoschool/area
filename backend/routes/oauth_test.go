@@ -187,7 +187,7 @@ func TestOAuthStateCookieReachesCallback(t *testing.T) {
 	if err != nil {
 		t.Fatalf("login request: %v", err)
 	}
-	resp.Body.Close()
+	_ = resp.Body.Close()
 
 	location, err := url.Parse(resp.Header.Get("Location"))
 	if err != nil {
