@@ -93,11 +93,11 @@ const docTemplate = `{
         },
         "/providers/{provider}/callback": {
             "get": {
-                "description": "Exchanges the authorization code and returns a bearer token.",
+                "description": "Links the provider identity to the user referenced by the signed state cookie.",
                 "produces": [
                     "application/json"
                 ],
-                "summary": "Complete OAuth login",
+                "summary": "Complete OAuth account link",
                 "parameters": [
                     {
                         "type": "string",
@@ -125,11 +125,17 @@ const docTemplate = `{
                     "200": {
                         "description": "OK",
                         "schema": {
-                            "$ref": "#/definitions/routes.tokenResponse"
+                            "$ref": "#/definitions/routes.oauthLinkStatusResponse"
                         }
                     },
                     "400": {
                         "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/routes.errorResponse"
+                        }
+                    },
+                    "409": {
+                        "description": "Conflict",
                         "schema": {
                             "$ref": "#/definitions/routes.errorResponse"
                         }
@@ -161,13 +167,13 @@ const docTemplate = `{
                 }
             }
         },
-        "/providers/{provider}/login": {
-            "get": {
-                "description": "Redirects the user to the provider authorization page.",
+        "/providers/{provider}/link": {
+            "post": {
+                "description": "Returns the provider authorization URL for the authenticated user and sets the state cookie. The client must send credentials to receive the cookie, then navigate to the returned URL.",
                 "produces": [
                     "application/json"
                 ],
-                "summary": "Start OAuth login",
+                "summary": "Start OAuth account link",
                 "parameters": [
                     {
                         "type": "string",
@@ -178,11 +184,20 @@ const docTemplate = `{
                     }
                 ],
                 "responses": {
-                    "302": {
-                        "description": "Found"
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/routes.oauthLinkResponse"
+                        }
                     },
                     "400": {
                         "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/routes.errorResponse"
+                        }
+                    },
+                    "401": {
+                        "description": "Unauthorized",
                         "schema": {
                             "$ref": "#/definitions/routes.errorResponse"
                         }
@@ -306,6 +321,25 @@ const docTemplate = `{
                     "type": "integer"
                 },
                 "username": {
+                    "type": "string"
+                }
+            }
+        },
+        "routes.oauthLinkResponse": {
+            "type": "object",
+            "properties": {
+                "url": {
+                    "type": "string"
+                }
+            }
+        },
+        "routes.oauthLinkStatusResponse": {
+            "type": "object",
+            "properties": {
+                "linked": {
+                    "type": "boolean"
+                },
+                "provider": {
                     "type": "string"
                 }
             }

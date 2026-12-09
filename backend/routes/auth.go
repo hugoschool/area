@@ -128,8 +128,7 @@ func LoginHandler(c *gin.Context) {
 		return
 	}
 
-	if user.PasswordHash == "" ||
-		bcrypt.CompareHashAndPassword([]byte(user.PasswordHash), []byte(creds.Password)) != nil {
+	if bcrypt.CompareHashAndPassword([]byte(user.PasswordHash), []byte(creds.Password)) != nil {
 		c.JSON(http.StatusUnauthorized, errorResponse{Error: "invalid credentials"})
 		return
 	}

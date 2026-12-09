@@ -2,7 +2,9 @@ package routes
 
 import (
 	"context"
+	"crypto/hmac"
 	"crypto/rand"
+	"crypto/sha256"
 	"crypto/subtle"
 	"encoding/base64"
 	"errors"
@@ -16,17 +18,28 @@ import (
 
 	"github.com/gin-gonic/gin"
 
+	"github.com/hugoschool/area/backend/models"
 	"github.com/hugoschool/area/backend/oauth"
 	"github.com/hugoschool/area/backend/providers"
 )
 
 const (
-	oauthStateTTL       = 10 * time.Minute
-	oauthRequestTimeout = 15 * time.Second
+	oauthStateTTL        = 10 * time.Minute
+	oauthRequestTimeout  = 15 * time.Second
+	oauthStateMACContext = "area-oauth-state:"
 )
 
-// OAuthHandler starts and completes OAuth 2.0 login flows for the providers
-// declared in its registry.
+type oauthLinkResponse struct {
+	URL string `json:"url"`
+}
+
+type oauthLinkStatusResponse struct {
+	Provider string `json:"provider"`
+	Linked   bool   `json:"linked"`
+}
+
+// OAuthHandler starts and completes OAuth 2.0 account-linking flows for the
+// providers declared in its registry.
 type OAuthHandler struct {
 	Registry      *providers.Registry
 	PublicBaseURL string
@@ -46,24 +59,32 @@ func NewOAuthHandler(registry *providers.Registry) *OAuthHandler {
 	}
 }
 
-// OAuthLoginHandler godoc
-// @Summary Start OAuth login
-// @Description Redirects the user to the provider authorization page.
+// OAuthLinkHandler godoc
+// @Summary Start OAuth account link
+// @Description Returns the provider authorization URL for the authenticated user and sets the state cookie. The client must send credentials to receive the cookie, then navigate to the returned URL.
 // @Produce json
 // @Param provider path string true "Provider ID"
-// @Success 302
+// @Success 200 {object} oauthLinkResponse
 // @Failure 400 {object} errorResponse
+// @Failure 401 {object} errorResponse
 // @Failure 500 {object} errorResponse
 // @Failure 501 {object} errorResponse
 // @Failure 503 {object} errorResponse
-// @Router /providers/{provider}/login [get]
-func (h *OAuthHandler) Login(c *gin.Context) {
+// @Router /providers/{provider}/link [post]
+func (h *OAuthHandler) Link(c *gin.Context) {
 	provider, providerID, ok := h.provider(c)
 	if !ok {
 		return
 	}
+
+	user, ok := currentUser(c)
+	if !ok {
+		c.JSON(http.StatusUnauthorized, errorResponse{Error: "missing bearer token"})
+		return
+	}
+
 	if _, ok := h.Fetchers[providerID]; !ok {
-		c.JSON(http.StatusNotImplemented, errorResponse{Error: "provider login is not implemented"})
+		c.JSON(http.StatusNotImplemented, errorResponse{Error: "provider linking is not implemented"})
 		return
 	}
 	if h.PublicBaseURL == "" {
@@ -83,19 +104,26 @@ func (h *OAuthHandler) Login(c *gin.Context) {
 		return
 	}
 
-	setOAuthStateCookie(c.Writer, providerID, state, h.CookieSecure)
-	c.Redirect(http.StatusFound, cfg.AuthCodeURL(state))
+	signedState, err := signOAuthState(providerID, user.ID, state, time.Now().Add(oauthStateTTL))
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, errorResponse{Error: "internal error"})
+		return
+	}
+
+	setOAuthStateCookie(c.Writer, providerID, signedState, h.CookieSecure)
+	c.JSON(http.StatusOK, oauthLinkResponse{URL: cfg.AuthCodeURL(state)})
 }
 
 // OAuthCallbackHandler godoc
-// @Summary Complete OAuth login
-// @Description Exchanges the authorization code and returns a bearer token.
+// @Summary Complete OAuth account link
+// @Description Links the provider identity to the user referenced by the signed state cookie.
 // @Produce json
 // @Param provider path string true "Provider ID"
 // @Param code query string true "Authorization code"
 // @Param state query string true "OAuth state"
-// @Success 200 {object} tokenResponse
+// @Success 200 {object} oauthLinkStatusResponse
 // @Failure 400 {object} errorResponse
+// @Failure 409 {object} errorResponse
 // @Failure 500 {object} errorResponse
 // @Failure 501 {object} errorResponse
 // @Failure 502 {object} errorResponse
@@ -117,8 +145,13 @@ func (h *OAuthHandler) Callback(c *gin.Context) {
 
 	code := c.Query("code")
 	state := c.Query("state")
-	if code == "" || state == "" || cookieErr != nil ||
-		subtle.ConstantTimeCompare([]byte(state), []byte(cookieState)) != 1 {
+	if code == "" || state == "" || cookieErr != nil {
+		c.JSON(http.StatusBadRequest, errorResponse{Error: "invalid oauth state"})
+		return
+	}
+
+	userID, cookieStateValue, err := parseOAuthState(providerID, cookieState)
+	if err != nil || subtle.ConstantTimeCompare([]byte(state), []byte(cookieStateValue)) != 1 {
 		c.JSON(http.StatusBadRequest, errorResponse{Error: "invalid oauth state"})
 		return
 	}
@@ -130,7 +163,7 @@ func (h *OAuthHandler) Callback(c *gin.Context) {
 
 	fetcher, ok := h.Fetchers[providerID]
 	if !ok || fetcher == nil {
-		c.JSON(http.StatusNotImplemented, errorResponse{Error: "provider login is not implemented"})
+		c.JSON(http.StatusNotImplemented, errorResponse{Error: "provider linking is not implemented"})
 		return
 	}
 
@@ -155,19 +188,19 @@ func (h *OAuthHandler) Callback(c *gin.Context) {
 		return
 	}
 
-	user, err := oauth.FindOrCreateUser(ctx, providerID, profile)
-	if err != nil {
-		c.JSON(http.StatusInternalServerError, errorResponse{Error: "internal error"})
+	if err := oauth.LinkAccount(ctx, userID, providerID, profile); err != nil {
+		switch {
+		case errors.Is(err, oauth.ErrAccountLinked):
+			c.JSON(http.StatusConflict, errorResponse{Error: "provider account is already linked to another user"})
+		case errors.Is(err, oauth.ErrInvalidProfile):
+			c.JSON(http.StatusBadGateway, errorResponse{Error: "oauth profile request failed"})
+		default:
+			c.JSON(http.StatusInternalServerError, errorResponse{Error: "internal error"})
+		}
 		return
 	}
 
-	jwt, err := makeToken(user.ID)
-	if err != nil {
-		c.JSON(http.StatusInternalServerError, errorResponse{Error: "internal error"})
-		return
-	}
-
-	c.JSON(http.StatusOK, tokenResponse{Token: jwt})
+	c.JSON(http.StatusOK, oauthLinkStatusResponse{Provider: providerID, Linked: true})
 }
 
 func (h *OAuthHandler) provider(c *gin.Context) (providers.Provider, string, bool) {
@@ -182,6 +215,15 @@ func (h *OAuthHandler) provider(c *gin.Context) (providers.Provider, string, boo
 
 func (h *OAuthHandler) callbackURL(providerID string) string {
 	return h.PublicBaseURL + "/providers/" + url.PathEscape(providerID) + "/callback"
+}
+
+func currentUser(c *gin.Context) (models.User, bool) {
+	value, ok := c.Get("user")
+	if !ok {
+		return models.User{}, false
+	}
+	user, ok := value.(models.User)
+	return user, ok
 }
 
 func writeOAuthConfigError(c *gin.Context, err error) {
@@ -208,16 +250,16 @@ func oauthStateCookieName(providerID string) string {
 	return "oauth_state_" + strings.NewReplacer("-", "_", ".", "_").Replace(providerID)
 }
 
-// oauthStateCookiePath is shared by the login and callback routes so the
-// browser sends the state cookie back when the provider redirects the user.
+// oauthStateCookiePath is shared by the link and callback routes so the browser
+// sends the state cookie back when the provider redirects the user.
 func oauthStateCookiePath(providerID string) string {
 	return "/providers/" + providerID
 }
 
-func setOAuthStateCookie(w http.ResponseWriter, providerID, state string, secure bool) {
+func setOAuthStateCookie(w http.ResponseWriter, providerID, value string, secure bool) {
 	http.SetCookie(w, &http.Cookie{
 		Name:     oauthStateCookieName(providerID),
-		Value:    state,
+		Value:    value,
 		Path:     oauthStateCookiePath(providerID),
 		Expires:  time.Now().Add(oauthStateTTL),
 		MaxAge:   int(oauthStateTTL.Seconds()),
@@ -246,4 +288,57 @@ func newOAuthState() (string, error) {
 		return "", fmt.Errorf("oauth: generating state: %w", err)
 	}
 	return base64.RawURLEncoding.EncodeToString(raw[:]), nil
+}
+
+// signOAuthState binds the state to the local user, the provider, and an
+// expiry. The value is stored in the HttpOnly state cookie and verified by the
+// callback.
+func signOAuthState(providerID string, userID int64, state string, expires time.Time) (string, error) {
+	secret := os.Getenv("JWT_SECRET")
+	if secret == "" {
+		return "", errors.New("oauth: JWT_SECRET is not set")
+	}
+
+	payload := strconv.FormatInt(userID, 10) + "." + state + "." + strconv.FormatInt(expires.Unix(), 10)
+	mac := hmac.New(sha256.New, []byte(secret))
+	_, _ = mac.Write([]byte(oauthStateMACContext + providerID + ":" + payload))
+	return payload + "." + base64.RawURLEncoding.EncodeToString(mac.Sum(nil)), nil
+}
+
+func parseOAuthState(providerID, value string) (int64, string, error) {
+	parts := strings.Split(value, ".")
+	if len(parts) != 4 {
+		return 0, "", errors.New("oauth: invalid state cookie")
+	}
+
+	secret := os.Getenv("JWT_SECRET")
+	if secret == "" {
+		return 0, "", errors.New("oauth: JWT_SECRET is not set")
+	}
+
+	payload := strings.Join(parts[:3], ".")
+	mac := hmac.New(sha256.New, []byte(secret))
+	_, _ = mac.Write([]byte(oauthStateMACContext + providerID + ":" + payload))
+	signature, err := base64.RawURLEncoding.DecodeString(parts[3])
+	if err != nil {
+		return 0, "", fmt.Errorf("oauth: decoding state signature: %w", err)
+	}
+	if !hmac.Equal(signature, mac.Sum(nil)) {
+		return 0, "", errors.New("oauth: invalid state signature")
+	}
+
+	userID, err := strconv.ParseInt(parts[0], 10, 64)
+	if err != nil || userID <= 0 {
+		return 0, "", errors.New("oauth: invalid state user")
+	}
+
+	expires, err := strconv.ParseInt(parts[2], 10, 64)
+	if err != nil {
+		return 0, "", errors.New("oauth: invalid state expiry")
+	}
+	if time.Now().After(time.Unix(expires, 0)) {
+		return 0, "", errors.New("oauth: state expired")
+	}
+
+	return userID, parts[1], nil
 }
