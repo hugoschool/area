@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/http/cookiejar"
 	"net/http/httptest"
 	"net/url"
 	"testing"
@@ -89,7 +90,7 @@ func newOAuthTestHandler(t *testing.T, tokenURL string, fetcher oauth.Fetcher) *
 
 func newOAuthTestRouter(handler *routes.OAuthHandler) *gin.Engine {
 	router := gin.New()
-	router.GET("/login/:provider/login", handler.Login)
+	router.GET("/providers/:provider/login", handler.Login)
 	router.GET("/providers/:provider/callback", handler.Callback)
 	return router
 }
@@ -112,7 +113,7 @@ func TestOAuthLoginRedirectsWithState(t *testing.T) {
 	handler := newOAuthTestHandler(t, "https://github.example/token", fetcher)
 	router := newOAuthTestRouter(handler)
 
-	w := doRequest(router, http.MethodGet, "/login/github/login", "", nil)
+	w := doRequest(router, http.MethodGet, "/providers/github/login", "", nil)
 	if w.Code != http.StatusFound {
 		t.Fatalf("expected %d, got %d: %s", http.StatusFound, w.Code, w.Body.String())
 	}
@@ -154,6 +155,60 @@ func TestOAuthLoginRedirectsWithState(t *testing.T) {
 	}
 	if stateCookie.SameSite != http.SameSiteLaxMode {
 		t.Errorf("state cookie SameSite = %v", stateCookie.SameSite)
+	}
+	if stateCookie.Path != "/providers/github" {
+		t.Errorf("state cookie Path = %q, want %q", stateCookie.Path, "/providers/github")
+	}
+}
+
+// TestOAuthStateCookieReachesCallback ensures the browser sends the state
+// cookie set by the login route back to the callback route. A cookie scoped to
+// a path that does not cover the callback silently breaks every OAuth login.
+func TestOAuthStateCookieReachesCallback(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+
+	handler := newOAuthTestHandler(t, "https://github.example/token", &fakeFetcher{})
+	router := newOAuthTestRouter(handler)
+	server := httptest.NewServer(router)
+	defer server.Close()
+
+	jar, err := cookiejar.New(nil)
+	if err != nil {
+		t.Fatalf("build cookie jar: %v", err)
+	}
+	client := &http.Client{
+		Jar: jar,
+		CheckRedirect: func(*http.Request, []*http.Request) error {
+			return http.ErrUseLastResponse
+		},
+	}
+
+	resp, err := client.Get(server.URL + "/providers/github/login")
+	if err != nil {
+		t.Fatalf("login request: %v", err)
+	}
+	resp.Body.Close()
+
+	location, err := url.Parse(resp.Header.Get("Location"))
+	if err != nil {
+		t.Fatalf("parse location: %v", err)
+	}
+	state := location.Query().Get("state")
+
+	callbackURL, err := url.Parse(server.URL + "/providers/github/callback")
+	if err != nil {
+		t.Fatalf("parse callback URL: %v", err)
+	}
+
+	var got string
+	for _, cookie := range jar.Cookies(callbackURL) {
+		if cookie.Name == "oauth_state_github" {
+			got = cookie.Value
+			break
+		}
+	}
+	if got != state {
+		t.Fatalf("callback receives state cookie %q, want %q", got, state)
 	}
 }
 
@@ -308,7 +363,7 @@ func TestOAuthLoginRejectsUnconfiguredProvider(t *testing.T) {
 	handler.PublicBaseURL = "http://localhost:8080"
 	router := newOAuthTestRouter(handler)
 
-	w := doRequest(router, http.MethodGet, "/login/github/login", "", nil)
+	w := doRequest(router, http.MethodGet, "/providers/github/login", "", nil)
 	if w.Code != http.StatusServiceUnavailable {
 		t.Errorf("expected %d, got %d: %s", http.StatusServiceUnavailable, w.Code, w.Body.String())
 	}

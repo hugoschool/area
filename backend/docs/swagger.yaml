@@ -85,33 +85,6 @@ paths:
           schema:
             $ref: '#/definitions/routes.errorResponse'
       summary: Login
-  /login/{provider}/login:
-    get:
-      description: Redirects the user to the provider authorization page.
-      parameters:
-      - description: Provider ID
-        in: path
-        name: provider
-        required: true
-        type: string
-      produces:
-      - application/json
-      responses:
-        "302":
-          description: Found
-        "400":
-          description: Bad Request
-          schema:
-            $ref: '#/definitions/routes.errorResponse'
-        "500":
-          description: Internal Server Error
-          schema:
-            $ref: '#/definitions/routes.errorResponse'
-        "503":
-          description: Service Unavailable
-          schema:
-            $ref: '#/definitions/routes.errorResponse'
-      summary: Start OAuth login
   /ping:
     get:
       produces:
@@ -181,6 +154,33 @@ paths:
           schema:
             $ref: '#/definitions/routes.errorResponse'
       summary: Complete OAuth login
+  /providers/{provider}/login:
+    get:
+      description: Redirects the user to the provider authorization page.
+      parameters:
+      - description: Provider ID
+        in: path
+        name: provider
+        required: true
+        type: string
+      produces:
+      - application/json
+      responses:
+        "302":
+          description: Found
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/routes.errorResponse'
+        "500":
+          description: Internal Server Error
+          schema:
+            $ref: '#/definitions/routes.errorResponse'
+        "503":
+          description: Service Unavailable
+          schema:
+            $ref: '#/definitions/routes.errorResponse'
+      summary: Start OAuth login
   /register:
     post:
       consumes:

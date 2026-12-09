@@ -55,7 +55,7 @@ func NewOAuthHandler(registry *providers.Registry) *OAuthHandler {
 // @Failure 400 {object} errorResponse
 // @Failure 500 {object} errorResponse
 // @Failure 503 {object} errorResponse
-// @Router /login/{provider}/login [get]
+// @Router /providers/{provider}/login [get]
 func (h *OAuthHandler) Login(c *gin.Context) {
 	provider, providerID, ok := h.provider(c)
 	if !ok {
@@ -203,11 +203,17 @@ func oauthStateCookieName(providerID string) string {
 	return "oauth_state_" + strings.NewReplacer("-", "_", ".", "_").Replace(providerID)
 }
 
+// oauthStateCookiePath is shared by the login and callback routes so the
+// browser sends the state cookie back when the provider redirects the user.
+func oauthStateCookiePath(providerID string) string {
+	return "/providers/" + providerID
+}
+
 func setOAuthStateCookie(w http.ResponseWriter, providerID, state string, secure bool) {
 	http.SetCookie(w, &http.Cookie{
 		Name:     oauthStateCookieName(providerID),
 		Value:    state,
-		Path:     "/login",
+		Path:     oauthStateCookiePath(providerID),
 		Expires:  time.Now().Add(oauthStateTTL),
 		MaxAge:   int(oauthStateTTL.Seconds()),
 		HttpOnly: true,
@@ -220,7 +226,7 @@ func clearOAuthStateCookie(w http.ResponseWriter, providerID string, secure bool
 	http.SetCookie(w, &http.Cookie{
 		Name:     oauthStateCookieName(providerID),
 		Value:    "",
-		Path:     "/login",
+		Path:     oauthStateCookiePath(providerID),
 		Expires:  time.Unix(1, 0),
 		MaxAge:   -1,
 		HttpOnly: true,
