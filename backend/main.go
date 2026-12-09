@@ -49,7 +49,8 @@ func main() {
 
 func corsConfig() cors.Config {
 	origins := []string{
-		"http://localhost:5173", // web dev server
+		"http://localhost:5173", // local web dev server
+		"http://localhost:3000", // docker web dev server
 		"http://localhost",      // Capacitor Android
 	}
 	if raw := os.Getenv("CORS_ALLOWED_ORIGINS"); raw != "" {
