@@ -342,6 +342,19 @@ func TestOAuthCallbackDoesNotHijackLocalUser(t *testing.T) {
 	}
 }
 
+func TestOAuthLoginRejectsProviderWithoutFetcher(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+
+	handler := newOAuthTestHandler(t, "https://github.example/token", &fakeFetcher{})
+	delete(handler.Fetchers, "github")
+	router := newOAuthTestRouter(handler)
+
+	w := doRequest(router, http.MethodGet, "/providers/github/login", "", nil)
+	if w.Code != http.StatusNotImplemented {
+		t.Errorf("expected %d, got %d: %s", http.StatusNotImplemented, w.Code, w.Body.String())
+	}
+}
+
 func TestOAuthLoginRejectsUnconfiguredProvider(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 

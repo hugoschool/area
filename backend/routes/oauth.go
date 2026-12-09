@@ -54,11 +54,16 @@ func NewOAuthHandler(registry *providers.Registry) *OAuthHandler {
 // @Success 302
 // @Failure 400 {object} errorResponse
 // @Failure 500 {object} errorResponse
+// @Failure 501 {object} errorResponse
 // @Failure 503 {object} errorResponse
 // @Router /providers/{provider}/login [get]
 func (h *OAuthHandler) Login(c *gin.Context) {
 	provider, providerID, ok := h.provider(c)
 	if !ok {
+		return
+	}
+	if _, ok := h.Fetchers[providerID]; !ok {
+		c.JSON(http.StatusNotImplemented, errorResponse{Error: "provider login is not implemented"})
 		return
 	}
 	if h.PublicBaseURL == "" {
