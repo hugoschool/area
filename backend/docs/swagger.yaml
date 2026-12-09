@@ -85,6 +85,33 @@ paths:
           schema:
             $ref: '#/definitions/routes.errorResponse'
       summary: Login
+  /login/{provider}/login:
+    get:
+      description: Redirects the user to the provider authorization page.
+      parameters:
+      - description: Provider ID
+        in: path
+        name: provider
+        required: true
+        type: string
+      produces:
+      - application/json
+      responses:
+        "302":
+          description: Found
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/routes.errorResponse'
+        "500":
+          description: Internal Server Error
+          schema:
+            $ref: '#/definitions/routes.errorResponse'
+        "503":
+          description: Service Unavailable
+          schema:
+            $ref: '#/definitions/routes.errorResponse'
+      summary: Start OAuth login
   /ping:
     get:
       produces:
@@ -107,6 +134,53 @@ paths:
           schema:
             $ref: '#/definitions/routes.providersResponse'
       summary: List providers
+  /providers/{provider}/callback:
+    get:
+      description: Exchanges the authorization code and returns a bearer token.
+      parameters:
+      - description: Provider ID
+        in: path
+        name: provider
+        required: true
+        type: string
+      - description: Authorization code
+        in: query
+        name: code
+        required: true
+        type: string
+      - description: OAuth state
+        in: query
+        name: state
+        required: true
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/routes.tokenResponse'
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/routes.errorResponse'
+        "500":
+          description: Internal Server Error
+          schema:
+            $ref: '#/definitions/routes.errorResponse'
+        "501":
+          description: Not Implemented
+          schema:
+            $ref: '#/definitions/routes.errorResponse'
+        "502":
+          description: Bad Gateway
+          schema:
+            $ref: '#/definitions/routes.errorResponse'
+        "503":
+          description: Service Unavailable
+          schema:
+            $ref: '#/definitions/routes.errorResponse'
+      summary: Complete OAuth login
   /register:
     post:
       consumes:
