@@ -1,3 +1,23 @@
 {
-    "description": "An action & reaction platform similar to IFTTT / Zapier / n8n."
+    "description": "An action & reaction platform similar to IFTTT / Zapier / n8n.",
+    "login": {
+        "title": "Sign in",
+        "username": "Username",
+        "password": "Password",
+        "submit": "Sign in",
+        "invalid": "Wrong username or password.",
+        "error": "Could not reach the server, try again.",
+        "switch": "No account yet? Sign up"
+    },
+    "register": {
+        "title": "Sign up",
+        "username": "Username",
+        "password": "Password",
+        "confirm": "Confirm password",
+        "submit": "Sign up",
+        "mismatch": "Passwords do not match.",
+        "taken": "This username is already taken.",
+        "error": "Could not reach the server, try again.",
+        "switch": "Already have an account? Sign in"
+    }
 }

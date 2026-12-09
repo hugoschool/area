@@ -1,3 +1,23 @@
 {
-    "description": "Une platforme d'action & reaction similaire à IFTTT / Zapier / n8n."
+    "description": "Une platforme d'action & reaction similaire à IFTTT / Zapier / n8n.",
+    "login": {
+        "title": "Connexion",
+        "username": "Nom d'utilisateur",
+        "password": "Mot de passe",
+        "submit": "Se connecter",
+        "invalid": "Nom d'utilisateur ou mot de passe incorrect.",
+        "error": "Impossible de joindre le serveur, réessayez.",
+        "switch": "Pas encore de compte ? Créer un compte"
+    },
+    "register": {
+        "title": "Créer un compte",
+        "username": "Nom d'utilisateur",
+        "password": "Mot de passe",
+        "confirm": "Confirmer le mot de passe",
+        "submit": "Créer le compte",
+        "mismatch": "Les mots de passe ne correspondent pas.",
+        "taken": "Ce nom d'utilisateur est déjà pris.",
+        "error": "Impossible de joindre le serveur, réessayez.",
+        "switch": "Déjà un compte ? Se connecter"
+    }
 }

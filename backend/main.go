@@ -3,7 +3,9 @@ package main
 import (
 	"log"
 	"os"
+	"strings"
 
+	"github.com/gin-contrib/cors"
 	"github.com/gin-gonic/gin"
 	"github.com/joho/godotenv"
 
@@ -33,6 +35,7 @@ func main() {
 	}
 
 	router := gin.Default()
+	router.Use(cors.New(corsConfig()))
 	routes.RegisterRoutes(router)
 	routes.RegisterDocs(router)
 
@@ -41,5 +44,22 @@ func main() {
 	err = router.Run()
 	if err != nil {
 		panic(err)
+	}
+}
+
+func corsConfig() cors.Config {
+	origins := []string{
+		"http://localhost:5173", // local web dev server
+		"http://localhost:3000", // docker web dev server
+		"http://localhost",      // Capacitor Android
+	}
+	if raw := os.Getenv("CORS_ALLOWED_ORIGINS"); raw != "" {
+		origins = strings.Split(raw, ",")
+	}
+
+	return cors.Config{
+		AllowOrigins: origins,
+		AllowMethods: []string{"GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"},
+		AllowHeaders: []string{"Origin", "Content-Type", "Authorization"},
 	}
 }
