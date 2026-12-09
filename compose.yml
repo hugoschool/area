@@ -11,6 +11,15 @@ services:
     depends_on:
       - backend
 
+  mobile-android:
+    container_name: area-mobile-android
+    build:
+      context: ./frontend
+      dockerfile: android/Dockerfile
+    restart: unless-stopped
+    ports:
+      - "3001:8080"
+
   backend:
     container_name: area-backend
     build:
