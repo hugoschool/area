@@ -13,13 +13,42 @@ contribute to the research. They must be provided during MVP or Final Product pe
 
 ### Need
 
+Workflows must be stored and traversed by the engine. A workflow is a set of blocks (actions, reactions, conditions) linked by arrows. The engine starts from the trigger, follows the arrows, and at a condition node takes only the "true" or "false" branch. The storage must verify that every arrow links real blocks, and the connected account (OAuth2) must be linkable via a column.
+
 ### Alternatives
+
+1. **Tables for nodes and edges (CHOSEN)** — nothing new to install; the database verifies that every edge links real nodes; the connected account (OAuth2) is linked via a column.
+2. **Everything in a single JSONB column** — nothing to install, but nothing verifies the content of the JSON.
+3. **Graph database (Neo4j)** — traversal is the most natural, but a second database must be deployed and learned.
 
 ### Evidence
 
+Three tables in PostgreSQL (the database already in place):
+
+- **`workflows`** — the workflow itself: `id`, `user_id` (→ users), `name`, `enabled` (boolean, default true), `created_at`.
+- **`workflow_nodes`** — the blocks: `id`, `workflow_id` (→ workflows), `kind` (action / reaction / condition, the database rejects any other value), `service` (github, gmail, discord…), `name` (new_issue, send_email…), `params` (JSONB, block-specific settings), `position_x` / `position_y` (position on screen in the editor).
+- **`workflow_edges`** — the arrows: `from_node` (→ workflow_nodes), `to_node` (→ workflow_nodes), `branch` (empty for a simple arrow, TRUE or FALSE for the output of a condition). Two blocks can be linked only once (unique key on `from_node` + `to_node`); deleting a block deletes its edges.
+
+Traversal (engine):
+
+```
+traverse(node, data):
+    if node is a reaction  →  execute it
+    if node is a condition →  result = test(node.params, data)
+    for each edge leaving this node:
+        if node is not a condition, or edge.branch = result:
+            traverse(edge.to_node, data)
+```
+
 ### Decision
 
+Use three PostgreSQL tables (`workflows`, `workflow_nodes`, `workflow_edges`) with foreign keys and a check constraint on `kind`. The engine traverses the graph in Go by following edges from the trigger node, branching on condition results.
+
 ### Trade-offs
+
+- AREA workflows are small (a few blocks); the 3 loading queries cost almost nothing, and the comfort of a graph database is not worth a second database.
+- **Loops**: an arrow that goes back to an already-visited node would make the engine run forever; the editor or the engine must reject them.
+- **Free-form settings**: the database does not verify the content of `params`; the Go code must validate it for each block type.
 
 ### Observed result
 
