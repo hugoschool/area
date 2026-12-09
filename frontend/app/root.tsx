@@ -10,6 +10,13 @@ import type { Route } from "./+types/root";
 import "./i18n";
 import "./app.css";
 
+export function meta() {
+    return [
+        { title: "AREA" },
+        { name: "description", content: "Welcome to the AREA project" },
+    ];
+}
+
 export function Layout({ children }: { children: React.ReactNode }) {
     return (
         <html lang="en">

@@ -1,7 +1,5 @@
-import { useState } from "react";
 import { useTranslation } from "react-i18next";
-import Login from "../components/Login";
-import Register from "../components/Register";
+import { Link } from "react-router";
 
 export function meta() {
     return [
@@ -12,7 +10,6 @@ export function meta() {
 
 export default function Home() {
     const { t } = useTranslation();
-    const [registering, setRegistering] = useState(false);
 
     return (
         <main className="min-h-screen flex flex-col items-center justify-center gap-8 p-4">
@@ -20,14 +17,10 @@ export default function Home() {
                 <h1 className="font-bold text-6xl">AREA</h1>
                 <h2 className="text-neutral-500">{t("description")}</h2>
             </div>
-            {registering ? <Register /> : <Login />}
-            <button
-                type="button"
-                onClick={() => setRegistering(!registering)}
-                className="text-sm text-neutral-500 underline hover:text-neutral-900 dark:hover:text-white"
-            >
-                {registering ? t("register.switch") : t("login.switch")}
-            </button>
+            <div className="flex flex-row gap-7">
+                <Link to="/register">Register</Link>
+                <Link to="/login">Login</Link>
+            </div>
         </main>
     );
 }
