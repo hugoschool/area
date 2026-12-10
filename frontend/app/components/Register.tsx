@@ -1,9 +1,11 @@
 import { type FormEvent, useState } from "react";
 import { useTranslation } from "react-i18next";
+import { useNavigate } from "react-router";
 import { AuthError, registerRequest } from "~/lib/api/auth";
 
 export default function Register() {
     const { t } = useTranslation();
+    const navigate = useNavigate();
     const [username, setUsername] = useState("");
     const [password, setPassword] = useState("");
     const [confirm, setConfirm] = useState("");
@@ -22,6 +24,7 @@ export default function Register() {
             const { token } = await registerRequest(username, password);
             // shortcut: token kept in localStorage, move to a cookie if XSS becomes a concern
             localStorage.setItem("token", token);
+            navigate("/profile", { replace: true });
         } catch (err) {
             setError(
                 err instanceof AuthError && err.status === 409

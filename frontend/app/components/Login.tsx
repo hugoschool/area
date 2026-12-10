@@ -1,9 +1,11 @@
 import { type FormEvent, useState } from "react";
 import { useTranslation } from "react-i18next";
+import { useNavigate } from "react-router";
 import { AuthError, loginRequest } from "~/lib/api/auth";
 
 export default function Login() {
     const { t } = useTranslation();
+    const navigate = useNavigate();
     const [username, setUsername] = useState("");
     const [password, setPassword] = useState("");
     const [error, setError] = useState("");
@@ -17,6 +19,7 @@ export default function Login() {
             const { token } = await loginRequest(username, password);
             // shortcut: token kept in localStorage, move to a cookie if XSS becomes a concern
             localStorage.setItem("token", token);
+            navigate("/profile", { replace: true });
         } catch (err) {
             setError(
                 err instanceof AuthError && err.status === 401
