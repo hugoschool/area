@@ -1,11 +1,12 @@
 # Docker images
 
-Docker images for the **backend** and **frontend** are built by the `build-docker` job in each workflow.
+Docker images for the **backend**, **frontend** and **mobile** are built by the `build-docker` job in each workflow.
 
 They are then pushed to the GitHub Container Registry (`ghcr.io`):
 
 - Backend: `ghcr.io/hugoschool/area-backend`
 - Frontend: `ghcr.io/hugoschool/area-frontend`
+- Mobile: `ghcr.io/hugoschool/area-mobile`
 
 ## Tags
 
