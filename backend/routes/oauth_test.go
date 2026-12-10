@@ -76,7 +76,7 @@ func newOAuthTestHandler(t *testing.T, tokenURL string, fetcher oauth.Fetcher) *
 			ClientSecret: "test-secret",
 			AuthURL:      "https://github.example/authorize",
 			TokenURL:     tokenURL,
-			Scopes:       []string{"read:user", "user:email"},
+			Scopes:       []string{"read:user"},
 		},
 	}); err != nil {
 		t.Fatalf("register provider: %v", err)
@@ -216,6 +216,24 @@ func TestOAuthLinkReturnsAuthorizationURL(t *testing.T) {
 	}
 	if parts := strings.Split(cookie.Value, "."); len(parts) != 4 {
 		t.Errorf("state cookie should have 4 parts, got %d: %q", len(parts), cookie.Value)
+	}
+}
+
+func TestOAuthLinkStateCookieIncludesPublicBasePath(t *testing.T) {
+	setup(t)
+	gin.SetMode(gin.TestMode)
+
+	token, _ := registerLocalUser(t)
+	handler := newOAuthTestHandler(t, "https://github.example/token", &fakeFetcher{})
+	handler.PublicBaseURL = "https://example.com/api"
+	router := newOAuthTestRouter(handler)
+
+	authURL, _, cookie := oauthLink(t, router, token)
+	if got := authURL.Query().Get("redirect_uri"); got != "https://example.com/api/providers/github/callback" {
+		t.Errorf("redirect_uri = %q", got)
+	}
+	if got := cookie.Path; got != "/api/providers/github" {
+		t.Errorf("state cookie Path = %q, want %q", got, "/api/providers/github")
 	}
 }
 
@@ -508,6 +526,21 @@ func TestOAuthLinkRejectsProviderWithoutFetcher(t *testing.T) {
 	token, _ := registerLocalUser(t)
 	handler := newOAuthTestHandler(t, "https://github.example/token", &fakeFetcher{})
 	delete(handler.Fetchers, "github")
+	router := newOAuthTestRouter(handler)
+
+	w := oauthLinkRequest(router, token)
+	if w.Code != http.StatusNotImplemented {
+		t.Errorf("expected %d, got %d: %s", http.StatusNotImplemented, w.Code, w.Body.String())
+	}
+}
+
+func TestOAuthLinkRejectsNilFetcher(t *testing.T) {
+	setup(t)
+	gin.SetMode(gin.TestMode)
+
+	token, _ := registerLocalUser(t)
+	handler := newOAuthTestHandler(t, "https://github.example/token", &fakeFetcher{})
+	handler.Fetchers["github"] = nil
 	router := newOAuthTestRouter(handler)
 
 	w := oauthLinkRequest(router, token)

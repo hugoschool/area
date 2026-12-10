@@ -57,7 +57,7 @@ func builtins() []Provider {
 			OAuth2: &OAuth2Config{
 				AuthURL:  "https://github.com/login/oauth/authorize",
 				TokenURL: "https://github.com/login/oauth/access_token",
-				Scopes:   []string{"read:user", "user:email"},
+				Scopes:   []string{"read:user"},
 			},
 		},
 		{

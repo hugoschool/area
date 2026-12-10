@@ -83,7 +83,7 @@ func (h *OAuthHandler) Link(c *gin.Context) {
 		return
 	}
 
-	if _, ok := h.Fetchers[providerID]; !ok {
+	if fetcher, ok := h.Fetchers[providerID]; !ok || fetcher == nil {
 		c.JSON(http.StatusNotImplemented, errorResponse{Error: "provider linking is not implemented"})
 		return
 	}
@@ -110,7 +110,7 @@ func (h *OAuthHandler) Link(c *gin.Context) {
 		return
 	}
 
-	setOAuthStateCookie(c.Writer, providerID, signedState, h.CookieSecure)
+	setOAuthStateCookie(c.Writer, providerID, signedState, h.stateCookiePath(providerID), h.CookieSecure)
 	c.JSON(http.StatusOK, oauthLinkResponse{URL: cfg.AuthCodeURL(state)})
 }
 
@@ -136,7 +136,7 @@ func (h *OAuthHandler) Callback(c *gin.Context) {
 	}
 
 	cookieState, cookieErr := c.Cookie(oauthStateCookieName(providerID))
-	clearOAuthStateCookie(c.Writer, providerID, h.CookieSecure)
+	clearOAuthStateCookie(c.Writer, providerID, h.stateCookiePath(providerID), h.CookieSecure)
 
 	if c.Query("error") != "" {
 		c.JSON(http.StatusBadRequest, errorResponse{Error: "oauth authorization denied"})
@@ -250,17 +250,22 @@ func oauthStateCookieName(providerID string) string {
 	return "oauth_state_" + strings.NewReplacer("-", "_", ".", "_").Replace(providerID)
 }
 
-// oauthStateCookiePath is shared by the link and callback routes so the browser
-// sends the state cookie back when the provider redirects the user.
-func oauthStateCookiePath(providerID string) string {
-	return "/providers/" + providerID
+// stateCookiePath returns the state cookie path for the provider, including the
+// path prefix of the public base URL so subpath deployments receive the cookie
+// on the callback.
+func (h *OAuthHandler) stateCookiePath(providerID string) string {
+	basePath := ""
+	if u, err := url.Parse(h.PublicBaseURL); err == nil {
+		basePath = strings.TrimRight(u.EscapedPath(), "/")
+	}
+	return basePath + "/providers/" + url.PathEscape(providerID)
 }
 
-func setOAuthStateCookie(w http.ResponseWriter, providerID, value string, secure bool) {
+func setOAuthStateCookie(w http.ResponseWriter, providerID, value, path string, secure bool) {
 	http.SetCookie(w, &http.Cookie{
 		Name:     oauthStateCookieName(providerID),
 		Value:    value,
-		Path:     oauthStateCookiePath(providerID),
+		Path:     path,
 		Expires:  time.Now().Add(oauthStateTTL),
 		MaxAge:   int(oauthStateTTL.Seconds()),
 		HttpOnly: true,
@@ -269,11 +274,11 @@ func setOAuthStateCookie(w http.ResponseWriter, providerID, value string, secure
 	})
 }
 
-func clearOAuthStateCookie(w http.ResponseWriter, providerID string, secure bool) {
+func clearOAuthStateCookie(w http.ResponseWriter, providerID, path string, secure bool) {
 	http.SetCookie(w, &http.Cookie{
 		Name:     oauthStateCookieName(providerID),
 		Value:    "",
-		Path:     oauthStateCookiePath(providerID),
+		Path:     path,
 		Expires:  time.Unix(1, 0),
 		MaxAge:   -1,
 		HttpOnly: true,
