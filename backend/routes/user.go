@@ -80,3 +80,32 @@ func UserProvidersHandler(registry *providers.Registry) gin.HandlerFunc {
 		c.JSON(http.StatusOK, userProvidersResponse{Providers: out})
 	}
 }
+
+// UserProviderUnlinkHandler godoc
+// @Summary Unlink provider
+// @Description Removes the external provider linked to the authenticated user.
+// @Produce json
+// @Param provider path string true "Provider ID"
+// @Success 204 "No Content"
+// @Failure 401 {object} errorResponse
+// @Failure 404 {object} errorResponse
+// @Failure 500 {object} errorResponse
+// @Router /users/me/providers/{provider} [delete]
+func UserProviderUnlinkHandler(c *gin.Context) {
+	user := c.MustGet("user").(models.User)
+	providerID := c.Param("provider")
+
+	result := database.DB().WithContext(c.Request.Context()).
+		Where("user_id = ? AND provider = ?", user.ID, providerID).
+		Delete(&models.OAuthAccount{})
+	if result.Error != nil {
+		c.JSON(http.StatusInternalServerError, errorResponse{Error: "internal error"})
+		return
+	}
+	if result.RowsAffected == 0 {
+		c.JSON(http.StatusNotFound, errorResponse{Error: "provider is not linked"})
+		return
+	}
+
+	c.Status(http.StatusNoContent)
+}
