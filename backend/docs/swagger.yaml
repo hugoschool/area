@@ -29,13 +29,6 @@ definitions:
       url:
         type: string
     type: object
-  routes.oauthLinkStatusResponse:
-    properties:
-      linked:
-        type: boolean
-      provider:
-        type: string
-    type: object
   routes.providerResponse:
     properties:
       auth:
@@ -160,10 +153,12 @@ paths:
       produces:
       - application/json
       responses:
-        "200":
-          description: OK
-          schema:
-            $ref: '#/definitions/routes.oauthLinkStatusResponse'
+        "303":
+          description: See Other
+          headers:
+            Location:
+              description: Frontend profile URL
+              type: string
         "400":
           description: Bad Request
           schema:

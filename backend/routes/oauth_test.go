@@ -84,6 +84,7 @@ func newOAuthTestHandler(t *testing.T, tokenURL string, fetcher oauth.Fetcher) *
 
 	handler := routes.NewOAuthHandler(registry)
 	handler.PublicBaseURL = "http://localhost:8080"
+	handler.FrontendURL = "http://frontend.example"
 	handler.CookieSecure = false
 	handler.Fetchers = map[string]oauth.Fetcher{"github": fetcher}
 	return handler
@@ -109,6 +110,17 @@ func oauthCallbackRequest(router http.Handler, code, state, cookieState string) 
 
 func oauthLinkRequest(router http.Handler, token string) *httptest.ResponseRecorder {
 	return doRequest(router, http.MethodPost, "/providers/github/link", token, nil)
+}
+
+func assertProfileRedirect(t *testing.T, w *httptest.ResponseRecorder) {
+	t.Helper()
+
+	if w.Code != http.StatusSeeOther {
+		t.Fatalf("expected %d, got %d: %s", http.StatusSeeOther, w.Code, w.Body.String())
+	}
+	if got := w.Header().Get("Location"); got != "http://frontend.example/profile" {
+		t.Errorf("Location = %q, want %q", got, "http://frontend.example/profile")
+	}
 }
 
 func registerLocalUser(t *testing.T) (string, int64) {
@@ -402,21 +414,7 @@ func TestOAuthCallbackLinksExistingUser(t *testing.T) {
 		t.Fatalf("counting users: %v", err)
 	}
 
-	w := oauthCallbackRequest(oauthRouter, "test-code", state, cookie.Value)
-	if w.Code != http.StatusOK {
-		t.Fatalf("expected %d, got %d: %s", http.StatusOK, w.Code, w.Body.String())
-	}
-
-	var res struct {
-		Provider string `json:"provider"`
-		Linked   bool   `json:"linked"`
-	}
-	if err := json.Unmarshal(w.Body.Bytes(), &res); err != nil || !res.Linked || res.Provider != "github" {
-		t.Fatalf("invalid link status %q: %v", w.Body.String(), err)
-	}
-	if strings.Contains(w.Body.String(), `"token"`) {
-		t.Errorf("callback must not issue a token: %s", w.Body.String())
-	}
+	assertProfileRedirect(t, oauthCallbackRequest(oauthRouter, "test-code", state, cookie.Value))
 
 	var account models.OAuthAccount
 	if err := database.DB().Where("provider = ? AND provider_user_id = ?", "github", providerUserID).
@@ -464,14 +462,10 @@ func TestOAuthCallbackIsIdempotentForSameUser(t *testing.T) {
 	router := newOAuthTestRouter(handler)
 
 	_, state, cookie := oauthLink(t, router, token)
-	if w := oauthCallbackRequest(router, "test-code", state, cookie.Value); w.Code != http.StatusOK {
-		t.Fatalf("first callback: expected %d, got %d: %s", http.StatusOK, w.Code, w.Body.String())
-	}
+	assertProfileRedirect(t, oauthCallbackRequest(router, "test-code", state, cookie.Value))
 
 	_, state, cookie = oauthLink(t, router, token)
-	if w := oauthCallbackRequest(router, "test-code", state, cookie.Value); w.Code != http.StatusOK {
-		t.Fatalf("second callback: expected %d, got %d: %s", http.StatusOK, w.Code, w.Body.String())
-	}
+	assertProfileRedirect(t, oauthCallbackRequest(router, "test-code", state, cookie.Value))
 
 	var count int64
 	if err := database.DB().Model(&models.OAuthAccount{}).
@@ -499,9 +493,7 @@ func TestOAuthCallbackRejectsIdentityLinkedToAnotherUser(t *testing.T) {
 	router := newOAuthTestRouter(handler)
 
 	_, state, cookie := oauthLink(t, router, tokenA)
-	if w := oauthCallbackRequest(router, "test-code", state, cookie.Value); w.Code != http.StatusOK {
-		t.Fatalf("first callback: expected %d, got %d: %s", http.StatusOK, w.Code, w.Body.String())
-	}
+	assertProfileRedirect(t, oauthCallbackRequest(router, "test-code", state, cookie.Value))
 
 	_, state, cookie = oauthLink(t, router, tokenB)
 	w := oauthCallbackRequest(router, "test-code", state, cookie.Value)
@@ -549,6 +541,41 @@ func TestOAuthLinkRejectsNilFetcher(t *testing.T) {
 	}
 }
 
+func TestOAuthLinkRequiresFrontendURL(t *testing.T) {
+	setup(t)
+	gin.SetMode(gin.TestMode)
+
+	token, _ := registerLocalUser(t)
+	handler := newOAuthTestHandler(t, "https://github.example/token", &fakeFetcher{})
+	handler.FrontendURL = ""
+	router := newOAuthTestRouter(handler)
+
+	w := oauthLinkRequest(router, token)
+	if w.Code != http.StatusInternalServerError {
+		t.Errorf("expected %d, got %d: %s", http.StatusInternalServerError, w.Code, w.Body.String())
+	}
+}
+
+func TestOAuthCallbackRequiresFrontendURL(t *testing.T) {
+	setup(t)
+	gin.SetMode(gin.TestMode)
+
+	token, _ := registerLocalUser(t)
+	tokenServer := oauthTokenServer(t)
+	handler := newOAuthTestHandler(t, tokenServer.URL+"/token", &fakeFetcher{
+		profile: oauth.Profile{ID: testUsername(t)},
+	})
+	router := newOAuthTestRouter(handler)
+
+	_, state, cookie := oauthLink(t, router, token)
+	handler.FrontendURL = ""
+
+	w := oauthCallbackRequest(router, "test-code", state, cookie.Value)
+	if w.Code != http.StatusInternalServerError {
+		t.Errorf("expected %d, got %d: %s", http.StatusInternalServerError, w.Code, w.Body.String())
+	}
+}
+
 func TestOAuthLinkRejectsUnconfiguredProvider(t *testing.T) {
 	setup(t)
 	gin.SetMode(gin.TestMode)
@@ -571,6 +598,7 @@ func TestOAuthLinkRejectsUnconfiguredProvider(t *testing.T) {
 
 	handler := routes.NewOAuthHandler(registry)
 	handler.PublicBaseURL = "http://localhost:8080"
+	handler.FrontendURL = "http://frontend.example"
 	router := newOAuthTestRouter(handler)
 
 	w := oauthLinkRequest(router, token)

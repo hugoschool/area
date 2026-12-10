@@ -122,10 +122,13 @@ const docTemplate = `{
                     }
                 ],
                 "responses": {
-                    "200": {
-                        "description": "OK",
-                        "schema": {
-                            "$ref": "#/definitions/routes.oauthLinkStatusResponse"
+                    "303": {
+                        "description": "See Other",
+                        "headers": {
+                            "Location": {
+                                "type": "string",
+                                "description": "Frontend profile URL"
+                            }
                         }
                     },
                     "400": {
@@ -402,17 +405,6 @@ const docTemplate = `{
             "type": "object",
             "properties": {
                 "url": {
-                    "type": "string"
-                }
-            }
-        },
-        "routes.oauthLinkStatusResponse": {
-            "type": "object",
-            "properties": {
-                "linked": {
-                    "type": "boolean"
-                },
-                "provider": {
                     "type": "string"
                 }
             }

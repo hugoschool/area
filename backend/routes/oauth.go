@@ -33,16 +33,12 @@ type oauthLinkResponse struct {
 	URL string `json:"url"`
 }
 
-type oauthLinkStatusResponse struct {
-	Provider string `json:"provider"`
-	Linked   bool   `json:"linked"`
-}
-
 // OAuthHandler starts and completes OAuth 2.0 account-linking flows for the
 // providers declared in its registry.
 type OAuthHandler struct {
 	Registry      *providers.Registry
 	PublicBaseURL string
+	FrontendURL   string
 	CookieSecure  bool
 	Fetchers      map[string]oauth.Fetcher
 }
@@ -52,6 +48,7 @@ func NewOAuthHandler(registry *providers.Registry) *OAuthHandler {
 	return &OAuthHandler{
 		Registry:      registry,
 		PublicBaseURL: strings.TrimRight(os.Getenv("PUBLIC_BASE_URL"), "/"),
+		FrontendURL:   strings.TrimRight(os.Getenv("FRONTEND_URL"), "/"),
 		CookieSecure:  oauthCookieSecure(),
 		Fetchers: map[string]oauth.Fetcher{
 			"github": oauth.NewGitHubFetcher(""),
@@ -87,7 +84,7 @@ func (h *OAuthHandler) Link(c *gin.Context) {
 		c.JSON(http.StatusNotImplemented, errorResponse{Error: "provider linking is not implemented"})
 		return
 	}
-	if h.PublicBaseURL == "" {
+	if h.PublicBaseURL == "" || h.FrontendURL == "" {
 		c.JSON(http.StatusInternalServerError, errorResponse{Error: "oauth is not configured"})
 		return
 	}
@@ -121,7 +118,8 @@ func (h *OAuthHandler) Link(c *gin.Context) {
 // @Param provider path string true "Provider ID"
 // @Param code query string true "Authorization code"
 // @Param state query string true "OAuth state"
-// @Success 200 {object} oauthLinkStatusResponse
+// @Success 303 "See Other"
+// @Header 303 {string} Location "Frontend profile URL"
 // @Failure 400 {object} errorResponse
 // @Failure 409 {object} errorResponse
 // @Failure 500 {object} errorResponse
@@ -156,7 +154,7 @@ func (h *OAuthHandler) Callback(c *gin.Context) {
 		return
 	}
 
-	if h.PublicBaseURL == "" {
+	if h.PublicBaseURL == "" || h.FrontendURL == "" {
 		c.JSON(http.StatusInternalServerError, errorResponse{Error: "oauth is not configured"})
 		return
 	}
@@ -200,7 +198,7 @@ func (h *OAuthHandler) Callback(c *gin.Context) {
 		return
 	}
 
-	c.JSON(http.StatusOK, oauthLinkStatusResponse{Provider: providerID, Linked: true})
+	c.Redirect(http.StatusSeeOther, h.profileURL())
 }
 
 func (h *OAuthHandler) provider(c *gin.Context) (providers.Provider, string, bool) {
@@ -215,6 +213,10 @@ func (h *OAuthHandler) provider(c *gin.Context) (providers.Provider, string, boo
 
 func (h *OAuthHandler) callbackURL(providerID string) string {
 	return h.PublicBaseURL + "/providers/" + url.PathEscape(providerID) + "/callback"
+}
+
+func (h *OAuthHandler) profileURL() string {
+	return strings.TrimRight(h.FrontendURL, "/") + "/profile"
 }
 
 func currentUser(c *gin.Context) (models.User, bool) {
