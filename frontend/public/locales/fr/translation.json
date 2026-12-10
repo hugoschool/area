@@ -19,5 +19,14 @@
         "taken": "Ce nom d'utilisateur est déjà pris.",
         "error": "Impossible de joindre le serveur, réessayez.",
         "switch": "Déjà un compte ? Se connecter"
+    },
+    "profile": {
+        "title": "Profil",
+        "memberSince": "Membre depuis",
+        "accountId": "Identifiant du compte",
+        "logout": "Se déconnecter",
+        "loading": "Chargement du profil…",
+        "error": "Impossible de charger votre profil, réessayez.",
+        "backHome": "Retour à l'accueil"
     }
 }

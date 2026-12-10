@@ -19,5 +19,14 @@
         "taken": "This username is already taken.",
         "error": "Could not reach the server, try again.",
         "switch": "Already have an account? Sign in"
+    },
+    "profile": {
+        "title": "Profile",
+        "memberSince": "Member since",
+        "accountId": "Account ID",
+        "logout": "Log out",
+        "loading": "Loading profile…",
+        "error": "Could not load your profile, try again.",
+        "backHome": "Back to home"
     }
 }
