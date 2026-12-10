@@ -346,6 +346,9 @@ const docTemplate = `{
         "routes.meResponse": {
             "type": "object",
             "properties": {
+                "created_at": {
+                    "type": "string"
+                },
                 "id": {
                     "type": "integer"
                 },

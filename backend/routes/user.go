@@ -2,6 +2,7 @@ package routes
 
 import (
 	"net/http"
+	"time"
 
 	"github.com/gin-gonic/gin"
 
@@ -11,8 +12,9 @@ import (
 )
 
 type meResponse struct {
-	ID       int64  `json:"id"`
-	Username string `json:"username"`
+	ID        int64     `json:"id"`
+	Username  string    `json:"username"`
+	CreatedAt time.Time `json:"created_at"`
 }
 
 // MeHandler godoc
@@ -24,7 +26,11 @@ type meResponse struct {
 // @Router /users/me [get]
 func MeHandler(c *gin.Context) {
 	user := c.MustGet("user").(models.User)
-	c.JSON(http.StatusOK, meResponse{ID: user.ID, Username: user.Username})
+	c.JSON(http.StatusOK, meResponse{
+		ID:        user.ID,
+		Username:  user.Username,
+		CreatedAt: user.CreatedAt,
+	})
 }
 
 type userProviderResponse struct {

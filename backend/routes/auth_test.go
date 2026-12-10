@@ -117,8 +117,9 @@ func TestRegisterReturnsToken(t *testing.T) {
 		t.Fatalf("me: expected %d, got %d: %s", http.StatusOK, w.Code, w.Body.String())
 	}
 	var me struct {
-		ID       int64  `json:"id"`
-		Username string `json:"username"`
+		ID        int64     `json:"id"`
+		Username  string    `json:"username"`
+		CreatedAt time.Time `json:"created_at"`
 	}
 	if err := json.Unmarshal(w.Body.Bytes(), &me); err != nil {
 		t.Fatalf("me: invalid response body %q: %v", w.Body.String(), err)
@@ -128,6 +129,9 @@ func TestRegisterReturnsToken(t *testing.T) {
 	}
 	if me.ID == 0 {
 		t.Errorf("me: expected a non-zero id, got %d", me.ID)
+	}
+	if me.CreatedAt.IsZero() {
+		t.Error("me: expected a non-zero created_at")
 	}
 }
 
