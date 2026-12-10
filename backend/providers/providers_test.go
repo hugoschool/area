@@ -13,8 +13,6 @@ func TestLoadReadsCredentialsFromEnvironment(t *testing.T) {
 	env := map[string]string{
 		"OAUTH_GITHUB_CLIENT_ID":     "github-id",
 		"OAUTH_GITHUB_CLIENT_SECRET": "github-secret",
-		"OAUTH_GOOGLE_CLIENT_ID":     "google-id",
-		"OAUTH_GOOGLE_CLIENT_SECRET": "google-secret",
 	}
 
 	registry, err := providers.Load(func(key string) string { return env[key] })
@@ -31,14 +29,6 @@ func TestLoadReadsCredentialsFromEnvironment(t *testing.T) {
 	}
 	if !github.Configured() {
 		t.Error("github should be configured")
-	}
-
-	discord, ok := registry.Get("discord")
-	if !ok {
-		t.Fatal("discord provider missing")
-	}
-	if discord.Configured() {
-		t.Error("discord should not be configured without credentials")
 	}
 
 	webhook, ok := registry.Get("webhook")
@@ -123,9 +113,20 @@ func TestOAuth2Config(t *testing.T) {
 		t.Errorf("scope = %q", query.Get("scope"))
 	}
 
-	discord, _ := registry.Get("discord")
-	if _, err := discord.OAuth2Config("http://localhost/callback"); !errors.Is(err, providers.ErrNotConfigured) {
-		t.Errorf("discord config: expected ErrNotConfigured, got %v", err)
+	unconfigured := providers.Provider{
+		ID:   "unconfigured",
+		Name: "Unconfigured",
+		Auth: providers.AuthOAuth2,
+		OAuth2: &providers.OAuth2Config{
+			AuthURL:  "https://example.com/authorize",
+			TokenURL: "https://example.com/token",
+		},
+	}
+	if err := registry.Register(unconfigured); err != nil {
+		t.Fatalf("register unconfigured provider: %v", err)
+	}
+	if _, err := unconfigured.OAuth2Config("http://localhost/callback"); !errors.Is(err, providers.ErrNotConfigured) {
+		t.Errorf("unconfigured provider config: expected ErrNotConfigured, got %v", err)
 	}
 
 	webhook, _ := registry.Get("webhook")

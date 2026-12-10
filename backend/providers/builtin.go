@@ -50,17 +50,6 @@ func applyCredentials(p *Provider, lookup func(string) string) {
 func builtins() []Provider {
 	return []Provider{
 		{
-			ID:          "discord",
-			Name:        "Discord",
-			Description: "Messages, servers and channels.",
-			Auth:        AuthOAuth2,
-			OAuth2: &OAuth2Config{
-				AuthURL:  "https://discord.com/oauth2/authorize",
-				TokenURL: "https://discord.com/api/oauth2/token",
-				Scopes:   []string{"identify", "email"},
-			},
-		},
-		{
 			ID:          "github",
 			Name:        "GitHub",
 			Description: "Repositories, issues and pull requests.",
@@ -69,17 +58,6 @@ func builtins() []Provider {
 				AuthURL:  "https://github.com/login/oauth/authorize",
 				TokenURL: "https://github.com/login/oauth/access_token",
 				Scopes:   []string{"read:user", "user:email"},
-			},
-		},
-		{
-			ID:          "google",
-			Name:        "Google",
-			Description: "Gmail and Google Agenda.",
-			Auth:        AuthOAuth2,
-			OAuth2: &OAuth2Config{
-				AuthURL:  "https://accounts.google.com/o/oauth2/v2/auth",
-				TokenURL: "https://oauth2.googleapis.com/token",
-				Scopes:   []string{"openid", "email", "profile"},
 			},
 		},
 		{
