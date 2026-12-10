@@ -1,0 +1,136 @@
+name: Release
+
+on:
+  push:
+    tags: ["v*.*.*"]
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+env:
+  DOCKER_IMAGE_BACKEND: "area-backend"
+  DOCKER_IMAGE_FRONTEND: "area-frontend"
+
+jobs:
+  images:
+    name: Tag container images
+    if: ${{ github.repository_owner == 'hugoschool' }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - name: Setup Docker Buildx
+        uses: docker/setup-buildx-action@v4.4.1
+
+      - name: Login to ghcr.io
+        uses: docker/login-action@v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ github.token }}
+
+      - name: Tag images
+        env:
+          TAG: ${{ github.ref_name }}
+          SHA: ${{ github.sha }}
+          OWNER: ${{ github.repository_owner }}
+        run: |
+          set -euo pipefail
+
+          for image in "$DOCKER_IMAGE_BACKEND" "$DOCKER_IMAGE_FRONTEND"; do
+            source_image="ghcr.io/${OWNER}/${image}:${SHA}"
+
+            if ! docker buildx imagetools inspect "$source_image" > /dev/null 2>&1; then
+              echo "::error::Image '$source_image' is missing. Push the tag only after the main workflow has published the images for commit $SHA."
+              exit 1
+            fi
+
+            docker buildx imagetools create \
+              --tag "ghcr.io/${OWNER}/${image}:${TAG}" \
+              --tag "ghcr.io/${OWNER}/${image}:latest" \
+              "$source_image"
+          done
+
+  release:
+    name: Create GitHub release
+    needs: images
+    if: ${{ github.repository_owner == 'hugoschool' }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Checkout repo
+        uses: actions/checkout@v7.0.1
+        with:
+          fetch-depth: 0
+          fetch-tags: true
+          persist-credentials: false
+
+      - name: Setup pnpm
+        uses: pnpm/setup@v3.2.0
+        with:
+          working-directory: frontend
+          cache: false
+
+      - name: Build the web
+        run: pnpm build
+        working-directory: frontend
+
+      - name: Sync android
+        run: npx cap sync android
+        working-directory: frontend
+
+      - name: Build Android app
+        env:
+          TAG: ${{ github.ref_name }}
+        working-directory: frontend/android
+        run: |
+          set -euo pipefail
+
+          version="${TAG#v}"
+          IFS=. read -r major minor patch <<< "$version"
+          version_code=$((10#$major * 10000 + 10#$minor * 100 + 10#$patch))
+
+          ./gradlew assembleDebug \
+            -PareaVersionName="$version" \
+            -PareaVersionCode="$version_code"
+
+      - name: Prepare release asset
+        env:
+          TAG: ${{ github.ref_name }}
+        run: cp frontend/android/app/build/outputs/apk/debug/app-debug.apk "area-${TAG}.apk"
+
+      - name: Create release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+          OWNER: ${{ github.repository_owner }}
+        run: |
+          set -euo pipefail
+
+          previous_tag="$(git describe --tags --abbrev=0 --match 'v*.*.*' "${TAG}^" 2>/dev/null || true)"
+          notes="$(cat <<EOF
+          ## Container images
+
+          - Backend: \`ghcr.io/${OWNER}/area-backend:${TAG}\`
+          - Frontend: \`ghcr.io/${OWNER}/area-frontend:${TAG}\`
+
+          Both images are also tagged \`latest\` and were built from commit \`${GITHUB_SHA}\`.
+
+          ## Android application
+
+          The installable Android application is attached to this release as \`area-${TAG}.apk\`.
+          EOF
+          )"
+
+          args=(release create "$TAG" "area-${TAG}.apk" --verify-tag --title "AREA $TAG" --generate-notes --notes "$notes")
+          if [[ -n "$previous_tag" ]]; then
+            args+=(--notes-start-tag "$previous_tag")
+          fi
+
+          gh "${args[@]}"
