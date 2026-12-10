@@ -63,6 +63,22 @@ definitions:
       token:
         type: string
     type: object
+  routes.userProviderResponse:
+    properties:
+      id:
+        type: string
+      name:
+        type: string
+      provider_user_id:
+        type: string
+    type: object
+  routes.userProvidersResponse:
+    properties:
+      providers:
+        items:
+          $ref: '#/definitions/routes.userProviderResponse'
+        type: array
+    type: object
 info:
   contact: {}
   description: AREA backend API
@@ -254,4 +270,23 @@ paths:
           schema:
             $ref: '#/definitions/routes.errorResponse'
       summary: Current user
+  /users/me/providers:
+    get:
+      description: Returns the external providers linked to the authenticated user.
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/routes.userProvidersResponse'
+        "401":
+          description: Unauthorized
+          schema:
+            $ref: '#/definitions/routes.errorResponse'
+        "500":
+          description: Internal Server Error
+          schema:
+            $ref: '#/definitions/routes.errorResponse'
+      summary: List linked providers
 swagger: "2.0"

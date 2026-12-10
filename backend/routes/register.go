@@ -19,6 +19,7 @@ func RegisterRoutes(router gin.IRouter) {
 	router.POST("/providers/:provider/link", AuthMiddleware(), oauthHandler.Link)
 	router.GET("/providers/:provider/callback", oauthHandler.Callback)
 	router.GET("/users/me", AuthMiddleware(), MeHandler)
+	router.GET("/users/me/providers", AuthMiddleware(), UserProvidersHandler(providers.Default()))
 	router.GET("/providers", ProvidersHandler(providers.Default()))
 }
 
