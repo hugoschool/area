@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"log"
 	"os"
 	"strings"
@@ -36,7 +37,9 @@ func main() {
 
 	router := gin.Default()
 	router.Use(cors.New(corsConfig()))
-	routes.RegisterRoutes(router)
+	workflowService := routes.NewWorkflowService(false)
+	workflowService.Start(context.Background())
+	routes.RegisterRoutes(router, routes.WithWorkflowService(workflowService))
 	routes.RegisterDocs(router)
 
 	// Uses PORT env by default
