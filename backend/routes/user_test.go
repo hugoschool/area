@@ -172,3 +172,64 @@ func TestUserProvidersReturnsEmptyArray(t *testing.T) {
 		t.Errorf("expected no linked providers, got %s", w.Body.String())
 	}
 }
+
+func TestUserProviderUnlinkRequiresBearerToken(t *testing.T) {
+	setup(t)
+	r := newRouter()
+
+	w := doRequest(r, http.MethodDelete, "/users/me/providers/github", "", nil)
+	if w.Code != http.StatusUnauthorized {
+		t.Errorf("expected %d, got %d: %s", http.StatusUnauthorized, w.Code, w.Body.String())
+	}
+}
+
+func TestUserProviderUnlinkRemovesOnlyCurrentUserLink(t *testing.T) {
+	setup(t)
+	r := newRouter()
+
+	token, userID := registerLocalUser(t)
+	_, otherUserID := registerLocalUser(t)
+
+	accounts := []models.OAuthAccount{
+		{UserID: userID, Provider: "github", ProviderUserID: testUsername(t)},
+		{UserID: userID, Provider: "discord", ProviderUserID: testUsername(t)},
+		{UserID: otherUserID, Provider: "github", ProviderUserID: testUsername(t)},
+	}
+	if err := database.DB().Create(&accounts).Error; err != nil {
+		t.Fatalf("creating oauth accounts: %v", err)
+	}
+
+	w := doRequest(r, http.MethodDelete, "/users/me/providers/github", token, nil)
+	if w.Code != http.StatusNoContent {
+		t.Fatalf("expected %d, got %d: %s", http.StatusNoContent, w.Code, w.Body.String())
+	}
+
+	var remaining []models.OAuthAccount
+	if err := database.DB().Where("user_id = ?", userID).Order("provider").Find(&remaining).Error; err != nil {
+		t.Fatalf("loading oauth accounts: %v", err)
+	}
+	if len(remaining) != 1 || remaining[0].Provider != "discord" {
+		t.Errorf("unexpected remaining accounts: %+v", remaining)
+	}
+
+	var otherUserLinks int64
+	if err := database.DB().Model(&models.OAuthAccount{}).
+		Where("user_id = ? AND provider = ?", otherUserID, "github").
+		Count(&otherUserLinks).Error; err != nil {
+		t.Fatalf("counting other user's accounts: %v", err)
+	}
+	if otherUserLinks != 1 {
+		t.Errorf("expected other user's github link to remain, got %d", otherUserLinks)
+	}
+}
+
+func TestUserProviderUnlinkNotLinked(t *testing.T) {
+	setup(t)
+	r := newRouter()
+	token := register(t, r, testUsername(t))
+
+	w := doRequest(r, http.MethodDelete, "/users/me/providers/github", token, nil)
+	if w.Code != http.StatusNotFound {
+		t.Errorf("expected %d, got %d: %s", http.StatusNotFound, w.Code, w.Body.String())
+	}
+}

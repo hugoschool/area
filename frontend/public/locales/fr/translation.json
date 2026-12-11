@@ -19,5 +19,26 @@
         "taken": "Ce nom d'utilisateur est déjà pris.",
         "error": "Impossible de joindre le serveur, réessayez.",
         "switch": "Déjà un compte ? Se connecter"
+    },
+    "profile": {
+        "title": "Profil",
+        "memberSince": "Membre depuis",
+        "accountId": "Identifiant du compte",
+        "providers": "Fournisseurs",
+        "providersLoading": "Chargement des fournisseurs…",
+        "providersError": "Impossible de charger vos fournisseurs, réessayez.",
+        "noProviders": "Aucun fournisseur disponible.",
+        "linkedAs": "Associé en tant que {{id}}",
+        "link": "Associer",
+        "unlink": "Dissocier",
+        "linking": "Association…",
+        "unlinking": "Dissociation…",
+        "notConfigured": "Non configuré",
+        "linkError": "Impossible d'associer ce fournisseur, réessayez.",
+        "unlinkError": "Impossible de dissocier ce fournisseur, réessayez.",
+        "logout": "Se déconnecter",
+        "loading": "Chargement du profil…",
+        "error": "Impossible de charger votre profil, réessayez.",
+        "backHome": "Retour à l'accueil"
     }
 }

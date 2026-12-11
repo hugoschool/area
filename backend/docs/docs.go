@@ -122,10 +122,13 @@ const docTemplate = `{
                     }
                 ],
                 "responses": {
-                    "200": {
-                        "description": "OK",
-                        "schema": {
-                            "$ref": "#/definitions/routes.oauthLinkStatusResponse"
+                    "303": {
+                        "description": "See Other",
+                        "headers": {
+                            "Location": {
+                                "type": "string",
+                                "description": "Frontend profile URL"
+                            }
                         }
                     },
                     "400": {
@@ -317,6 +320,47 @@ const docTemplate = `{
                     }
                 }
             }
+        },
+        "/users/me/providers/{provider}": {
+            "delete": {
+                "description": "Removes the external provider linked to the authenticated user.",
+                "produces": [
+                    "application/json"
+                ],
+                "summary": "Unlink provider",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "Provider ID",
+                        "name": "provider",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "204": {
+                        "description": "No Content"
+                    },
+                    "401": {
+                        "description": "Unauthorized",
+                        "schema": {
+                            "$ref": "#/definitions/routes.errorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "Not Found",
+                        "schema": {
+                            "$ref": "#/definitions/routes.errorResponse"
+                        }
+                    },
+                    "500": {
+                        "description": "Internal Server Error",
+                        "schema": {
+                            "$ref": "#/definitions/routes.errorResponse"
+                        }
+                    }
+                }
+            }
         }
     },
     "definitions": {
@@ -346,6 +390,9 @@ const docTemplate = `{
         "routes.meResponse": {
             "type": "object",
             "properties": {
+                "created_at": {
+                    "type": "string"
+                },
                 "id": {
                     "type": "integer"
                 },
@@ -358,17 +405,6 @@ const docTemplate = `{
             "type": "object",
             "properties": {
                 "url": {
-                    "type": "string"
-                }
-            }
-        },
-        "routes.oauthLinkStatusResponse": {
-            "type": "object",
-            "properties": {
-                "linked": {
-                    "type": "boolean"
-                },
-                "provider": {
                     "type": "string"
                 }
             }

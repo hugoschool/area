@@ -20,6 +20,7 @@ func RegisterRoutes(router gin.IRouter) {
 	router.GET("/providers/:provider/callback", oauthHandler.Callback)
 	router.GET("/users/me", AuthMiddleware(), MeHandler)
 	router.GET("/users/me/providers", AuthMiddleware(), UserProvidersHandler(providers.Default()))
+	router.DELETE("/users/me/providers/:provider", AuthMiddleware(), UserProviderUnlinkHandler)
 	router.GET("/providers", ProvidersHandler(providers.Default()))
 }
 

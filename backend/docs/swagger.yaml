@@ -17,6 +17,8 @@ definitions:
     type: object
   routes.meResponse:
     properties:
+      created_at:
+        type: string
       id:
         type: integer
       username:
@@ -25,13 +27,6 @@ definitions:
   routes.oauthLinkResponse:
     properties:
       url:
-        type: string
-    type: object
-  routes.oauthLinkStatusResponse:
-    properties:
-      linked:
-        type: boolean
-      provider:
         type: string
     type: object
   routes.providerResponse:
@@ -158,10 +153,12 @@ paths:
       produces:
       - application/json
       responses:
-        "200":
-          description: OK
-          schema:
-            $ref: '#/definitions/routes.oauthLinkStatusResponse'
+        "303":
+          description: See Other
+          headers:
+            Location:
+              description: Frontend profile URL
+              type: string
         "400":
           description: Bad Request
           schema:
@@ -289,4 +286,31 @@ paths:
           schema:
             $ref: '#/definitions/routes.errorResponse'
       summary: List linked providers
+  /users/me/providers/{provider}:
+    delete:
+      description: Removes the external provider linked to the authenticated user.
+      parameters:
+      - description: Provider ID
+        in: path
+        name: provider
+        required: true
+        type: string
+      produces:
+      - application/json
+      responses:
+        "204":
+          description: No Content
+        "401":
+          description: Unauthorized
+          schema:
+            $ref: '#/definitions/routes.errorResponse'
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/routes.errorResponse'
+        "500":
+          description: Internal Server Error
+          schema:
+            $ref: '#/definitions/routes.errorResponse'
+      summary: Unlink provider
 swagger: "2.0"
