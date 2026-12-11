@@ -1,0 +1,655 @@
+package workflow
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"fmt"
+	"strings"
+	"sync"
+	"time"
+
+	"gorm.io/gorm"
+
+	"github.com/hugoschool/area/backend/models"
+)
+
+type Options struct {
+	Sync          bool
+	PublicBaseURL string
+	QueueSize     int
+	Workers       int
+}
+
+type TriggerRequest struct {
+	WorkflowID    int64
+	TriggerNodeID int64
+	Source        string
+	EventKey      string
+	Payload       map[string]any
+	Dedup         bool
+}
+
+type Service struct {
+	store   *Store
+	catalog *Catalog
+	engine  *Engine
+	opts    Options
+
+	queue     chan int64
+	startOnce sync.Once
+	started   bool
+	mu        sync.Mutex
+	locks     sync.Map
+}
+
+func NewService(db *gorm.DB, catalog *Catalog, opts Options) *Service {
+	if opts.QueueSize <= 0 {
+		opts.QueueSize = 100
+	}
+	if opts.Workers <= 0 {
+		opts.Workers = 4
+	}
+	opts.PublicBaseURL = strings.TrimRight(opts.PublicBaseURL, "/")
+	return &Service{
+		store:   NewStore(db),
+		catalog: catalog,
+		engine:  NewEngine(catalog),
+		opts:    opts,
+		queue:   make(chan int64, opts.QueueSize),
+	}
+}
+
+func (s *Service) Catalog() *Catalog {
+	return s.catalog
+}
+
+func (s *Service) Start(ctx context.Context) {
+	s.startOnce.Do(func() {
+		s.mu.Lock()
+		s.started = true
+		s.mu.Unlock()
+
+		_ = s.store.RecoverRuns(ctx)
+		if s.opts.Sync {
+			return
+		}
+		for index := 0; index < s.opts.Workers; index++ {
+			go s.worker(ctx)
+		}
+		go s.scheduler(ctx)
+		go s.purgeLoop(ctx)
+	})
+}
+
+func (s *Service) worker(ctx context.Context) {
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case runID := <-s.queue:
+			_ = s.ProcessRun(ctx, runID)
+		}
+	}
+}
+
+func (s *Service) scheduler(ctx context.Context) {
+	ticker := time.NewTicker(10 * time.Second)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case now := <-ticker.C:
+			_ = s.TickTimers(ctx, now)
+		}
+	}
+}
+
+func (s *Service) purgeLoop(ctx context.Context) {
+	ticker := time.NewTicker(6 * time.Hour)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case now := <-ticker.C:
+			_ = s.store.PurgeEvents(ctx, now.Add(-7*24*time.Hour))
+		}
+	}
+}
+
+func (s *Service) ListWorkflows(ctx context.Context, userID int64) ([]WorkflowSummary, error) {
+	workflows, err := s.store.ListWorkflows(ctx, userID)
+	if err != nil {
+		return nil, err
+	}
+	summaries := make([]WorkflowSummary, 0, len(workflows))
+	for _, item := range workflows {
+		summaries = append(summaries, WorkflowSummary{
+			ID:        item.ID,
+			Name:      item.Name,
+			Enabled:   item.Enabled,
+			CreatedAt: formatTime(item.CreatedAt),
+			UpdatedAt: formatTime(item.UpdatedAt),
+		})
+	}
+	return summaries, nil
+}
+
+func (s *Service) GetWorkflow(ctx context.Context, userID, workflowID int64) (WorkflowView, error) {
+	graph, err := s.store.GetWorkflow(ctx, userID, workflowID)
+	if err != nil {
+		return WorkflowView{}, err
+	}
+	return s.view(ctx, graph)
+}
+
+func (s *Service) CreateWorkflow(ctx context.Context, userID int64, input WorkflowInput) (WorkflowView, error) {
+	input = s.normalizeInput(input)
+	if err := ValidateWorkflow(input, s.catalog, input.Enabled); err != nil {
+		return WorkflowView{}, err
+	}
+	if err := s.checkAccounts(ctx, userID, input); err != nil {
+		return WorkflowView{}, err
+	}
+
+	workflow := &models.Workflow{
+		UserID:  userID,
+		Name:    strings.TrimSpace(input.Name),
+		Enabled: input.Enabled,
+	}
+	nodes, edges := buildModels(input)
+	graph, err := s.store.CreateWorkflow(ctx, workflow, nodes, edges)
+	if err != nil {
+		return WorkflowView{}, err
+	}
+	if err := s.syncTriggerResources(ctx, graph); err != nil {
+		return WorkflowView{}, err
+	}
+	graph, err = s.store.GetWorkflowByID(ctx, graph.Workflow.ID)
+	if err != nil {
+		return WorkflowView{}, err
+	}
+	return s.view(ctx, graph)
+}
+
+func (s *Service) ReplaceWorkflow(ctx context.Context, userID, workflowID int64, input WorkflowInput) (WorkflowView, error) {
+	input = s.normalizeInput(input)
+	if err := ValidateWorkflow(input, s.catalog, input.Enabled); err != nil {
+		return WorkflowView{}, err
+	}
+	if err := s.checkAccounts(ctx, userID, input); err != nil {
+		return WorkflowView{}, err
+	}
+
+	nodes, edges := buildModels(input)
+	graph, err := s.store.ReplaceWorkflow(ctx, userID, workflowID, strings.TrimSpace(input.Name), input.Enabled, nodes, edges)
+	if err != nil {
+		return WorkflowView{}, err
+	}
+	if err := s.syncTriggerResources(ctx, graph); err != nil {
+		return WorkflowView{}, err
+	}
+	graph, err = s.store.GetWorkflowByID(ctx, graph.Workflow.ID)
+	if err != nil {
+		return WorkflowView{}, err
+	}
+	return s.view(ctx, graph)
+}
+
+func (s *Service) SetEnabled(ctx context.Context, userID, workflowID int64, enabled bool) (WorkflowView, error) {
+	graph, err := s.store.GetWorkflow(ctx, userID, workflowID)
+	if err != nil {
+		return WorkflowView{}, err
+	}
+	if enabled {
+		if err := s.validateGraph(graph, true); err != nil {
+			return WorkflowView{}, err
+		}
+		if err := s.checkGraphAccounts(ctx, userID, graph); err != nil {
+			return WorkflowView{}, err
+		}
+	}
+	graph, err = s.store.SetEnabled(ctx, userID, workflowID, enabled)
+	if err != nil {
+		return WorkflowView{}, err
+	}
+	if err := s.syncTriggerResources(ctx, graph); err != nil {
+		return WorkflowView{}, err
+	}
+	return s.view(ctx, graph)
+}
+
+func (s *Service) RenameWorkflow(ctx context.Context, userID, workflowID int64, name string) (WorkflowView, error) {
+	name = strings.TrimSpace(name)
+	if name == "" {
+		return WorkflowView{}, invalid("workflow name is required")
+	}
+	if len(name) > maxWorkflowName {
+		return WorkflowView{}, invalid("workflow name must be at most %d characters", maxWorkflowName)
+	}
+	if err := s.store.UpdateName(ctx, userID, workflowID, name); err != nil {
+		return WorkflowView{}, err
+	}
+	return s.GetWorkflow(ctx, userID, workflowID)
+}
+
+func (s *Service) DeleteWorkflow(ctx context.Context, userID, workflowID int64) error {
+	return s.store.DeleteWorkflow(ctx, userID, workflowID)
+}
+
+func (s *Service) ManualRun(ctx context.Context, userID, workflowID int64, payload map[string]any) (*models.WorkflowRun, error) {
+	graph, err := s.store.GetWorkflow(ctx, userID, workflowID)
+	if err != nil {
+		return nil, err
+	}
+	trigger, ok := graph.TriggerNode()
+	if !ok {
+		return nil, invalid("workflow has no trigger")
+	}
+	if payload == nil {
+		payload = map[string]any{}
+	}
+	event := map[string]any{
+		"body":        payload,
+		"headers":     map[string]any{},
+		"query":       map[string]any{},
+		"received_at": time.Now().UTC().Format(time.RFC3339),
+	}
+	run, _, err := s.triggerGraph(ctx, graph, trigger, SourceManual, "", event, false)
+	return run, err
+}
+
+func (s *Service) TriggerWebhook(ctx context.Context, token, eventKey string, payload map[string]any) (*models.WorkflowRun, bool, error) {
+	graph, record, err := s.store.WorkflowByToken(ctx, token)
+	if err != nil {
+		return nil, false, err
+	}
+	trigger, ok := graph.NodeByID(record.NodeID)
+	if !ok || trigger.Kind != KindAction {
+		return nil, false, ErrNotFound
+	}
+	run, duplicate, err := s.triggerGraph(ctx, graph, trigger, SourceWebhook, eventKey, payload, true)
+	return run, duplicate, err
+}
+
+func (s *Service) Trigger(ctx context.Context, request TriggerRequest) (*models.WorkflowRun, bool, error) {
+	graph, err := s.store.GetWorkflowByID(ctx, request.WorkflowID)
+	if err != nil {
+		return nil, false, err
+	}
+	var trigger *models.WorkflowNode
+	if request.TriggerNodeID != 0 {
+		node, ok := graph.NodeByID(request.TriggerNodeID)
+		if !ok || node.Kind != KindAction {
+			return nil, false, ErrNotFound
+		}
+		trigger = node
+	} else {
+		node, ok := graph.TriggerNode()
+		if !ok {
+			return nil, false, ErrNotFound
+		}
+		trigger = node
+	}
+	return s.triggerGraph(ctx, graph, trigger, request.Source, request.EventKey, request.Payload, request.Dedup)
+}
+
+func (s *Service) triggerGraph(ctx context.Context, graph *Graph, trigger *models.WorkflowNode, source, eventKey string, payload map[string]any, dedup bool) (*models.WorkflowRun, bool, error) {
+	if !graph.Workflow.Enabled {
+		return nil, false, ErrDisabled
+	}
+	if err := s.validateGraph(graph, true); err != nil {
+		return nil, false, err
+	}
+	if err := s.checkGraphAccounts(ctx, graph.Workflow.UserID, graph); err != nil {
+		return nil, false, err
+	}
+	if payload == nil {
+		payload = map[string]any{}
+	}
+	if source == "" {
+		source = SourceManual
+	}
+	if eventKey == "" && dedup {
+		eventKey = fingerprint(payload)
+	}
+	if dedup {
+		duplicate, err := s.store.MarkEvent(ctx, graph.Workflow.ID, trigger.ID, eventKey)
+		if err != nil {
+			return nil, false, err
+		}
+		if duplicate {
+			return nil, true, nil
+		}
+	}
+
+	triggerID := trigger.ID
+	run := &models.WorkflowRun{
+		WorkflowID:    graph.Workflow.ID,
+		TriggerNodeID: &triggerID,
+		TriggerSource: source,
+		EventKey:      eventKey,
+		Payload:       cloneMap(payload),
+		Status:        models.RunPending,
+	}
+	if err := s.store.CreateRun(ctx, run); err != nil {
+		return nil, false, err
+	}
+
+	if s.opts.Sync {
+		_ = s.ProcessRun(ctx, run.ID)
+		finished, err := s.store.GetRunByID(ctx, run.ID)
+		if err != nil {
+			return nil, false, err
+		}
+		return finished, false, nil
+	}
+	s.dispatch(run.ID)
+	return run, false, nil
+}
+
+func (s *Service) dispatch(runID int64) {
+	s.mu.Lock()
+	started := s.started
+	s.mu.Unlock()
+	if !started {
+		go func() {
+			_ = s.ProcessRun(context.Background(), runID)
+		}()
+		return
+	}
+	select {
+	case s.queue <- runID:
+	default:
+		go func() {
+			_ = s.ProcessRun(context.Background(), runID)
+		}()
+	}
+}
+
+func (s *Service) ProcessRun(ctx context.Context, runID int64) error {
+	run, err := s.store.GetRunByID(ctx, runID)
+	if err != nil {
+		return err
+	}
+	if run.Status == models.RunSucceeded || run.Status == models.RunFailed {
+		return nil
+	}
+
+	lock := s.workflowLock(run.WorkflowID)
+	lock.Lock()
+	defer lock.Unlock()
+
+	run, err = s.store.GetRunByID(ctx, runID)
+	if err != nil {
+		return err
+	}
+	if run.Status == models.RunSucceeded || run.Status == models.RunFailed {
+		return nil
+	}
+
+	graph, err := s.store.GetWorkflowByID(ctx, run.WorkflowID)
+	if err != nil {
+		_ = s.store.FinishRun(ctx, run.ID, models.RunFailed, "workflow no longer exists")
+		return nil
+	}
+	if !graph.Workflow.Enabled {
+		_ = s.store.FinishRun(ctx, run.ID, models.RunFailed, "workflow is disabled")
+		return nil
+	}
+	if err := s.validateGraph(graph, true); err != nil {
+		_ = s.store.FinishRun(ctx, run.ID, models.RunFailed, err.Error())
+		return nil
+	}
+
+	triggerID := int64(0)
+	if run.TriggerNodeID != nil {
+		triggerID = *run.TriggerNodeID
+	} else if trigger, ok := graph.TriggerNode(); ok {
+		triggerID = trigger.ID
+	}
+	if triggerID == 0 {
+		_ = s.store.FinishRun(ctx, run.ID, models.RunFailed, "workflow has no trigger")
+		return nil
+	}
+
+	if err := s.store.MarkRunRunning(ctx, run.ID); err != nil {
+		return err
+	}
+	err = s.engine.Execute(ctx, ExecutionInput{
+		WorkflowID:    graph.Workflow.ID,
+		RunID:         run.ID,
+		UserID:        graph.Workflow.UserID,
+		TriggerNodeID: triggerID,
+		Event: Event{
+			Payload:    cloneMap(run.Payload),
+			ReceivedAt: run.CreatedAt,
+			EventKey:   run.EventKey,
+			Source:     run.TriggerSource,
+		},
+		Graph: graph,
+	}, s.store)
+	if err != nil {
+		_ = s.store.FinishRun(ctx, run.ID, models.RunFailed, err.Error())
+		return err
+	}
+	_ = s.store.FinishRun(ctx, run.ID, models.RunSucceeded, "")
+	return nil
+}
+
+func (s *Service) TickTimers(ctx context.Context, now time.Time) error {
+	due, err := s.store.DueTimers(ctx, now, 100)
+	if err != nil {
+		return err
+	}
+	for _, timer := range due {
+		graph, err := s.store.GetWorkflowByID(ctx, timer.WorkflowID)
+		if err != nil {
+			_ = s.store.DeleteTriggerStates(ctx, timer.WorkflowID)
+			continue
+		}
+		node, ok := graph.NodeByID(timer.NodeID)
+		if !ok || node.Kind != KindAction {
+			_ = s.store.DeleteTriggerStates(ctx, timer.WorkflowID)
+			continue
+		}
+		interval := intervalFor(node)
+		eventKey := fmt.Sprintf("timer:%d:%d", node.ID, timer.NextRunAt.Unix())
+		_, _, _ = s.triggerGraph(ctx, graph, node, SourceTimer, eventKey, map[string]any{
+			"scheduled_at":     timer.NextRunAt.UTC().Format(time.RFC3339),
+			"interval_seconds": interval.Seconds(),
+		}, true)
+		_ = s.store.AdvanceTimer(ctx, timer.WorkflowID, timer.NodeID, now, now.Add(interval))
+	}
+	return nil
+}
+
+func (s *Service) ListRuns(ctx context.Context, userID, workflowID int64, limit int) ([]models.WorkflowRun, error) {
+	if _, err := s.store.GetWorkflow(ctx, userID, workflowID); err != nil {
+		return nil, err
+	}
+	return s.store.ListRuns(ctx, userID, workflowID, limit)
+}
+
+func (s *Service) GetRun(ctx context.Context, userID, workflowID, runID int64) (*RunView, error) {
+	return s.store.GetRun(ctx, userID, workflowID, runID)
+}
+
+func (s *Service) view(ctx context.Context, graph *Graph) (WorkflowView, error) {
+	token, _, err := s.store.WebhookToken(ctx, graph.Workflow.ID)
+	if err != nil {
+		return WorkflowView{}, err
+	}
+	return graph.View(s.opts.PublicBaseURL, token), nil
+}
+
+func (s *Service) validateGraph(graph *Graph, executable bool) error {
+	return ValidateWorkflow(graphInput(graph), s.catalog, executable)
+}
+
+func (s *Service) checkAccounts(ctx context.Context, userID int64, input WorkflowInput) error {
+	for _, node := range input.Nodes {
+		if node.AccountID == nil {
+			continue
+		}
+		if err := s.store.CheckAccount(ctx, userID, *node.AccountID, node.Service); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (s *Service) checkGraphAccounts(ctx context.Context, userID int64, graph *Graph) error {
+	for _, node := range graph.Nodes {
+		if node.AccountID == nil {
+			continue
+		}
+		if err := s.store.CheckAccount(ctx, userID, *node.AccountID, node.Service); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (s *Service) normalizeInput(input WorkflowInput) WorkflowInput {
+	input.Name = strings.TrimSpace(input.Name)
+	for index := range input.Nodes {
+		node := &input.Nodes[index]
+		if node.Params == nil {
+			node.Params = map[string]any{}
+		}
+		params, _, ok := definitionForNode(s.catalog, node.Kind, node.Service, node.Name)
+		if ok {
+			node.Params = ApplyDefaults(params, node.Params)
+		}
+	}
+	return input
+}
+
+func (s *Service) syncTriggerResources(ctx context.Context, graph *Graph) error {
+	trigger, ok := graph.TriggerNode()
+	if !ok {
+		_ = s.store.DeleteWebhookToken(ctx, graph.Workflow.ID)
+		_ = s.store.DeleteTriggerStates(ctx, graph.Workflow.ID)
+		return nil
+	}
+
+	if trigger.Service == "webhook" && trigger.Name == "received" {
+		if _, err := s.store.EnsureWebhookToken(ctx, graph.Workflow.ID, trigger.ID); err != nil {
+			return err
+		}
+	} else if err := s.store.DeleteWebhookToken(ctx, graph.Workflow.ID); err != nil {
+		return err
+	}
+
+	if trigger.Service == "timer" && trigger.Name == "every" {
+		next := time.Now().Add(intervalFor(trigger))
+		if err := s.store.ReplaceTriggerStates(ctx, graph.Workflow.ID, trigger.ID, next); err != nil {
+			return err
+		}
+	} else if err := s.store.DeleteTriggerStates(ctx, graph.Workflow.ID); err != nil {
+		return err
+	}
+	return nil
+}
+
+func (s *Service) workflowLock(workflowID int64) *sync.Mutex {
+	value, _ := s.locks.LoadOrStore(workflowID, &sync.Mutex{})
+	return value.(*sync.Mutex)
+}
+
+func graphInput(graph *Graph) WorkflowInput {
+	input := WorkflowInput{
+		Name:    graph.Workflow.Name,
+		Enabled: graph.Workflow.Enabled,
+		Nodes:   make([]NodeInput, 0, len(graph.Nodes)),
+		Edges:   make([]EdgeInput, 0, len(graph.Edges)),
+	}
+	for _, node := range graph.Nodes {
+		input.Nodes = append(input.Nodes, NodeInput{
+			Ref:       node.NodeRef,
+			Kind:      node.Kind,
+			Service:   node.Service,
+			Name:      node.Name,
+			Params:    node.Params,
+			Position:  Position{X: node.PositionX, Y: node.PositionY},
+			AccountID: node.AccountID,
+		})
+	}
+	byID := make(map[int64]string, len(graph.Nodes))
+	for _, node := range graph.Nodes {
+		byID[node.ID] = node.NodeRef
+	}
+	for _, edge := range graph.Edges {
+		input.Edges = append(input.Edges, EdgeInput{
+			Source: byID[edge.SourceNodeID],
+			Target: byID[edge.TargetNodeID],
+			Branch: edge.Branch,
+		})
+	}
+	return input
+}
+
+func buildModels(input WorkflowInput) ([]models.WorkflowNode, []EdgeSpec) {
+	nodes := make([]models.WorkflowNode, 0, len(input.Nodes))
+	for _, node := range input.Nodes {
+		params := node.Params
+		if params == nil {
+			params = map[string]any{}
+		}
+		accountID := node.AccountID
+		nodes = append(nodes, models.WorkflowNode{
+			NodeRef:   node.Ref,
+			Kind:      node.Kind,
+			Service:   node.Service,
+			Name:      node.Name,
+			Params:    params,
+			PositionX: node.Position.X,
+			PositionY: node.Position.Y,
+			AccountID: accountID,
+		})
+	}
+	edges := make([]EdgeSpec, 0, len(input.Edges))
+	for _, edge := range input.Edges {
+		edges = append(edges, EdgeSpec{
+			SourceRef: edge.Source,
+			TargetRef: edge.Target,
+			Branch:    edge.Branch,
+		})
+	}
+	return nodes, edges
+}
+
+func intervalFor(node *models.WorkflowNode) time.Duration {
+	value, present := node.Params["interval_seconds"]
+	if !present {
+		value = 300
+	}
+	seconds, ok := numberValue(value)
+	if !ok || seconds < 1 {
+		seconds = 300
+	}
+	return time.Duration(seconds * float64(time.Second))
+}
+
+func fingerprint(payload map[string]any) string {
+	encoded, err := json.Marshal(payload)
+	if err != nil {
+		encoded = []byte(fmt.Sprint(payload))
+	}
+	sum := sha256.Sum256(encoded)
+	return "sha256:" + hex.EncodeToString(sum[:])
+}
+
+// FingerprintPayload returns a stable key for a JSON payload. It is used by
+// webhook triggers that do not provide an explicit event ID.
+func FingerprintPayload(payload map[string]any) string {
+	return fingerprint(payload)
+}
+
+func formatTime(value time.Time) string {
+	return value.UTC().Format(time.RFC3339)
+}
