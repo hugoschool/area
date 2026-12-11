@@ -372,6 +372,10 @@ func GetRunHandler(service *workflow.Service) gin.HandlerFunc {
 		}
 		view, err := service.GetRun(c.Request.Context(), user.ID, id, runID)
 		if err != nil {
+			if errors.Is(err, workflow.ErrNotFound) {
+				c.JSON(http.StatusNotFound, errorResponse{Error: "run not found"})
+				return
+			}
 			writeWorkflowError(c, err)
 			return
 		}
