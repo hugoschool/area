@@ -19,5 +19,125 @@
         "taken": "Ce nom d'utilisateur est déjà pris.",
         "error": "Impossible de joindre le serveur, réessayez.",
         "switch": "Déjà un compte ? Se connecter"
+    },
+    "profile": {
+        "title": "Profil",
+        "memberSince": "Membre depuis",
+        "accountId": "Identifiant du compte",
+        "providers": "Fournisseurs",
+        "providersLoading": "Chargement des fournisseurs…",
+        "providersError": "Impossible de charger vos fournisseurs, réessayez.",
+        "noProviders": "Aucun fournisseur disponible.",
+        "linkedAs": "Associé en tant que {{id}}",
+        "link": "Associer",
+        "unlink": "Dissocier",
+        "linking": "Association…",
+        "unlinking": "Dissociation…",
+        "notConfigured": "Non configuré",
+        "linkError": "Impossible d'associer ce fournisseur, réessayez.",
+        "unlinkError": "Impossible de dissocier ce fournisseur, réessayez.",
+        "logout": "Se déconnecter",
+        "loading": "Chargement du profil…",
+        "error": "Impossible de charger votre profil, réessayez.",
+        "backHome": "Retour à l'accueil"
+    },
+    "build": {
+        "title": "Créer",
+        "untitled": "Workflow sans nom",
+        "loading": "Chargement…",
+        "notFound": "Workflow introuvable",
+        "startNew": "Démarrer un nouveau workflow",
+        "back": "Retour",
+        "save": "Enregistrer",
+        "saved": "Enregistré",
+        "saveFailed": "Échec de l'enregistrement",
+        "newWorkflow": "Nouveau workflow",
+        "authRequired": "Vous devez être connecté pour créer un workflow.",
+        "signIn": "Se connecter",
+        "catalog": {
+            "title": "Catalogue",
+            "close": "Fermer",
+            "hint": "Glissez un élément sur le canevas, ou cliquez pour l'ajouter."
+        },
+        "resume": {
+            "label": "Workflows enregistrés",
+            "placeholder": "Ouvrir un workflow enregistré…",
+            "empty": "Aucun workflow enregistré",
+            "confirm": "Abandonner les modifications non enregistrées et ouvrir un autre workflow ?"
+        },
+        "inspector": {
+            "settings": "Paramètres du workflow",
+            "name": "Nom",
+            "enabled": "Activé",
+            "remove": "Supprimer",
+            "noParameters": "Aucun paramètre.",
+            "noSelection": "Sélectionnez un nœud pour modifier ses paramètres.",
+            "selectPlaceholder": "Sélectionner…"
+        },
+        "validation": {
+            "triggers_one": "{{count}} déclencheur",
+            "triggers_other": "{{count}} déclencheurs",
+            "actions_one": "{{count}} action",
+            "actions_other": "{{count}} actions"
+        },
+        "services": {
+            "timer": "Minuteur",
+            "github": "GitHub",
+            "discord": "Discord",
+            "webhook": "Webhook"
+        },
+        "nodes": {
+            "timer": {
+                "every": {
+                    "name": "À intervalle régulier",
+                    "description": "Se déclenche à intervalle régulier."
+                }
+            },
+            "github": {
+                "new_push": {
+                    "name": "Nouveau push",
+                    "description": "Se déclenche lorsqu'un dépôt reçoit un push."
+                },
+                "create_issue": {
+                    "name": "Créer une issue",
+                    "description": "Ouvre une nouvelle issue sur un dépôt."
+                }
+            },
+            "discord": {
+                "send_message": {
+                    "name": "Envoyer un message",
+                    "description": "Publie un message dans un canal Discord."
+                }
+            },
+            "webhook": {
+                "received": {
+                    "name": "Webhook reçu",
+                    "description": "Se déclenche lorsqu'une requête HTTP entrante est reçue."
+                }
+            }
+        },
+        "fields": {
+            "repo": "Dépôt",
+            "interval": "Intervalle",
+            "title": "Titre de l'issue",
+            "channel": "Canal",
+            "message": "Message",
+            "intervalOptions": {
+                "minute": "Chaque minute",
+                "hour": "Chaque heure",
+                "day": "Chaque jour"
+            }
+        },
+        "errors": {
+            "nameRequired": "Le workflow doit avoir un nom.",
+            "triggerRequired": "Le workflow doit avoir exactement un déclencheur.",
+            "actionRequired": "Le workflow doit avoir au moins une action.",
+            "paramRequired": "{{node}} : le champ {{field}} est obligatoire."
+        },
+        "warnings": {
+            "unknownCatalog": "Ce nœud référence un service inconnu ({{node}}).",
+            "duplicateAction": "Deux actions sont identiques.",
+            "unconnectedAction": "{{node}} n'est pas relié au déclencheur."
+        }
     }
 }

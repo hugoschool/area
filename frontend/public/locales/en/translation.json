@@ -19,5 +19,104 @@
         "taken": "This username is already taken.",
         "error": "Could not reach the server, try again.",
         "switch": "Already have an account? Sign in"
+    },
+    "build": {
+        "title": "Build",
+        "untitled": "Untitled workflow",
+        "loading": "Loading…",
+        "notFound": "Workflow not found",
+        "startNew": "Start a new workflow",
+        "back": "Back",
+        "save": "Save",
+        "saved": "Saved",
+        "saveFailed": "Save failed",
+        "newWorkflow": "New workflow",
+        "authRequired": "You need to be signed in to build a workflow.",
+        "signIn": "Sign in",
+        "catalog": {
+            "title": "Catalog",
+            "close": "Close",
+            "hint": "Drag an item onto the canvas, or click to add it."
+        },
+        "resume": {
+            "label": "Saved workflows",
+            "placeholder": "Open a saved workflow…",
+            "empty": "No saved workflows yet",
+            "confirm": "Discard unsaved changes and open another workflow?"
+        },
+        "inspector": {
+            "settings": "Workflow settings",
+            "name": "Name",
+            "enabled": "Enabled",
+            "remove": "Remove",
+            "noParameters": "No parameters.",
+            "noSelection": "Select a node to edit its parameters.",
+            "selectPlaceholder": "Select…"
+        },
+        "validation": {
+            "triggers_one": "{{count}} trigger",
+            "triggers_other": "{{count}} triggers",
+            "actions_one": "{{count}} action",
+            "actions_other": "{{count}} actions"
+        },
+        "services": {
+            "timer": "Timer",
+            "github": "GitHub",
+            "discord": "Discord",
+            "webhook": "Webhook"
+        },
+        "nodes": {
+            "timer": {
+                "every": {
+                    "name": "Every interval",
+                    "description": "Fires on a fixed time interval."
+                }
+            },
+            "github": {
+                "new_push": {
+                    "name": "New push",
+                    "description": "Triggered when a repository receives a push."
+                },
+                "create_issue": {
+                    "name": "Create issue",
+                    "description": "Opens a new issue on a repository."
+                }
+            },
+            "discord": {
+                "send_message": {
+                    "name": "Send message",
+                    "description": "Posts a message to a Discord channel."
+                }
+            },
+            "webhook": {
+                "received": {
+                    "name": "Webhook received",
+                    "description": "Triggered when an incoming HTTP request is received."
+                }
+            }
+        },
+        "fields": {
+            "repo": "Repository",
+            "interval": "Interval",
+            "title": "Issue title",
+            "channel": "Channel",
+            "message": "Message",
+            "intervalOptions": {
+                "minute": "Every minute",
+                "hour": "Every hour",
+                "day": "Every day"
+            }
+        },
+        "errors": {
+            "nameRequired": "The workflow needs a name.",
+            "triggerRequired": "The workflow needs exactly one trigger.",
+            "actionRequired": "The workflow needs at least one action.",
+            "paramRequired": "{{node}}: {{field}} is required."
+        },
+        "warnings": {
+            "unknownCatalog": "This node refers to an unknown service ({{node}}).",
+            "duplicateAction": "Two actions are identical.",
+            "unconnectedAction": "{{node}} is not connected to the trigger."
+        }
     }
 }

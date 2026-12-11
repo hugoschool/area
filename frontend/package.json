@@ -21,6 +21,7 @@
         "@capacitor/core": "^9.0.0",
         "@react-router/node": "^8.5.3",
         "@react-router/serve": "^8.5.3",
+        "@xyflow/react": "^13.0.3",
         "i18next": "^27.2.10",
         "i18next-browser-languagedetector": "^8.3.1",
         "i18next-http-backend": "^4.1.2",
