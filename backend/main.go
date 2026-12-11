@@ -2,9 +2,14 @@ package main
 
 import (
 	"context"
+	"errors"
 	"log"
+	"net/http"
 	"os"
+	"os/signal"
 	"strings"
+	"syscall"
+	"time"
 
 	"github.com/gin-contrib/cors"
 	"github.com/gin-gonic/gin"
@@ -35,19 +40,53 @@ func main() {
 		panic("JWT_SECRET environment variable is not set")
 	}
 
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+
+	// Keep workflow workers on their own context so HTTP handlers can drain
+	// while workers keep consuming the queue, then cancel the workers after.
+	workerCtx, cancelWorkers := context.WithCancel(context.Background())
+	defer cancelWorkers()
+
 	router := gin.Default()
 	router.Use(cors.New(corsConfig()))
 	workflowService := routes.NewWorkflowService(false)
-	workflowService.Start(context.Background())
+	workflowService.Start(workerCtx)
 	routes.RegisterRoutes(router, routes.WithWorkflowService(workflowService))
 	routes.RegisterDocs(router)
 
 	// Uses PORT env by default
 	// See Gin's deployment docs
-	err = router.Run()
-	if err != nil {
-		panic(err)
+	addr := ":8080"
+	if port := os.Getenv("PORT"); port != "" {
+		addr = ":" + port
 	}
+	server := &http.Server{
+		Addr:              addr,
+		Handler:           router,
+		ReadTimeout:       30 * time.Second,
+		ReadHeaderTimeout: 10 * time.Second,
+		WriteTimeout:      60 * time.Second,
+		IdleTimeout:       60 * time.Second,
+	}
+	go func() {
+		if err := server.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
+			log.Fatalf("server: %v", err)
+		}
+	}()
+
+	<-ctx.Done()
+	// Stop accepting new HTTP work and drain in-flight handlers first. The
+	// workers keep draining the queue during this window, so a handler blocked
+	// on a full queue can still finish. Then stop dispatching and cancel the
+	// workflow workers; runs left pending are recovered on the next start.
+	shutdownCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	if err := server.Shutdown(shutdownCtx); err != nil {
+		log.Printf("server shutdown: %v", err)
+	}
+	workflowService.Stop()
+	cancelWorkers()
 }
 
 func corsConfig() cors.Config {
