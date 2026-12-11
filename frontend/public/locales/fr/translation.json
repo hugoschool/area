@@ -57,7 +57,157 @@
         "catalog": {
             "title": "Catalogue",
             "close": "Fermer",
-            "hint": "Glissez un élément sur le canevas, ou cliquez pour l'ajouter."
+            "hint": "Glissez un élément sur le canevas, ou cliquez pour l'ajouter.",
+            "triggers": "Déclencheurs",
+            "reactions": "Réactions",
+            "conditions": "Conditions",
+            "loading": "Chargement des capacités…",
+            "error": "Impossible de charger le catalogue des capacités.",
+            "retry": "Réessayer",
+            "services": {
+                "webhook": "Webhook",
+                "timer": "Minuteur",
+                "core": "Cœur",
+                "github": "GitHub",
+                "rss": "RSS / Atom"
+            },
+            "capabilities": {
+                "webhook": {
+                    "received": {
+                        "name": "Webhook entrant",
+                        "description": "Reçoit une requête HTTP POST sur une URL générée et démarre le workflow."
+                    },
+                    "request": {
+                        "name": "Envoyer une requête HTTP",
+                        "description": "Envoie une requête HTTP vers une URL.",
+                        "params": {
+                            "method": {
+                                "label": "Méthode"
+                            },
+                            "url": {
+                                "label": "URL"
+                            },
+                            "headers": {
+                                "label": "En-têtes"
+                            },
+                            "body": {
+                                "label": "Corps"
+                            }
+                        }
+                    }
+                },
+                "timer": {
+                    "every": {
+                        "name": "À intervalle régulier",
+                        "description": "Déclenche le workflow toutes les N secondes.",
+                        "params": {
+                            "interval_seconds": {
+                                "label": "Intervalle (secondes)"
+                            }
+                        }
+                    }
+                },
+                "core": {
+                    "equals": {
+                        "name": "Égal à",
+                        "description": "Vrai lorsque la valeur au chemin est égale à la valeur attendue.",
+                        "params": {
+                            "path": {
+                                "label": "Chemin de la valeur"
+                            },
+                            "value": {
+                                "label": "Valeur"
+                            }
+                        }
+                    },
+                    "not_equals": {
+                        "name": "Différent de",
+                        "description": "Vrai lorsque la valeur au chemin est différente de la valeur attendue.",
+                        "params": {
+                            "path": {
+                                "label": "Chemin de la valeur"
+                            },
+                            "value": {
+                                "label": "Valeur"
+                            }
+                        }
+                    },
+                    "contains": {
+                        "name": "Contient",
+                        "description": "Vrai lorsque le texte au chemin contient le texte attendu.",
+                        "params": {
+                            "path": {
+                                "label": "Chemin de la valeur"
+                            },
+                            "value": {
+                                "label": "Valeur"
+                            }
+                        }
+                    },
+                    "starts_with": {
+                        "name": "Commence par",
+                        "description": "Vrai lorsque le texte au chemin commence par le texte attendu.",
+                        "params": {
+                            "path": {
+                                "label": "Chemin de la valeur"
+                            },
+                            "value": {
+                                "label": "Valeur"
+                            }
+                        }
+                    },
+                    "ends_with": {
+                        "name": "Se termine par",
+                        "description": "Vrai lorsque le texte au chemin se termine par le texte attendu.",
+                        "params": {
+                            "path": {
+                                "label": "Chemin de la valeur"
+                            },
+                            "value": {
+                                "label": "Valeur"
+                            }
+                        }
+                    },
+                    "exists": {
+                        "name": "Existe",
+                        "description": "Vrai lorsque le chemin correspond à une valeur.",
+                        "params": {
+                            "path": {
+                                "label": "Chemin de la valeur"
+                            }
+                        }
+                    },
+                    "greater_than": {
+                        "name": "Supérieur à",
+                        "description": "Vrai lorsque le nombre au chemin est supérieur au nombre attendu.",
+                        "params": {
+                            "path": {
+                                "label": "Chemin de la valeur"
+                            },
+                            "value": {
+                                "label": "Valeur"
+                            }
+                        }
+                    },
+                    "less_than": {
+                        "name": "Inférieur à",
+                        "description": "Vrai lorsque le nombre au chemin est inférieur au nombre attendu.",
+                        "params": {
+                            "path": {
+                                "label": "Chemin de la valeur"
+                            },
+                            "value": {
+                                "label": "Valeur"
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        "kinds": {
+            "action": "Déclencheur",
+            "condition": "Condition",
+            "reaction": "Réaction"
         },
         "resume": {
             "label": "Workflows enregistrés",
@@ -72,72 +222,96 @@
             "remove": "Supprimer",
             "noParameters": "Aucun paramètre.",
             "noSelection": "Sélectionnez un nœud pour modifier ses paramètres.",
-            "selectPlaceholder": "Sélectionner…"
+            "selectPlaceholder": "Sélectionner…",
+            "jsonInvalid": "JSON invalide."
         },
         "validation": {
             "triggers_one": "{{count}} déclencheur",
             "triggers_other": "{{count}} déclencheurs",
-            "actions_one": "{{count}} action",
-            "actions_other": "{{count}} actions"
-        },
-        "services": {
-            "timer": "Minuteur",
-            "github": "GitHub",
-            "discord": "Discord",
-            "webhook": "Webhook"
-        },
-        "nodes": {
-            "timer": {
-                "every": {
-                    "name": "À intervalle régulier",
-                    "description": "Se déclenche à intervalle régulier."
-                }
-            },
-            "github": {
-                "new_push": {
-                    "name": "Nouveau push",
-                    "description": "Se déclenche lorsqu'un dépôt reçoit un push."
-                },
-                "create_issue": {
-                    "name": "Créer une issue",
-                    "description": "Ouvre une nouvelle issue sur un dépôt."
-                }
-            },
-            "discord": {
-                "send_message": {
-                    "name": "Envoyer un message",
-                    "description": "Publie un message dans un canal Discord."
-                }
-            },
-            "webhook": {
-                "received": {
-                    "name": "Webhook reçu",
-                    "description": "Se déclenche lorsqu'une requête HTTP entrante est reçue."
-                }
-            }
-        },
-        "fields": {
-            "repo": "Dépôt",
-            "interval": "Intervalle",
-            "title": "Titre de l'issue",
-            "channel": "Canal",
-            "message": "Message",
-            "intervalOptions": {
-                "minute": "Chaque minute",
-                "hour": "Chaque heure",
-                "day": "Chaque jour"
-            }
+            "conditions_one": "{{count}} condition",
+            "conditions_other": "{{count}} conditions",
+            "reactions_one": "{{count}} réaction",
+            "reactions_other": "{{count}} réactions"
         },
         "errors": {
             "nameRequired": "Le workflow doit avoir un nom.",
             "triggerRequired": "Le workflow doit avoir exactement un déclencheur.",
-            "actionRequired": "Le workflow doit avoir au moins une action.",
-            "paramRequired": "{{node}} : le champ {{field}} est obligatoire."
+            "triggerRef": "La référence du nœud déclencheur doit être \"trigger\".",
+            "conditionLimit": "Un workflow peut avoir au plus une condition.",
+            "reactionRequired": "Le workflow doit avoir au moins une réaction.",
+            "unknownCapability": "Le nœud {{ref}} utilise une capacité que le serveur ne fournit pas.",
+            "invalidRef": "La référence du nœud {{ref}} est invalide.",
+            "duplicateRef": "La référence du nœud {{ref}} est utilisée deux fois.",
+            "paramRequired": "{{node}} : le champ {{field}} est obligatoire.",
+            "paramType": "{{node}} : la valeur du champ {{field}} est invalide.",
+            "paramOption": "{{node}} : le champ {{field}} a une option non prise en charge.",
+            "paramStaticUrl": "{{node}} : le champ {{field}} doit être une URL statique sans références.",
+            "paramUrl": "{{node}} : le champ {{field}} doit être une URL http(s).",
+            "paramMin": "{{node}} : le champ {{field}} est inférieur au minimum.",
+            "paramMax": "{{node}} : le champ {{field}} est supérieur au maximum.",
+            "paramPath": "{{node}} : le champ {{field}} doit être un chemin valide.",
+            "unknownParam": "{{ref}} : paramètre inconnu {{field}}.",
+            "edgeUnknown": "Un lien relie des nœuds inexistants ({{source}} → {{target}}).",
+            "edgeSelf": "Le nœud {{ref}} ne peut pas se relier à lui-même.",
+            "edgeDuplicate": "Deux liens sont identiques.",
+            "edgeBranchRequired": "Les liens de la condition {{ref}} doivent être étiquetés true ou false.",
+            "edgeBranch": "Seuls les liens d'une condition peuvent avoir une étiquette true/false.",
+            "branchTarget": "Les branches de la condition {{ref}} doivent commencer par une réaction.",
+            "branchMerged": "La condition {{ref}} envoie ses deux branches vers le même nœud.",
+            "conditionBranches": "La condition {{ref}} a besoin d'une branche true et d'une branche false.",
+            "actionIncoming": "Le déclencheur {{ref}} ne peut pas avoir de lien entrant.",
+            "multipleIncoming": "Le nœud {{ref}} a besoin d'exactement un lien entrant ({{incomingCount}}).",
+            "tooManyOutgoing": "Le nœud {{ref}} peut avoir au plus un lien sortant.",
+            "unreachable": "Le nœud {{ref}} n'est pas atteignable depuis le déclencheur.",
+            "templateSyntax": "Le nœud {{ref}} contient une référence {{...}} invalide.",
+            "templateRoot": "Le nœud {{ref}} référence {{root}}, qui n'est pas un nœud antérieur.",
+            "templateKey": "Le nœud {{ref}} référence la clé non déclarée {{key}} sur {{root}}.",
+            "templateNested": "Le nœud {{ref}} utilise un chemin imbriqué sur la valeur scalaire {{key}}.",
+            "connectionUnknown": "Ce lien relie des nœuds inconnus.",
+            "connectionSelf": "Un nœud ne peut pas se relier à lui-même.",
+            "connectionTargetTrigger": "Le déclencheur ne peut pas être la cible d'un lien.",
+            "connectionBranch": "Un lien depuis une condition doit utiliser la poignée true ou false.",
+            "connectionBranchTarget": "Une branche de condition doit commencer par une réaction.",
+            "connectionBranchMerge": "Une condition ne peut pas envoyer ses deux branches vers le même nœud.",
+            "connectionDuplicate": "Ce lien existe déjà.",
+            "connectionOutgoing": "Ce nœud a déjà un lien sortant.",
+            "connectionIncoming": "Ce nœud a déjà un lien entrant.",
+            "connectionBranchUsed": "Cette branche est déjà reliée."
         },
         "warnings": {
-            "unknownCatalog": "Ce nœud référence un service inconnu ({{node}}).",
-            "duplicateAction": "Deux actions sont identiques.",
-            "unconnectedAction": "{{node}} n'est pas relié au déclencheur."
+            "duplicateReaction": "Deux réactions sont identiques."
+        },
+        "runs": {
+            "title": "Exécutions",
+            "refresh": "Actualiser",
+            "webhookUrl": "URL du webhook",
+            "copy": "Copier",
+            "copied": "Copié",
+            "webhookHint": "Enregistrez le workflow pour générer une URL de webhook.",
+            "saveFirst": "Enregistrez le workflow pour l'exécuter.",
+            "payload": "Charge utile de l'exécution manuelle (objet JSON)",
+            "payloadInvalid": "La charge utile doit être un objet JSON.",
+            "runNow": "Exécuter",
+            "running": "Démarrage…",
+            "disabled": "Activez le workflow pour l'exécuter.",
+            "empty": "Aucune exécution.",
+            "loading": "Chargement des exécutions…",
+            "steps": "Étapes",
+            "noSteps": "Aucune étape enregistrée.",
+            "status": {
+                "pending": "En attente",
+                "running": "En cours",
+                "succeeded": "Réussi",
+                "failed": "Échoué"
+            },
+            "stepStatus": {
+                "succeeded": "Réussi",
+                "failed": "Échoué",
+                "skipped": "Ignoré"
+            }
         }
+    },
+    "home": {
+        "logout": "Se déconnecter"
     }
 }

@@ -36,7 +36,157 @@
         "catalog": {
             "title": "Catalog",
             "close": "Close",
-            "hint": "Drag an item onto the canvas, or click to add it."
+            "hint": "Drag an item onto the canvas, or click to add it.",
+            "triggers": "Triggers",
+            "reactions": "Reactions",
+            "conditions": "Conditions",
+            "loading": "Loading capabilities…",
+            "error": "Could not load the capability catalog.",
+            "retry": "Retry",
+            "services": {
+                "webhook": "Webhook",
+                "timer": "Timer",
+                "core": "Core",
+                "github": "GitHub",
+                "rss": "RSS / Atom"
+            },
+            "capabilities": {
+                "webhook": {
+                    "received": {
+                        "name": "Incoming webhook",
+                        "description": "Receives an HTTP POST on a generated URL and starts the workflow."
+                    },
+                    "request": {
+                        "name": "Send HTTP request",
+                        "description": "Sends an HTTP request to a URL.",
+                        "params": {
+                            "method": {
+                                "label": "Method"
+                            },
+                            "url": {
+                                "label": "URL"
+                            },
+                            "headers": {
+                                "label": "Headers"
+                            },
+                            "body": {
+                                "label": "Body"
+                            }
+                        }
+                    }
+                },
+                "timer": {
+                    "every": {
+                        "name": "Every interval",
+                        "description": "Triggers the workflow every N seconds.",
+                        "params": {
+                            "interval_seconds": {
+                                "label": "Interval (seconds)"
+                            }
+                        }
+                    }
+                },
+                "core": {
+                    "equals": {
+                        "name": "Equals",
+                        "description": "True when the value at the path equals the expected value.",
+                        "params": {
+                            "path": {
+                                "label": "Value path"
+                            },
+                            "value": {
+                                "label": "Value"
+                            }
+                        }
+                    },
+                    "not_equals": {
+                        "name": "Does not equal",
+                        "description": "True when the value at the path is different from the expected value.",
+                        "params": {
+                            "path": {
+                                "label": "Value path"
+                            },
+                            "value": {
+                                "label": "Value"
+                            }
+                        }
+                    },
+                    "contains": {
+                        "name": "Contains",
+                        "description": "True when the text at the path contains the expected text.",
+                        "params": {
+                            "path": {
+                                "label": "Value path"
+                            },
+                            "value": {
+                                "label": "Value"
+                            }
+                        }
+                    },
+                    "starts_with": {
+                        "name": "Starts with",
+                        "description": "True when the text at the path starts with the expected text.",
+                        "params": {
+                            "path": {
+                                "label": "Value path"
+                            },
+                            "value": {
+                                "label": "Value"
+                            }
+                        }
+                    },
+                    "ends_with": {
+                        "name": "Ends with",
+                        "description": "True when the text at the path ends with the expected text.",
+                        "params": {
+                            "path": {
+                                "label": "Value path"
+                            },
+                            "value": {
+                                "label": "Value"
+                            }
+                        }
+                    },
+                    "exists": {
+                        "name": "Exists",
+                        "description": "True when the path resolves to a value.",
+                        "params": {
+                            "path": {
+                                "label": "Value path"
+                            }
+                        }
+                    },
+                    "greater_than": {
+                        "name": "Greater than",
+                        "description": "True when the number at the path is greater than the expected number.",
+                        "params": {
+                            "path": {
+                                "label": "Value path"
+                            },
+                            "value": {
+                                "label": "Value"
+                            }
+                        }
+                    },
+                    "less_than": {
+                        "name": "Less than",
+                        "description": "True when the number at the path is less than the expected number.",
+                        "params": {
+                            "path": {
+                                "label": "Value path"
+                            },
+                            "value": {
+                                "label": "Value"
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        "kinds": {
+            "action": "Trigger",
+            "condition": "Condition",
+            "reaction": "Reaction"
         },
         "resume": {
             "label": "Saved workflows",
@@ -51,72 +201,96 @@
             "remove": "Remove",
             "noParameters": "No parameters.",
             "noSelection": "Select a node to edit its parameters.",
-            "selectPlaceholder": "Select…"
+            "selectPlaceholder": "Select…",
+            "jsonInvalid": "Invalid JSON."
         },
         "validation": {
             "triggers_one": "{{count}} trigger",
             "triggers_other": "{{count}} triggers",
-            "actions_one": "{{count}} action",
-            "actions_other": "{{count}} actions"
-        },
-        "services": {
-            "timer": "Timer",
-            "github": "GitHub",
-            "discord": "Discord",
-            "webhook": "Webhook"
-        },
-        "nodes": {
-            "timer": {
-                "every": {
-                    "name": "Every interval",
-                    "description": "Fires on a fixed time interval."
-                }
-            },
-            "github": {
-                "new_push": {
-                    "name": "New push",
-                    "description": "Triggered when a repository receives a push."
-                },
-                "create_issue": {
-                    "name": "Create issue",
-                    "description": "Opens a new issue on a repository."
-                }
-            },
-            "discord": {
-                "send_message": {
-                    "name": "Send message",
-                    "description": "Posts a message to a Discord channel."
-                }
-            },
-            "webhook": {
-                "received": {
-                    "name": "Webhook received",
-                    "description": "Triggered when an incoming HTTP request is received."
-                }
-            }
-        },
-        "fields": {
-            "repo": "Repository",
-            "interval": "Interval",
-            "title": "Issue title",
-            "channel": "Channel",
-            "message": "Message",
-            "intervalOptions": {
-                "minute": "Every minute",
-                "hour": "Every hour",
-                "day": "Every day"
-            }
+            "conditions_one": "{{count}} condition",
+            "conditions_other": "{{count}} conditions",
+            "reactions_one": "{{count}} reaction",
+            "reactions_other": "{{count}} reactions"
         },
         "errors": {
             "nameRequired": "The workflow needs a name.",
             "triggerRequired": "The workflow needs exactly one trigger.",
-            "actionRequired": "The workflow needs at least one action.",
-            "paramRequired": "{{node}}: {{field}} is required."
+            "triggerRef": "The trigger node ref must be \"trigger\".",
+            "conditionLimit": "A workflow can have at most one condition.",
+            "reactionRequired": "The workflow needs at least one reaction.",
+            "unknownCapability": "Node {{ref}} uses a capability the server does not provide.",
+            "invalidRef": "Node ref {{ref}} is invalid.",
+            "duplicateRef": "Node ref {{ref}} is used twice.",
+            "paramRequired": "{{node}}: {{field}} is required.",
+            "paramType": "{{node}}: {{field}} has an invalid value.",
+            "paramOption": "{{node}}: {{field}} has an unsupported option.",
+            "paramStaticUrl": "{{node}}: {{field}} must be a static URL without references.",
+            "paramUrl": "{{node}}: {{field}} must be an http(s) URL.",
+            "paramMin": "{{node}}: {{field}} is below the minimum.",
+            "paramMax": "{{node}}: {{field}} is above the maximum.",
+            "paramPath": "{{node}}: {{field}} must be a valid path.",
+            "unknownParam": "{{ref}}: unknown parameter {{field}}.",
+            "edgeUnknown": "An edge links missing nodes ({{source}} → {{target}}).",
+            "edgeSelf": "Node {{ref}} cannot link to itself.",
+            "edgeDuplicate": "Two edges are identical.",
+            "edgeBranchRequired": "Condition {{ref}} edges must be labelled true or false.",
+            "edgeBranch": "Only condition edges can have a true/false label.",
+            "branchTarget": "Branches from condition {{ref}} must start with a reaction.",
+            "branchMerged": "Condition {{ref}} sends both branches to the same node.",
+            "conditionBranches": "Condition {{ref}} needs exactly one true and one false branch.",
+            "actionIncoming": "Trigger {{ref}} cannot have incoming edges.",
+            "multipleIncoming": "Node {{ref}} needs exactly one incoming edge (has {{incomingCount}}).",
+            "tooManyOutgoing": "Node {{ref}} can have at most one outgoing edge.",
+            "unreachable": "Node {{ref}} is not reachable from the trigger.",
+            "templateSyntax": "Node {{ref}} has an invalid {{...}} reference.",
+            "templateRoot": "Node {{ref}} references {{root}}, which is not an earlier node.",
+            "templateKey": "Node {{ref}} references undeclared key {{key}} on {{root}}.",
+            "templateNested": "Node {{ref}} uses a nested path on the scalar value {{key}}.",
+            "connectionUnknown": "This connection links unknown nodes.",
+            "connectionSelf": "A node cannot link to itself.",
+            "connectionTargetTrigger": "The trigger cannot be a connection target.",
+            "connectionBranch": "Connections from a condition must use the true or false handle.",
+            "connectionBranchTarget": "A condition branch must start with a reaction.",
+            "connectionBranchMerge": "A condition cannot send both branches to the same node.",
+            "connectionDuplicate": "That connection already exists.",
+            "connectionOutgoing": "This node already has an outgoing connection.",
+            "connectionIncoming": "This node already has an incoming connection.",
+            "connectionBranchUsed": "That branch is already connected."
         },
         "warnings": {
-            "unknownCatalog": "This node refers to an unknown service ({{node}}).",
-            "duplicateAction": "Two actions are identical.",
-            "unconnectedAction": "{{node}} is not connected to the trigger."
+            "duplicateReaction": "Two reactions are identical."
+        },
+        "runs": {
+            "title": "Runs",
+            "refresh": "Refresh",
+            "webhookUrl": "Webhook URL",
+            "copy": "Copy",
+            "copied": "Copied",
+            "webhookHint": "Save the workflow to generate a webhook URL.",
+            "saveFirst": "Save the workflow to run it.",
+            "payload": "Manual run payload (JSON object)",
+            "payloadInvalid": "The payload must be a JSON object.",
+            "runNow": "Run now",
+            "running": "Starting…",
+            "disabled": "Enable the workflow to run it.",
+            "empty": "No runs yet.",
+            "loading": "Loading runs…",
+            "steps": "Steps",
+            "noSteps": "No steps recorded.",
+            "status": {
+                "pending": "Pending",
+                "running": "Running",
+                "succeeded": "Succeeded",
+                "failed": "Failed"
+            },
+            "stepStatus": {
+                "succeeded": "Succeeded",
+                "failed": "Failed",
+                "skipped": "Skipped"
+            }
         }
+    },
+    "home": {
+        "logout": "Log out"
     }
 }

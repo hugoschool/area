@@ -2,10 +2,10 @@ import { type ChangeEvent, useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { useNavigate } from "react-router";
 import { listWorkflows } from "~/lib/api/workflows";
-import type { Workflow } from "~/lib/workflow";
+import type { WorkflowSummary } from "~/lib/workflow";
 
 interface WorkflowPickerProps {
-    currentId: string;
+    currentId: number | null;
     dirty: boolean;
 }
 
@@ -15,7 +15,7 @@ export default function WorkflowPicker({
 }: WorkflowPickerProps) {
     const { t, i18n } = useTranslation();
     const navigate = useNavigate();
-    const [workflows, setWorkflows] = useState<Workflow[]>([]);
+    const [workflows, setWorkflows] = useState<WorkflowSummary[]>([]);
     const [loaded, setLoaded] = useState(false);
 
     useEffect(() => {
@@ -47,7 +47,7 @@ export default function WorkflowPicker({
     function handleChange(event: ChangeEvent<HTMLSelectElement>) {
         const id = event.target.value;
         event.target.value = "";
-        if (!id || id === currentId) return;
+        if (!id || id === String(currentId)) return;
         if (dirty && !window.confirm(t("build.resume.confirm"))) return;
         navigate(`/build?id=${id}`);
     }

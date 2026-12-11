@@ -9,14 +9,20 @@ import {
 } from "@xyflow/react";
 import "@xyflow/react/dist/style.css";
 import { type DragEvent, useCallback, useRef, useState } from "react";
-import { CATALOG_DRAG_MIME, getCatalogNode } from "~/lib/catalog";
+import {
+    CATALOG_DRAG_MIME,
+    type NodeKind,
+    parseCatalogDragPayload,
+} from "~/lib/catalog";
 import type { FlowEdge, FlowNode } from "~/lib/workflow";
-import ActionNode from "./nodes/ActionNode";
+import ConditionNode from "./nodes/ConditionNode";
+import ReactionNode from "./nodes/ReactionNode";
 import TriggerNode from "./nodes/TriggerNode";
 
 const nodeTypes = {
     trigger: TriggerNode,
-    action: ActionNode,
+    condition: ConditionNode,
+    reaction: ReactionNode,
 };
 
 interface WorkflowCanvasProps {
@@ -25,13 +31,12 @@ interface WorkflowCanvasProps {
     onNodesChange: (changes: NodeChangeset<FlowNode>) => void;
     onEdgesChange: (changes: EdgeChangeset<FlowEdge>) => void;
     onConnect: (connection: Connection) => void;
-    onSelect: (id: string | null) => void;
-    onAddTrigger: (
-        catalogId: string,
-        position: { x: number; y: number },
-    ) => void;
-    onAddAction: (
-        catalogId: string,
+    onReconnect: (oldEdge: FlowEdge, connection: Connection) => void;
+    onSelect: (ref: string | null) => void;
+    onAddNode: (
+        kind: NodeKind,
+        service: string,
+        name: string,
         position: { x: number; y: number },
     ) => void;
 }
@@ -42,9 +47,9 @@ export default function WorkflowCanvas({
     onNodesChange,
     onEdgesChange,
     onConnect,
+    onReconnect,
     onSelect,
-    onAddTrigger,
-    onAddAction,
+    onAddNode,
 }: WorkflowCanvasProps) {
     const instanceRef = useRef<ReactFlowInstance<FlowNode, FlowEdge> | null>(
         null,
@@ -83,26 +88,20 @@ export default function WorkflowCanvas({
             event.preventDefault();
             setDragActive(false);
 
-            const catalogId =
+            const raw =
                 event.dataTransfer.getData(CATALOG_DRAG_MIME) ||
                 event.dataTransfer.getData("text/plain");
-            if (!catalogId) return;
-
-            const catalog = getCatalogNode(catalogId);
+            const payload = parseCatalogDragPayload(raw);
             const instance = instanceRef.current;
-            if (!catalog || !instance) return;
+            if (!payload || !instance) return;
 
             const position = instance.screenToFlowPosition({
                 x: event.clientX,
                 y: event.clientY,
             });
-            if (catalog.category === "trigger") {
-                onAddTrigger(catalogId, position);
-            } else {
-                onAddAction(catalogId, position);
-            }
+            onAddNode(payload.kind, payload.service, payload.name, position);
         },
-        [onAddAction, onAddTrigger],
+        [onAddNode],
     );
 
     return (
@@ -117,6 +116,8 @@ export default function WorkflowCanvas({
                 onNodesChange={onNodesChange}
                 onEdgesChange={onEdgesChange}
                 onConnect={onConnect}
+                onReconnect={onReconnect}
+                isValidConnection={() => true}
                 onNodeClick={handleNodeClick}
                 onPaneClick={() => onSelect(null)}
                 onDragOver={handleDragOver}
@@ -130,7 +131,6 @@ export default function WorkflowCanvas({
                 edgesReconnectable
                 deleteKeyCode={["Backspace", "Delete"]}
                 fitView
-                proOptions={{ hideAttribution: true }}
             >
                 <Background />
                 <Controls />
