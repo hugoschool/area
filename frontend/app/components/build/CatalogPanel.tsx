@@ -1,33 +1,84 @@
 import type { DragEvent } from "react";
 import { useTranslation } from "react-i18next";
-import { CATALOG_DRAG_MIME, SERVICES } from "~/lib/catalog";
+import {
+    CATALOG_DRAG_MIME,
+    type CatalogCapability,
+    type CatalogDragPayload,
+    type CatalogIndex,
+    capabilityDescriptionKey,
+    capabilityNameKey,
+    type NodeKind,
+    serviceNameKey,
+} from "~/lib/catalog";
 
 interface CatalogPanelProps {
+    index: CatalogIndex;
     canAddTrigger: boolean;
-    onAddTrigger: (catalogId: string) => void;
-    onAddAction: (catalogId: string) => void;
+    canAddCondition: boolean;
+    onAdd: (kind: NodeKind, service: string, name: string) => void;
     onClose: () => void;
 }
 
 function startCatalogDrag(
     event: DragEvent<HTMLButtonElement>,
-    catalogId: string,
+    capability: CatalogCapability,
 ) {
-    event.dataTransfer.setData(CATALOG_DRAG_MIME, catalogId);
-    event.dataTransfer.setData("text/plain", catalogId);
+    const payload: CatalogDragPayload = {
+        kind: capability.kind,
+        service: capability.service,
+        name: capability.name,
+    };
+    const raw = JSON.stringify(payload);
+    event.dataTransfer.setData(CATALOG_DRAG_MIME, raw);
+    event.dataTransfer.setData("text/plain", raw);
     event.dataTransfer.effectAllowed = "copy";
 }
 
 export default function CatalogPanel({
+    index,
     canAddTrigger,
-    onAddTrigger,
-    onAddAction,
+    canAddCondition,
+    onAdd,
     onClose,
 }: CatalogPanelProps) {
     const { t } = useTranslation();
 
+    function renderCapability(capability: CatalogCapability) {
+        const disabled =
+            (capability.kind === "action" && !canAddTrigger) ||
+            (capability.kind === "condition" && !canAddCondition);
+        const name = t(capabilityNameKey(capability), {
+            defaultValue: capability.displayName,
+        });
+        const description = t(capabilityDescriptionKey(capability), {
+            defaultValue: capability.description ?? "",
+        });
+        return (
+            <button
+                key={`${capability.kind}:${capability.service}:${capability.name}`}
+                type="button"
+                draggable={!disabled}
+                disabled={disabled}
+                title={description || undefined}
+                onDragStart={(event) => {
+                    if (disabled) {
+                        event.preventDefault();
+                        return;
+                    }
+                    startCatalogDrag(event, capability);
+                }}
+                onClick={() =>
+                    onAdd(capability.kind, capability.service, capability.name)
+                }
+                className="cursor-grab border border-neutral-300 px-2 py-1 text-left active:cursor-grabbing hover:border-neutral-500 disabled:cursor-not-allowed disabled:opacity-40 dark:border-neutral-700 dark:hover:border-neutral-500"
+            >
+                {name}
+            </button>
+        );
+    }
+
     return (
-        <aside className="flex w-60 flex-col gap-4 overflow-y-auto border-r border-neutral-300 bg-white p-3 text-sm dark:border-neutral-700 dark:bg-neutral-950">
+        <aside className="flex w-64 flex-col gap-4 overflow-y-auto border-r border-neutral-300 bg-white p-3 text-sm dark:border-neutral-700 dark:bg-neutral-950">
             <div className="flex items-center justify-between">
                 <h2 className="font-medium">{t("build.catalog.title")}</h2>
                 <button
@@ -38,38 +89,60 @@ export default function CatalogPanel({
                     {t("build.catalog.close")}
                 </button>
             </div>
-            {SERVICES.map((service) => (
-                <section key={service.id} className="flex flex-col gap-1">
-                    <h3 className="font-medium">{t(service.nameKey)}</h3>
-                    {service.nodes.map((node) => {
-                        const isTrigger = node.category === "trigger";
-                        const disabled = isTrigger && !canAddTrigger;
-                        return (
-                            <button
-                                key={node.id}
-                                type="button"
-                                draggable={!disabled}
-                                disabled={disabled}
-                                onDragStart={(event) => {
-                                    if (disabled) {
-                                        event.preventDefault();
-                                        return;
-                                    }
-                                    startCatalogDrag(event, node.id);
-                                }}
-                                onClick={() =>
-                                    isTrigger
-                                        ? onAddTrigger(node.id)
-                                        : onAddAction(node.id)
-                                }
-                                className="cursor-grab border border-neutral-300 px-2 py-1 text-left active:cursor-grabbing hover:border-neutral-500 disabled:cursor-not-allowed disabled:opacity-40 dark:border-neutral-700 dark:hover:border-neutral-500"
-                            >
-                                {t(node.nameKey)}
-                            </button>
-                        );
-                    })}
+
+            <section className="flex flex-col gap-2">
+                <h3 className="text-xs font-semibold uppercase tracking-wide text-neutral-500">
+                    {t("build.catalog.triggers")}
+                </h3>
+                {index.services
+                    .filter((service) => service.actions.length > 0)
+                    .map((service) => (
+                        <div
+                            key={`trigger-${service.id}`}
+                            className="flex flex-col gap-1"
+                        >
+                            <h4 className="font-medium">
+                                {t(serviceNameKey(service.id), {
+                                    defaultValue: service.name,
+                                })}
+                            </h4>
+                            {service.actions.map(renderCapability)}
+                        </div>
+                    ))}
+            </section>
+
+            <section className="flex flex-col gap-2">
+                <h3 className="text-xs font-semibold uppercase tracking-wide text-neutral-500">
+                    {t("build.catalog.reactions")}
+                </h3>
+                {index.services
+                    .filter((service) => service.reactions.length > 0)
+                    .map((service) => (
+                        <div
+                            key={`reaction-${service.id}`}
+                            className="flex flex-col gap-1"
+                        >
+                            <h4 className="font-medium">
+                                {t(serviceNameKey(service.id), {
+                                    defaultValue: service.name,
+                                })}
+                            </h4>
+                            {service.reactions.map(renderCapability)}
+                        </div>
+                    ))}
+            </section>
+
+            {index.conditions.length > 0 && (
+                <section className="flex flex-col gap-2">
+                    <h3 className="text-xs font-semibold uppercase tracking-wide text-neutral-500">
+                        {t("build.catalog.conditions")}
+                    </h3>
+                    <div className="flex flex-col gap-1">
+                        {index.conditions.map(renderCapability)}
+                    </div>
                 </section>
-            ))}
+            )}
+
             <p className="mt-auto text-xs text-neutral-500">
                 {t("build.catalog.hint")}
             </p>

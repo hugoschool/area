@@ -1,30 +1,40 @@
-import { type ReactNode, useEffect, useMemo, useState } from "react";
+import {
+    type ReactNode,
+    useCallback,
+    useEffect,
+    useMemo,
+    useState,
+} from "react";
 import { useTranslation } from "react-i18next";
-import { Link, useNavigate, useSearchParams } from "react-router";
+import { Link, useLocation, useNavigate, useSearchParams } from "react-router";
 import CatalogPanel from "~/components/build/CatalogPanel";
 import Inspector from "~/components/build/Inspector";
+import RunsPanel from "~/components/build/RunsPanel";
 import { useWorkflowEditor } from "~/components/build/useWorkflowEditor";
 import ValidationBar from "~/components/build/ValidationBar";
 import WorkflowCanvas from "~/components/build/WorkflowCanvas";
 import WorkflowPicker from "~/components/build/WorkflowPicker";
-import { getWorkflow, saveWorkflow } from "~/lib/api/workflows";
-import { type DraftWorkflow, workflowToDraft } from "~/lib/workflow";
+import { getCatalog } from "~/lib/api/catalog";
+import { ApiError } from "~/lib/api/request";
+import {
+    createWorkflow,
+    getWorkflow,
+    updateWorkflow,
+} from "~/lib/api/workflows";
+import {
+    buildCatalogIndex,
+    type CatalogIndex,
+    findCapability,
+} from "~/lib/catalog";
+import {
+    type DraftWorkflow,
+    emptyDraft,
+    viewToDraft,
+    type WorkflowView,
+} from "~/lib/workflow";
 
 export function meta() {
     return [{ title: "AREA · Build" }];
-}
-
-function emptyDraft(): DraftWorkflow {
-    const now = new Date().toISOString();
-    return {
-        id: crypto.randomUUID(),
-        name: "",
-        enabled: true,
-        actions: [],
-        connections: [],
-        createdAt: now,
-        updatedAt: now,
-    };
 }
 
 type SaveStatus = "saved" | "failed" | null;
@@ -32,8 +42,9 @@ type SaveStatus = "saved" | "failed" | null;
 export default function Build() {
     const { t } = useTranslation();
     const navigate = useNavigate();
+    const location = useLocation();
     const [searchParams] = useSearchParams();
-    const id = searchParams.get("id");
+    const idParam = searchParams.get("id");
     const token = useMemo(
         () =>
             typeof localStorage === "undefined"
@@ -42,41 +53,109 @@ export default function Build() {
         [],
     );
 
+    const [catalog, setCatalog] = useState<CatalogIndex | null>(null);
+    const [catalogFailed, setCatalogFailed] = useState(false);
+    const [catalogRetry, setCatalogRetry] = useState(0);
     const [initial, setInitial] = useState<DraftWorkflow | null>(null);
     const [loadFailed, setLoadFailed] = useState(false);
     const [catalogOpen, setCatalogOpen] = useState(true);
     const [status, setStatus] = useState<SaveStatus>(null);
+    const [webhookUrl, setWebhookUrl] = useState<string | null>(null);
+    const [workspaceKey, setWorkspaceKey] = useState(0);
+
+    const handleUnauthorized = useCallback(() => {
+        if (typeof localStorage !== "undefined") {
+            localStorage.removeItem("token");
+        }
+        navigate("/login", { replace: true });
+    }, [navigate]);
 
     useEffect(() => {
         if (!token) return;
-        setLoadFailed(false);
-        setStatus(null);
-        if (!id) {
-            setInitial(emptyDraft());
-            return;
-        }
         let cancelled = false;
-        getWorkflow(id)
-            .then((workflow) => {
-                if (!cancelled) setInitial(workflowToDraft(workflow));
+        setCatalogFailed(false);
+        getCatalog(catalogRetry > 0)
+            .then((catalogData) => {
+                if (!cancelled) {
+                    setCatalog(buildCatalogIndex(catalogData));
+                }
             })
             .catch(() => {
-                if (!cancelled) setLoadFailed(true);
+                if (!cancelled) setCatalogFailed(true);
             });
         return () => {
             cancelled = true;
         };
-    }, [id, token]);
+    }, [token, catalogRetry]);
 
-    function startNewWorkflow() {
-        if (id) {
-            navigate("/build");
+    useEffect(() => {
+        if (!token) return;
+        if (!idParam) {
+            setLoadFailed(false);
+            setStatus(null);
+            setWebhookUrl(null);
+            setInitial(emptyDraft());
             return;
         }
+
+        const id = Number(idParam);
+        if (!Number.isInteger(id) || id <= 0) {
+            setLoadFailed(true);
+            return;
+        }
+
+        const saved = Boolean(
+            (location.state as { saved?: boolean } | null)?.saved,
+        );
+        setLoadFailed(false);
+        setStatus(saved ? "saved" : null);
+        setWebhookUrl(null);
+
+        let cancelled = false;
+        getWorkflow(id)
+            .then((view) => {
+                if (cancelled) return;
+                setInitial(viewToDraft(view));
+                setWebhookUrl(view.webhookUrl ?? null);
+            })
+            .catch((error) => {
+                if (cancelled) return;
+                if (error instanceof ApiError && error.status === 401) {
+                    handleUnauthorized();
+                    return;
+                }
+                setLoadFailed(true);
+            });
+        return () => {
+            cancelled = true;
+        };
+    }, [idParam, token, handleUnauthorized, location.state]);
+
+    const startNewWorkflow = useCallback(() => {
         setLoadFailed(false);
         setStatus(null);
+        setWebhookUrl(null);
         setInitial(emptyDraft());
-    }
+        setWorkspaceKey((key) => key + 1);
+        if (idParam) {
+            navigate("/build", { replace: true, state: null });
+        }
+    }, [idParam, navigate]);
+
+    const handleSaved = useCallback(
+        (view: WorkflowView) => {
+            setInitial(viewToDraft(view));
+            setWebhookUrl(view.webhookUrl ?? null);
+            setStatus("saved");
+            if (idParam !== String(view.id)) {
+                navigate(`/build?id=${view.id}`, {
+                    replace: true,
+                    state: { saved: true },
+                });
+            }
+        },
+        [idParam, navigate],
+    );
 
     if (!token) {
         return (
@@ -85,6 +164,21 @@ export default function Build() {
                 <Link to="/login" className="underline">
                     {t("build.signIn")}
                 </Link>
+            </div>
+        );
+    }
+
+    if (catalogFailed && !catalog) {
+        return (
+            <div className="flex min-h-screen flex-col items-center justify-center gap-4 p-4">
+                <p>{t("build.catalog.error")}</p>
+                <button
+                    type="button"
+                    onClick={() => setCatalogRetry((value) => value + 1)}
+                    className="border border-neutral-300 px-3 py-1 dark:border-neutral-700"
+                >
+                    {t("build.catalog.retry")}
+                </button>
             </div>
         );
     }
@@ -100,58 +194,94 @@ export default function Build() {
         );
     }
 
-    if (!initial) {
+    if (!catalog || !initial) {
         return (
-            <div className="flex min-h-screen items-center justify-center">
-                {t("build.loading")}
+            <div className="flex min-h-screen flex-col items-center justify-center gap-2">
+                <span>{t("build.loading")}</span>
+                {!catalog && !catalogFailed && (
+                    <span className="text-xs text-neutral-500">
+                        {t("build.catalog.loading")}
+                    </span>
+                )}
             </div>
         );
     }
 
     return (
         <BuildWorkspace
-            key={initial.id}
+            key={`${initial.id ?? "new"}:${workspaceKey}`}
             initial={initial}
+            index={catalog}
             catalogOpen={catalogOpen}
             setCatalogOpen={setCatalogOpen}
             status={status}
             setStatus={setStatus}
+            webhookUrl={webhookUrl}
             onNewWorkflow={startNewWorkflow}
+            onSaved={handleSaved}
+            onUnauthorized={handleUnauthorized}
         />
     );
 }
 
 interface BuildWorkspaceProps {
     initial: DraftWorkflow;
+    index: CatalogIndex;
     catalogOpen: boolean;
     setCatalogOpen: (open: boolean) => void;
     status: SaveStatus;
     setStatus: (status: SaveStatus) => void;
+    webhookUrl: string | null;
     onNewWorkflow: () => void;
+    onSaved: (view: WorkflowView) => void;
+    onUnauthorized: () => void;
 }
 
 function BuildWorkspace({
     initial,
+    index,
     catalogOpen,
     setCatalogOpen,
     status,
     setStatus,
+    webhookUrl,
     onNewWorkflow,
+    onSaved,
+    onUnauthorized,
 }: BuildWorkspaceProps): ReactNode {
     const { t } = useTranslation();
-    const editor = useWorkflowEditor(initial);
+    const editor = useWorkflowEditor(initial, index);
     const [listVersion, setListVersion] = useState(0);
+    const [saving, setSaving] = useState(false);
+
+    useEffect(() => {
+        if (editor.dirty) setStatus(null);
+    }, [editor.dirty, setStatus]);
 
     async function handleSave() {
-        if (editor.hasErrors) return;
+        if (editor.hasErrors || saving) return;
         setStatus(null);
+        setSaving(true);
         try {
-            const saved = await saveWorkflow(editor.toWorkflow());
-            editor.markSaved(saved);
-            setStatus("saved");
+            const input = editor.toInput();
+            const view =
+                editor.draft.id === null
+                    ? await createWorkflow(input)
+                    : await updateWorkflow(editor.draft.id, input);
+            editor.markSaved(view);
+            onSaved(view);
             setListVersion((version) => version + 1);
-        } catch {
+        } catch (error) {
+            if (error instanceof ApiError && error.status === 401) {
+                onUnauthorized();
+                return;
+            }
+            if (error instanceof ApiError && error.details.length > 0) {
+                editor.setServerDetails(error.details);
+            }
             setStatus("failed");
+        } finally {
+            setSaving(false);
         }
     }
 
@@ -159,6 +289,14 @@ function BuildWorkspace({
         if (editor.dirty && !window.confirm(t("build.resume.confirm"))) return;
         onNewWorkflow();
     }
+
+    const trigger = editor.draft.nodes.find(
+        (node) => node.kind === "action" && node.ref === "trigger",
+    );
+    const triggerCapability = trigger
+        ? findCapability(index, trigger.kind, trigger.service, trigger.name)
+        : undefined;
+    const hasWebhookTrigger = triggerCapability?.trigger === "webhook";
 
     return (
         <div className="flex h-screen flex-col bg-white dark:bg-neutral-900">
@@ -175,7 +313,7 @@ function BuildWorkspace({
                     onChange={(event) => editor.setName(event.target.value)}
                     placeholder={t("build.untitled")}
                     aria-label={t("build.inspector.name")}
-                    className="flex-1 border border-neutral-300 bg-transparent px-2 py-1 dark:border-neutral-700"
+                    className="min-w-0 flex-1 border border-neutral-300 bg-transparent px-2 py-1 dark:border-neutral-700"
                 />
                 {status === "saved" && (
                     <span className="text-neutral-500">{t("build.saved")}</span>
@@ -206,8 +344,8 @@ function BuildWorkspace({
                 </button>
                 <button
                     type="button"
-                    onClick={handleSave}
-                    disabled={editor.hasErrors}
+                    onClick={() => void handleSave()}
+                    disabled={editor.hasErrors || saving}
                     className="border border-neutral-300 px-2 py-1 disabled:opacity-40 dark:border-neutral-700"
                 >
                     {t("build.save")}
@@ -216,9 +354,10 @@ function BuildWorkspace({
             <div className="flex min-h-0 flex-1">
                 {catalogOpen && (
                     <CatalogPanel
-                        canAddTrigger={!editor.draft.trigger}
-                        onAddTrigger={editor.addTrigger}
-                        onAddAction={editor.addAction}
+                        index={index}
+                        canAddTrigger={editor.canAddTrigger}
+                        canAddCondition={editor.canAddCondition}
+                        onAdd={editor.addNode}
                         onClose={() => setCatalogOpen(false)}
                     />
                 )}
@@ -229,27 +368,48 @@ function BuildWorkspace({
                         onNodesChange={editor.onNodesChange}
                         onEdgesChange={editor.onEdgesChange}
                         onConnect={editor.onConnect}
+                        onReconnect={editor.onReconnect}
                         onSelect={editor.select}
-                        onAddTrigger={editor.addTrigger}
-                        onAddAction={editor.addAction}
+                        onAddNode={editor.addNode}
                     />
                 </main>
-                <Inspector
-                    name={editor.draft.name}
-                    enabled={editor.draft.enabled}
-                    selected={editor.selected}
-                    onNameChange={editor.setName}
-                    onEnabledChange={editor.setEnabled}
-                    onParamChange={(key, value) =>
-                        editor.selected &&
-                        editor.updateParam(editor.selected.id, key, value)
-                    }
-                    onRemove={() =>
-                        editor.selected && editor.removeNode(editor.selected.id)
-                    }
-                />
+                <aside className="flex w-80 flex-col border-l border-neutral-300 dark:border-neutral-700">
+                    <div className="min-h-0 flex-1 overflow-y-auto">
+                        <Inspector
+                            name={editor.draft.name}
+                            enabled={editor.draft.enabled}
+                            selected={editor.selected}
+                            onNameChange={editor.setName}
+                            onEnabledChange={editor.setEnabled}
+                            onParamChange={(key, value) =>
+                                editor.selected &&
+                                editor.updateParam(
+                                    editor.selected.id,
+                                    key,
+                                    value,
+                                )
+                            }
+                            onRemove={() =>
+                                editor.selected &&
+                                editor.removeNode(editor.selected.id)
+                            }
+                        />
+                    </div>
+                    <RunsPanel
+                        workflowId={editor.draft.id}
+                        webhookUrl={webhookUrl}
+                        enabled={editor.draft.enabled}
+                        hasWebhookTrigger={hasWebhookTrigger}
+                        onUnauthorized={onUnauthorized}
+                    />
+                </aside>
             </div>
-            <ValidationBar draft={editor.draft} issues={editor.issues} />
+            <ValidationBar
+                draft={editor.draft}
+                issues={editor.issues}
+                serverDetails={editor.serverDetails}
+                connectionMessage={editor.connectionMessage}
+            />
         </div>
     );
 }
