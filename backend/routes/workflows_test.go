@@ -13,6 +13,8 @@ import (
 
 	"github.com/gin-gonic/gin"
 
+	"github.com/hugoschool/area/backend/database"
+	"github.com/hugoschool/area/backend/models"
 	"github.com/hugoschool/area/backend/routes"
 	"github.com/hugoschool/area/backend/workflow"
 )
@@ -20,6 +22,9 @@ import (
 func newWorkflowRouter(t *testing.T) (*gin.Engine, *workflow.Service) {
 	t.Helper()
 	setup(t)
+	// The test reaction servers listen on loopback, which the SSRF guard blocks
+	// by default.
+	t.Setenv("WEBHOOK_ALLOW_PRIVATE_TARGETS", "true")
 	service := routes.NewWorkflowService(true)
 	router := gin.New()
 	routes.RegisterRoutes(router, routes.WithWorkflowService(service))
@@ -102,6 +107,11 @@ func TestWorkflowCRUDAndOwnership(t *testing.T) {
 	w = doRequest(router, http.MethodGet, "/workflows/"+itoa(view.ID), otherToken, nil)
 	if w.Code != http.StatusNotFound {
 		t.Fatalf("other user get: expected %d, got %d: %s", http.StatusNotFound, w.Code, w.Body.String())
+	}
+
+	w = doRequest(router, http.MethodGet, "/workflows/"+itoa(view.ID)+"/runs/999999", ownerToken, nil)
+	if w.Code != http.StatusNotFound || !strings.Contains(w.Body.String(), "run not found") {
+		t.Fatalf("missing run: expected run not found, got %d: %s", w.Code, w.Body.String())
 	}
 
 	w = doJSON(router, http.MethodPatch, "/workflows/"+itoa(view.ID), ownerToken, map[string]any{"enabled": false})
@@ -234,6 +244,305 @@ func TestWebhookRunsConditionAndReactions(t *testing.T) {
 		t.Fatalf("expected 4 HTTP reactions after both branches, got %d: %v", len(bodies), bodies)
 	}
 	mu.Unlock()
+}
+
+func TestWebhookFiltersSensitiveDataAndCapsEventKey(t *testing.T) {
+	router, _ := newWorkflowRouter(t)
+	token := register(t, router, testUsername(t))
+
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusNoContent)
+	}))
+	defer server.Close()
+
+	view := createWorkflow(t, router, token, workflow.WorkflowInput{
+		Name:    "Webhook filtering",
+		Enabled: true,
+		Nodes: []workflow.NodeInput{
+			actionNode("trigger", "webhook", "received", nil),
+			reactionNode("node_2", "webhook", "request", map[string]any{
+				"method": "POST",
+				"url":    server.URL,
+			}),
+		},
+		Edges: []workflow.EdgeInput{{Source: "trigger", Target: "node_2"}},
+	})
+
+	webhookPath := view.WebhookURL[strings.LastIndex(view.WebhookURL, "/")+1:]
+	req := httptest.NewRequest(http.MethodPost, "/webhooks/"+webhookPath+"?token=secret&page=2", strings.NewReader(`{"priority":"high"}`))
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Authorization", "Bearer secret")
+	req.Header.Set("Cookie", "session=secret")
+	req.Header.Set("X-Trace", "abc")
+	w := httptest.NewRecorder()
+	router.ServeHTTP(w, req)
+	if w.Code != http.StatusAccepted {
+		t.Fatalf("webhook: expected %d, got %d: %s", http.StatusAccepted, w.Code, w.Body.String())
+	}
+
+	var webhookResponse struct {
+		RunID int64 `json:"run_id"`
+	}
+	if err := json.Unmarshal(w.Body.Bytes(), &webhookResponse); err != nil || webhookResponse.RunID == 0 {
+		t.Fatalf("webhook: invalid response %q: %v", w.Body.String(), err)
+	}
+
+	w = doRequest(router, http.MethodGet, "/workflows/"+itoa(view.ID)+"/runs/"+itoa(webhookResponse.RunID), token, nil)
+	if w.Code != http.StatusOK {
+		t.Fatalf("get run: expected %d, got %d: %s", http.StatusOK, w.Code, w.Body.String())
+	}
+	var runResponse struct {
+		Run struct {
+			Payload map[string]any `json:"payload"`
+		} `json:"run"`
+	}
+	if err := json.Unmarshal(w.Body.Bytes(), &runResponse); err != nil {
+		t.Fatalf("get run: invalid response: %v", err)
+	}
+	headers, _ := runResponse.Run.Payload["headers"].(map[string]any)
+	for _, key := range []string{"Authorization", "Cookie"} {
+		if _, present := headers[key]; present {
+			t.Errorf("expected %q to be filtered from the run payload", key)
+		}
+	}
+	if headers["X-Trace"] != "abc" {
+		t.Errorf("expected safe header to be kept, got %v", headers)
+	}
+	query, _ := runResponse.Run.Payload["query"].(map[string]any)
+	if _, present := query["token"]; present {
+		t.Error("expected token query parameter to be filtered from the run payload")
+	}
+	if query["page"] != "2" {
+		t.Errorf("expected safe query parameter to be kept, got %v", query)
+	}
+
+	req = httptest.NewRequest(http.MethodPost, "/webhooks/"+webhookPath, strings.NewReader(`{}`))
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("X-AREA-Event-ID", strings.Repeat("x", 513))
+	w = httptest.NewRecorder()
+	router.ServeHTTP(w, req)
+	if w.Code != http.StatusBadRequest {
+		t.Fatalf("oversized event id: expected %d, got %d: %s", http.StatusBadRequest, w.Code, w.Body.String())
+	}
+}
+
+func TestCreateRunIfAbsentIsAtomicAndDeduplicates(t *testing.T) {
+	router, _ := newWorkflowRouter(t)
+	token := register(t, router, testUsername(t))
+	view := createWorkflow(t, router, token, workflow.WorkflowInput{
+		Name:    "Run transaction",
+		Enabled: true,
+		Nodes: []workflow.NodeInput{
+			actionNode("trigger", "webhook", "received", nil),
+			reactionNode("node_2", "webhook", "request", map[string]any{
+				"method": "POST",
+				"url":    "http://127.0.0.1:1/never",
+			}),
+		},
+		Edges: []workflow.EdgeInput{{Source: "trigger", Target: "node_2"}},
+	})
+	t.Cleanup(func() {
+		database.DB().Where("workflow_id = ?", view.ID).Delete(&models.WorkflowEventKey{})
+		database.DB().Where("workflow_id = ?", view.ID).Delete(&models.WorkflowRun{})
+	})
+
+	store := workflow.NewStore(database.DB())
+	ctx := context.Background()
+	triggerID := view.Nodes[0].ID
+	eventKey := "dedupe-" + testUsername(t)
+	run := &models.WorkflowRun{
+		WorkflowID:    view.ID,
+		TriggerNodeID: &triggerID,
+		TriggerSource: workflow.SourceWebhook,
+		EventKey:      eventKey,
+		Payload:       map[string]any{},
+	}
+	duplicate, err := store.CreateRunIfAbsent(ctx, run, true)
+	if err != nil || duplicate {
+		t.Fatalf("first insert: duplicate=%v err=%v", duplicate, err)
+	}
+	if run.ID == 0 {
+		t.Fatal("first insert did not assign a run id")
+	}
+
+	replay := &models.WorkflowRun{
+		WorkflowID:    view.ID,
+		TriggerNodeID: &triggerID,
+		TriggerSource: workflow.SourceWebhook,
+		EventKey:      eventKey,
+		Payload:       map[string]any{},
+	}
+	duplicate, err = store.CreateRunIfAbsent(ctx, replay, true)
+	if err != nil || !duplicate {
+		t.Fatalf("replay: duplicate=%v err=%v", duplicate, err)
+	}
+
+	rollbackKey := "rollback-" + testUsername(t)
+	invalid := &models.WorkflowRun{
+		WorkflowID:    view.ID,
+		TriggerNodeID: &triggerID,
+		TriggerSource: "not-a-source",
+		EventKey:      rollbackKey,
+		Payload:       map[string]any{},
+	}
+	if _, err := store.CreateRunIfAbsent(ctx, invalid, true); err == nil {
+		t.Fatal("expected invalid run insert to fail")
+	}
+	var count int64
+	if err := database.DB().Model(&models.WorkflowEventKey{}).
+		Where("workflow_id = ? AND event_key = ?", view.ID, rollbackKey).
+		Count(&count).Error; err != nil {
+		t.Fatalf("count event keys: %v", err)
+	}
+	if count != 0 {
+		t.Fatalf("expected failed run insert to roll back the event key, found %d", count)
+	}
+}
+
+func TestRecoverRunsKeepsPendingAndFailsRunning(t *testing.T) {
+	router, _ := newWorkflowRouter(t)
+	token := register(t, router, testUsername(t))
+	view := createWorkflow(t, router, token, workflow.WorkflowInput{
+		Name:    "Run recovery",
+		Enabled: true,
+		Nodes: []workflow.NodeInput{
+			actionNode("trigger", "webhook", "received", nil),
+			reactionNode("node_2", "webhook", "request", map[string]any{
+				"method": "POST",
+				"url":    "http://127.0.0.1:1/never",
+			}),
+		},
+		Edges: []workflow.EdgeInput{{Source: "trigger", Target: "node_2"}},
+	})
+	t.Cleanup(func() {
+		database.DB().Where("workflow_id = ?", view.ID).Delete(&models.WorkflowEventKey{})
+		database.DB().Where("workflow_id = ?", view.ID).Delete(&models.WorkflowRun{})
+	})
+
+	store := workflow.NewStore(database.DB())
+	ctx := context.Background()
+	triggerID := view.Nodes[0].ID
+	pending := &models.WorkflowRun{
+		WorkflowID:    view.ID,
+		TriggerNodeID: &triggerID,
+		TriggerSource: workflow.SourceWebhook,
+		EventKey:      "pending-" + testUsername(t),
+		Payload:       map[string]any{},
+		Status:        models.RunPending,
+	}
+	if _, err := store.CreateRunIfAbsent(ctx, pending, false); err != nil {
+		t.Fatalf("create pending run: %v", err)
+	}
+	running := &models.WorkflowRun{
+		WorkflowID:    view.ID,
+		TriggerNodeID: &triggerID,
+		TriggerSource: workflow.SourceWebhook,
+		EventKey:      "running-" + testUsername(t),
+		Payload:       map[string]any{},
+		Status:        models.RunPending,
+	}
+	if _, err := store.CreateRunIfAbsent(ctx, running, false); err != nil {
+		t.Fatalf("create running run: %v", err)
+	}
+	if err := store.MarkRunRunning(ctx, running.ID); err != nil {
+		t.Fatalf("mark running: %v", err)
+	}
+
+	if err := store.RecoverRuns(ctx); err != nil {
+		t.Fatalf("recover runs: %v", err)
+	}
+	gotPending, err := store.GetRunByID(ctx, pending.ID)
+	if err != nil {
+		t.Fatalf("get pending run: %v", err)
+	}
+	if gotPending.Status != models.RunPending {
+		t.Fatalf("expected pending run to stay pending, got %q", gotPending.Status)
+	}
+	gotRunning, err := store.GetRunByID(ctx, running.ID)
+	if err != nil {
+		t.Fatalf("get running run: %v", err)
+	}
+	if gotRunning.Status != models.RunFailed {
+		t.Fatalf("expected running run to be failed, got %q", gotRunning.Status)
+	}
+	ids, err := store.PendingRunIDs(ctx, time.Time{}, 500)
+	if err != nil {
+		t.Fatalf("list pending runs: %v", err)
+	}
+	found := false
+	for _, id := range ids {
+		if id == pending.ID {
+			found = true
+			break
+		}
+	}
+	if !found {
+		t.Fatalf("expected pending run %d in %v", pending.ID, ids)
+	}
+}
+
+func TestServiceRecoversPendingRun(t *testing.T) {
+	router, _ := newWorkflowRouter(t)
+	token := register(t, router, testUsername(t))
+
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusNoContent)
+	}))
+	defer server.Close()
+
+	view := createWorkflow(t, router, token, workflow.WorkflowInput{
+		Name:    "Pending recovery service",
+		Enabled: true,
+		Nodes: []workflow.NodeInput{
+			actionNode("trigger", "webhook", "received", nil),
+			reactionNode("node_2", "webhook", "request", map[string]any{
+				"method": "POST",
+				"url":    server.URL,
+			}),
+		},
+		Edges: []workflow.EdgeInput{{Source: "trigger", Target: "node_2"}},
+	})
+	t.Cleanup(func() {
+		database.DB().Where("workflow_id = ?", view.ID).Delete(&models.WorkflowEventKey{})
+		database.DB().Where("workflow_id = ?", view.ID).Delete(&models.WorkflowRun{})
+	})
+
+	store := workflow.NewStore(database.DB())
+	ctx := context.Background()
+	triggerID := view.Nodes[0].ID
+	run := &models.WorkflowRun{
+		WorkflowID:    view.ID,
+		TriggerNodeID: &triggerID,
+		TriggerSource: workflow.SourceWebhook,
+		EventKey:      "recover-" + testUsername(t),
+		Payload:       map[string]any{"body": map[string]any{}},
+		Status:        models.RunPending,
+	}
+	if _, err := store.CreateRunIfAbsent(ctx, run, false); err != nil {
+		t.Fatalf("create pending run: %v", err)
+	}
+
+	service := routes.NewWorkflowService(false)
+	service.Start(context.Background())
+	defer service.Stop()
+
+	deadline := time.Now().Add(10 * time.Second)
+	for {
+		got, err := store.GetRunByID(ctx, run.ID)
+		if err != nil {
+			t.Fatalf("get run: %v", err)
+		}
+		switch got.Status {
+		case models.RunSucceeded:
+			return
+		case models.RunFailed:
+			t.Fatalf("pending run failed: %s", got.Error)
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("pending run was not recovered before the deadline")
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
 }
 
 func TestTimerWorkflow(t *testing.T) {
