@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"log"
 	"strings"
 	"sync"
 	"time"
@@ -13,6 +14,13 @@ import (
 	"gorm.io/gorm"
 
 	"github.com/hugoschool/area/backend/models"
+)
+
+const (
+	runRetention            = 30 * 24 * time.Hour
+	eventRetention          = 7 * 24 * time.Hour
+	pendingRecoveryInterval = 30 * time.Second
+	pendingRecoveryBatch    = 100
 )
 
 type Options struct {
@@ -41,7 +49,85 @@ type Service struct {
 	startOnce sync.Once
 	started   bool
 	mu        sync.Mutex
-	locks     sync.Map
+	locks     *keyedLocks
+
+	stop     chan struct{}
+	stopOnce sync.Once
+	cancel   context.CancelFunc
+	wg       sync.WaitGroup
+
+	activeMu sync.Mutex
+	active   map[int64]bool
+}
+
+// keyedLocks hands out one mutex per workflow and removes the entry once the
+// last waiter releases it, so the map cannot grow without bound.
+type keyedLocks struct {
+	mu    sync.Mutex
+	locks map[int64]*keyedLock
+}
+
+type keyedLock struct {
+	mu   sync.Mutex
+	refs int
+}
+
+func newKeyedLocks() *keyedLocks {
+	return &keyedLocks{locks: map[int64]*keyedLock{}}
+}
+
+func (k *keyedLocks) acquire(id int64) func() {
+	k.mu.Lock()
+	entry := k.locks[id]
+	if entry == nil {
+		entry = &keyedLock{}
+		k.locks[id] = entry
+	}
+	entry.refs++
+	k.mu.Unlock()
+
+	entry.mu.Lock()
+	return func() {
+		entry.mu.Unlock()
+		k.mu.Lock()
+		entry.refs--
+		if entry.refs == 0 {
+			delete(k.locks, id)
+		}
+		k.mu.Unlock()
+	}
+}
+
+func (s *Service) activateRun(id int64) bool {
+	s.activeMu.Lock()
+	defer s.activeMu.Unlock()
+	if s.active[id] {
+		return false
+	}
+	s.active[id] = true
+	return true
+}
+
+func (s *Service) deactivateRun(id int64) {
+	s.activeMu.Lock()
+	delete(s.active, id)
+	s.activeMu.Unlock()
+}
+
+func (s *Service) activeRunSet() map[int64]bool {
+	s.activeMu.Lock()
+	defer s.activeMu.Unlock()
+	out := make(map[int64]bool, len(s.active))
+	for id := range s.active {
+		out[id] = true
+	}
+	return out
+}
+
+func (s *Service) clearActiveRuns() {
+	s.activeMu.Lock()
+	s.active = map[int64]bool{}
+	s.activeMu.Unlock()
 }
 
 func NewService(db *gorm.DB, catalog *Catalog, opts Options) *Service {
@@ -58,6 +144,9 @@ func NewService(db *gorm.DB, catalog *Catalog, opts Options) *Service {
 		engine:  NewEngine(catalog),
 		opts:    opts,
 		queue:   make(chan int64, opts.QueueSize),
+		locks:   newKeyedLocks(),
+		stop:    make(chan struct{}),
+		active:  map[int64]bool{},
 	}
 }
 
@@ -75,11 +164,63 @@ func (s *Service) Start(ctx context.Context) {
 		if s.opts.Sync {
 			return
 		}
+
+		runCtx, cancel := context.WithCancel(ctx)
+		s.mu.Lock()
+		s.cancel = cancel
+		s.mu.Unlock()
+
+		// Close the stop channel as soon as the service context ends so any
+		// handler blocked on the queue can return instead of waiting for a
+		// worker that will never pick the run up.
+		go func() {
+			<-runCtx.Done()
+			s.markStopped()
+		}()
+
 		for index := 0; index < s.opts.Workers; index++ {
-			go s.worker(ctx)
+			s.wg.Add(1)
+			go func() {
+				defer s.wg.Done()
+				s.worker(runCtx)
+			}()
 		}
-		go s.scheduler(ctx)
-		go s.purgeLoop(ctx)
+		s.wg.Add(1)
+		go func() {
+			defer s.wg.Done()
+			s.scheduler(runCtx)
+		}()
+		s.wg.Add(1)
+		go func() {
+			defer s.wg.Done()
+			s.purgeLoop(runCtx)
+		}()
+		s.wg.Add(1)
+		go func() {
+			defer s.wg.Done()
+			s.pendingLoop(runCtx)
+		}()
+	})
+}
+
+// Stop signals in-flight dispatchers, cancels background work and waits for
+// the workers and periodic loops to return. Runs that were created but never
+// picked up stay pending and are recovered on the next Start.
+func (s *Service) Stop() {
+	s.markStopped()
+	s.mu.Lock()
+	cancel := s.cancel
+	s.mu.Unlock()
+	if cancel != nil {
+		cancel()
+	}
+	s.wg.Wait()
+	s.clearActiveRuns()
+}
+
+func (s *Service) markStopped() {
+	s.stopOnce.Do(func() {
+		close(s.stop)
 	})
 }
 
@@ -89,7 +230,10 @@ func (s *Service) worker(ctx context.Context) {
 		case <-ctx.Done():
 			return
 		case runID := <-s.queue:
-			_ = s.ProcessRun(ctx, runID)
+			func() {
+				defer s.deactivateRun(runID)
+				_ = s.ProcessRun(ctx, runID)
+			}()
 		}
 	}
 }
@@ -115,8 +259,46 @@ func (s *Service) purgeLoop(ctx context.Context) {
 		case <-ctx.Done():
 			return
 		case now := <-ticker.C:
-			_ = s.store.PurgeEvents(ctx, now.Add(-7*24*time.Hour))
+			_ = s.store.PurgeEvents(ctx, now.Add(-eventRetention))
+			_ = s.store.PurgeRuns(ctx, now.Add(-runRetention))
 		}
+	}
+}
+
+// pendingLoop re-dispatches runs that were persisted but never picked up by a
+// worker, for example because the request that created them was cancelled or
+// because the service was stopped. Runs already queued or executing are skipped,
+// and only older pending runs are retried so a run already waiting in the queue
+// is not enqueued again on every tick.
+func (s *Service) pendingLoop(ctx context.Context) {
+	s.recoverPending(ctx, time.Time{})
+	ticker := time.NewTicker(pendingRecoveryInterval)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case now := <-ticker.C:
+			s.recoverPending(ctx, now.Add(-pendingRecoveryInterval))
+		}
+	}
+}
+
+func (s *Service) recoverPending(ctx context.Context, createdBefore time.Time) {
+	active := s.activeRunSet()
+	ids, err := s.store.PendingRunIDs(ctx, createdBefore, pendingRecoveryBatch+len(active))
+	if err != nil {
+		log.Printf("workflow: recovering pending runs: %v", err)
+		return
+	}
+	for _, id := range ids {
+		if ctx.Err() != nil {
+			return
+		}
+		if active[id] {
+			continue
+		}
+		s.dispatch(ctx, id)
 	}
 }
 
@@ -151,7 +333,7 @@ func (s *Service) CreateWorkflow(ctx context.Context, userID int64, input Workfl
 	if err := ValidateWorkflow(input, s.catalog, input.Enabled); err != nil {
 		return WorkflowView{}, err
 	}
-	if err := s.checkAccounts(ctx, userID, input); err != nil {
+	if err := s.checkAccounts(ctx, userID, input, input.Enabled); err != nil {
 		return WorkflowView{}, err
 	}
 
@@ -176,11 +358,19 @@ func (s *Service) CreateWorkflow(ctx context.Context, userID int64, input Workfl
 }
 
 func (s *Service) ReplaceWorkflow(ctx context.Context, userID, workflowID int64, input WorkflowInput) (WorkflowView, error) {
+	// Serialize graph replacement with run execution so, within this process, a
+	// run does not observe a graph whose nodes are being deleted underneath it.
+	release, err := s.lockOwnedWorkflow(ctx, userID, workflowID)
+	if err != nil {
+		return WorkflowView{}, err
+	}
+	defer release()
+
 	input = s.normalizeInput(input)
 	if err := ValidateWorkflow(input, s.catalog, input.Enabled); err != nil {
 		return WorkflowView{}, err
 	}
-	if err := s.checkAccounts(ctx, userID, input); err != nil {
+	if err := s.checkAccounts(ctx, userID, input, input.Enabled); err != nil {
 		return WorkflowView{}, err
 	}
 
@@ -200,6 +390,12 @@ func (s *Service) ReplaceWorkflow(ctx context.Context, userID, workflowID int64,
 }
 
 func (s *Service) SetEnabled(ctx context.Context, userID, workflowID int64, enabled bool) (WorkflowView, error) {
+	release, err := s.lockOwnedWorkflow(ctx, userID, workflowID)
+	if err != nil {
+		return WorkflowView{}, err
+	}
+	defer release()
+
 	graph, err := s.store.GetWorkflow(ctx, userID, workflowID)
 	if err != nil {
 		return WorkflowView{}, err
@@ -237,7 +433,22 @@ func (s *Service) RenameWorkflow(ctx context.Context, userID, workflowID int64, 
 }
 
 func (s *Service) DeleteWorkflow(ctx context.Context, userID, workflowID int64) error {
+	release, err := s.lockOwnedWorkflow(ctx, userID, workflowID)
+	if err != nil {
+		return err
+	}
+	defer release()
+
 	return s.store.DeleteWorkflow(ctx, userID, workflowID)
+}
+
+// lockOwnedWorkflow checks ownership before taking the in-process lock so an
+// authenticated caller cannot briefly block a workflow owned by someone else.
+func (s *Service) lockOwnedWorkflow(ctx context.Context, userID, workflowID int64) (func(), error) {
+	if _, err := s.store.GetWorkflow(ctx, userID, workflowID); err != nil {
+		return nil, err
+	}
+	return s.locks.acquire(workflowID), nil
 }
 
 func (s *Service) ManualRun(ctx context.Context, userID, workflowID int64, payload map[string]any) (*models.WorkflowRun, error) {
@@ -316,15 +527,6 @@ func (s *Service) triggerGraph(ctx context.Context, graph *Graph, trigger *model
 	if eventKey == "" && dedup {
 		eventKey = fingerprint(payload)
 	}
-	if dedup {
-		duplicate, err := s.store.MarkEvent(ctx, graph.Workflow.ID, trigger.ID, eventKey)
-		if err != nil {
-			return nil, false, err
-		}
-		if duplicate {
-			return nil, true, nil
-		}
-	}
 
 	triggerID := trigger.ID
 	run := &models.WorkflowRun{
@@ -335,8 +537,12 @@ func (s *Service) triggerGraph(ctx context.Context, graph *Graph, trigger *model
 		Payload:       cloneMap(payload),
 		Status:        models.RunPending,
 	}
-	if err := s.store.CreateRun(ctx, run); err != nil {
+	duplicate, err := s.store.CreateRunIfAbsent(ctx, run, dedup)
+	if err != nil {
 		return nil, false, err
+	}
+	if duplicate {
+		return nil, true, nil
 	}
 
 	if s.opts.Sync {
@@ -347,26 +553,42 @@ func (s *Service) triggerGraph(ctx context.Context, graph *Graph, trigger *model
 		}
 		return finished, false, nil
 	}
-	s.dispatch(run.ID)
+	s.dispatch(ctx, run.ID)
 	return run, false, nil
 }
 
-func (s *Service) dispatch(runID int64) {
+func (s *Service) dispatch(ctx context.Context, runID int64) {
 	s.mu.Lock()
 	started := s.started
 	s.mu.Unlock()
 	if !started {
+		// The worker pool has not been started (for example in tests that use
+		// Sync mode). Process in the background so the caller is not blocked.
 		go func() {
 			_ = s.ProcessRun(context.Background(), runID)
 		}()
 		return
 	}
 	select {
-	case s.queue <- runID:
+	case <-ctx.Done():
+		return
+	case <-s.stop:
+		return
 	default:
-		go func() {
-			_ = s.ProcessRun(context.Background(), runID)
-		}()
+	}
+	if !s.activateRun(runID) {
+		return
+	}
+	// Block until a worker can take the run instead of spawning one goroutine
+	// per overflow event. This applies backpressure and keeps the number of
+	// concurrent database workers bounded. A cancelled request or a stopped
+	// service leaves the run pending; pendingLoop or the next Start recovers it.
+	select {
+	case s.queue <- runID:
+	case <-ctx.Done():
+		s.deactivateRun(runID)
+	case <-s.stop:
+		s.deactivateRun(runID)
 	}
 }
 
@@ -379,9 +601,12 @@ func (s *Service) ProcessRun(ctx context.Context, runID int64) error {
 		return nil
 	}
 
-	lock := s.workflowLock(run.WorkflowID)
-	lock.Lock()
-	defer lock.Unlock()
+	release := s.locks.acquire(run.WorkflowID)
+	defer release()
+
+	// Recording the final status must still happen when shutdown cancels the
+	// run context, otherwise the row is left in "running".
+	finalCtx := context.WithoutCancel(ctx)
 
 	run, err = s.store.GetRunByID(ctx, runID)
 	if err != nil {
@@ -393,15 +618,15 @@ func (s *Service) ProcessRun(ctx context.Context, runID int64) error {
 
 	graph, err := s.store.GetWorkflowByID(ctx, run.WorkflowID)
 	if err != nil {
-		_ = s.store.FinishRun(ctx, run.ID, models.RunFailed, "workflow no longer exists")
+		_ = s.store.FinishRun(finalCtx, run.ID, models.RunFailed, "workflow no longer exists")
 		return nil
 	}
 	if !graph.Workflow.Enabled {
-		_ = s.store.FinishRun(ctx, run.ID, models.RunFailed, "workflow is disabled")
+		_ = s.store.FinishRun(finalCtx, run.ID, models.RunFailed, "workflow is disabled")
 		return nil
 	}
 	if err := s.validateGraph(graph, true); err != nil {
-		_ = s.store.FinishRun(ctx, run.ID, models.RunFailed, err.Error())
+		_ = s.store.FinishRun(finalCtx, run.ID, models.RunFailed, err.Error())
 		return nil
 	}
 
@@ -412,7 +637,7 @@ func (s *Service) ProcessRun(ctx context.Context, runID int64) error {
 		triggerID = trigger.ID
 	}
 	if triggerID == 0 {
-		_ = s.store.FinishRun(ctx, run.ID, models.RunFailed, "workflow has no trigger")
+		_ = s.store.FinishRun(finalCtx, run.ID, models.RunFailed, "workflow has no trigger")
 		return nil
 	}
 
@@ -433,10 +658,10 @@ func (s *Service) ProcessRun(ctx context.Context, runID int64) error {
 		Graph: graph,
 	}, s.store)
 	if err != nil {
-		_ = s.store.FinishRun(ctx, run.ID, models.RunFailed, err.Error())
+		_ = s.store.FinishRun(finalCtx, run.ID, models.RunFailed, err.Error())
 		return err
 	}
-	_ = s.store.FinishRun(ctx, run.ID, models.RunSucceeded, "")
+	_ = s.store.FinishRun(finalCtx, run.ID, models.RunSucceeded, "")
 	return nil
 }
 
@@ -490,9 +715,12 @@ func (s *Service) validateGraph(graph *Graph, executable bool) error {
 	return ValidateWorkflow(graphInput(graph), s.catalog, executable)
 }
 
-func (s *Service) checkAccounts(ctx context.Context, userID int64, input WorkflowInput) error {
+func (s *Service) checkAccounts(ctx context.Context, userID int64, input WorkflowInput, requireLinked bool) error {
 	for _, node := range input.Nodes {
 		if node.AccountID == nil {
+			if requireLinked && s.requiresAccount(node.Kind, node.Service, node.Name) {
+				return invalid("%s %q requires a linked account", node.Kind, node.Ref)
+			}
 			continue
 		}
 		if err := s.store.CheckAccount(ctx, userID, *node.AccountID, node.Service); err != nil {
@@ -505,6 +733,9 @@ func (s *Service) checkAccounts(ctx context.Context, userID int64, input Workflo
 func (s *Service) checkGraphAccounts(ctx context.Context, userID int64, graph *Graph) error {
 	for _, node := range graph.Nodes {
 		if node.AccountID == nil {
+			if s.requiresAccount(node.Kind, node.Service, node.Name) {
+				return invalid("%s %q requires a linked account", node.Kind, node.NodeRef)
+			}
 			continue
 		}
 		if err := s.store.CheckAccount(ctx, userID, *node.AccountID, node.Service); err != nil {
@@ -514,10 +745,26 @@ func (s *Service) checkGraphAccounts(ctx context.Context, userID int64, graph *G
 	return nil
 }
 
+func (s *Service) requiresAccount(kind, service, name string) bool {
+	switch kind {
+	case KindAction:
+		def, ok := s.catalog.Action(service, name)
+		return ok && def.RequiresAccount
+	case KindReaction:
+		def, ok := s.catalog.Reaction(service, name)
+		return ok && def.RequiresAccount
+	default:
+		return false
+	}
+}
+
 func (s *Service) normalizeInput(input WorkflowInput) WorkflowInput {
 	input.Name = strings.TrimSpace(input.Name)
 	for index := range input.Nodes {
 		node := &input.Nodes[index]
+		node.Ref = strings.TrimSpace(node.Ref)
+		node.Service = strings.TrimSpace(node.Service)
+		node.Name = strings.TrimSpace(node.Name)
 		if node.Params == nil {
 			node.Params = map[string]any{}
 		}
@@ -525,6 +772,12 @@ func (s *Service) normalizeInput(input WorkflowInput) WorkflowInput {
 		if ok {
 			node.Params = ApplyDefaults(params, node.Params)
 		}
+	}
+	for index := range input.Edges {
+		edge := &input.Edges[index]
+		edge.Source = strings.TrimSpace(edge.Source)
+		edge.Target = strings.TrimSpace(edge.Target)
+		edge.Branch = strings.TrimSpace(edge.Branch)
 	}
 	return input
 }
@@ -537,7 +790,8 @@ func (s *Service) syncTriggerResources(ctx context.Context, graph *Graph) error 
 		return nil
 	}
 
-	if trigger.Service == "webhook" && trigger.Name == "received" {
+	def, known := s.catalog.Action(trigger.Service, trigger.Name)
+	if known && def.Trigger == TriggerWebhook {
 		if _, err := s.store.EnsureWebhookToken(ctx, graph.Workflow.ID, trigger.ID); err != nil {
 			return err
 		}
@@ -545,7 +799,7 @@ func (s *Service) syncTriggerResources(ctx context.Context, graph *Graph) error 
 		return err
 	}
 
-	if trigger.Service == "timer" && trigger.Name == "every" {
+	if known && def.Trigger == TriggerTimer {
 		next := time.Now().Add(intervalFor(trigger))
 		if err := s.store.ReplaceTriggerStates(ctx, graph.Workflow.ID, trigger.ID, next); err != nil {
 			return err
@@ -554,11 +808,6 @@ func (s *Service) syncTriggerResources(ctx context.Context, graph *Graph) error 
 		return err
 	}
 	return nil
-}
-
-func (s *Service) workflowLock(workflowID int64) *sync.Mutex {
-	value, _ := s.locks.LoadOrStore(workflowID, &sync.Mutex{})
-	return value.(*sync.Mutex)
 }
 
 func graphInput(graph *Graph) WorkflowInput {
