@@ -1,6 +1,7 @@
 package routes_test
 
 import (
+	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -94,5 +95,80 @@ func TestMeDeletedUser(t *testing.T) {
 	w := doRequest(r, http.MethodGet, "/users/me", token, nil)
 	if w.Code != http.StatusUnauthorized {
 		t.Errorf("expected %d, got %d: %s", http.StatusUnauthorized, w.Code, w.Body.String())
+	}
+}
+
+func TestUserProvidersRequiresBearerToken(t *testing.T) {
+	setup(t)
+	r := newRouter()
+
+	w := doRequest(r, http.MethodGet, "/users/me/providers", "", nil)
+	if w.Code != http.StatusUnauthorized {
+		t.Errorf("expected %d, got %d: %s", http.StatusUnauthorized, w.Code, w.Body.String())
+	}
+}
+
+func TestUserProvidersListsOnlyCurrentUserLinks(t *testing.T) {
+	setup(t)
+	r := newRouter()
+
+	token, userID := registerLocalUser(t)
+	_, otherUserID := registerLocalUser(t)
+
+	userProviderID := testUsername(t)
+	otherProviderID := testUsername(t)
+	accounts := []models.OAuthAccount{
+		{UserID: userID, Provider: "github", ProviderUserID: userProviderID},
+		{UserID: otherUserID, Provider: "github", ProviderUserID: otherProviderID},
+	}
+	if err := database.DB().Create(&accounts).Error; err != nil {
+		t.Fatalf("creating oauth accounts: %v", err)
+	}
+
+	w := doRequest(r, http.MethodGet, "/users/me/providers", token, nil)
+	if w.Code != http.StatusOK {
+		t.Fatalf("expected %d, got %d: %s", http.StatusOK, w.Code, w.Body.String())
+	}
+
+	var res struct {
+		Providers []struct {
+			ID             string `json:"id"`
+			Name           string `json:"name"`
+			ProviderUserID string `json:"provider_user_id"`
+		} `json:"providers"`
+	}
+	if err := json.Unmarshal(w.Body.Bytes(), &res); err != nil {
+		t.Fatalf("invalid response body %q: %v", w.Body.String(), err)
+	}
+	if len(res.Providers) != 1 {
+		t.Fatalf("expected 1 linked provider, got %d: %s", len(res.Providers), w.Body.String())
+	}
+	provider := res.Providers[0]
+	if provider.ID != "github" || provider.Name != "GitHub" || provider.ProviderUserID != userProviderID {
+		t.Errorf("unexpected linked provider: %+v", provider)
+	}
+}
+
+func TestUserProvidersReturnsEmptyArray(t *testing.T) {
+	setup(t)
+	r := newRouter()
+	token := register(t, r, testUsername(t))
+
+	w := doRequest(r, http.MethodGet, "/users/me/providers", token, nil)
+	if w.Code != http.StatusOK {
+		t.Fatalf("expected %d, got %d: %s", http.StatusOK, w.Code, w.Body.String())
+	}
+
+	var res struct {
+		Providers []json.RawMessage `json:"providers"`
+	}
+	if err := json.Unmarshal(w.Body.Bytes(), &res); err != nil {
+		t.Fatalf("invalid response body %q: %v", w.Body.String(), err)
+	}
+	if res.Providers == nil {
+		t.Errorf("providers should be an empty array, not null: %s", w.Body.String())
+	}
+	if len(res.Providers) != 0 {
+		t.Errorf("expected no linked providers, got %s", w.Body.String())
 	}
 }

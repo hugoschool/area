@@ -22,10 +22,62 @@ definitions:
       username:
         type: string
     type: object
+  routes.oauthLinkResponse:
+    properties:
+      url:
+        type: string
+    type: object
+  routes.oauthLinkStatusResponse:
+    properties:
+      linked:
+        type: boolean
+      provider:
+        type: string
+    type: object
+  routes.providerResponse:
+    properties:
+      auth:
+        type: string
+      configured:
+        type: boolean
+      description:
+        type: string
+      id:
+        type: string
+      name:
+        type: string
+      scopes:
+        items:
+          type: string
+        type: array
+    type: object
+  routes.providersResponse:
+    properties:
+      providers:
+        items:
+          $ref: '#/definitions/routes.providerResponse'
+        type: array
+    type: object
   routes.tokenResponse:
     properties:
       token:
         type: string
+    type: object
+  routes.userProviderResponse:
+    properties:
+      id:
+        type: string
+      name:
+        type: string
+      provider_user_id:
+        type: string
+    type: object
+  routes.userProvidersResponse:
+    properties:
+      providers:
+        items:
+          $ref: '#/definitions/routes.userProviderResponse'
+        type: array
     type: object
 info:
   contact: {}
@@ -71,6 +123,109 @@ paths:
           schema:
             type: string
       summary: Ping
+  /providers:
+    get:
+      description: Returns the external providers known by the server and whether
+        they are ready to use.
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/routes.providersResponse'
+      summary: List providers
+  /providers/{provider}/callback:
+    get:
+      description: Links the provider identity to the user referenced by the signed
+        state cookie.
+      parameters:
+      - description: Provider ID
+        in: path
+        name: provider
+        required: true
+        type: string
+      - description: Authorization code
+        in: query
+        name: code
+        required: true
+        type: string
+      - description: OAuth state
+        in: query
+        name: state
+        required: true
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/routes.oauthLinkStatusResponse'
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/routes.errorResponse'
+        "409":
+          description: Conflict
+          schema:
+            $ref: '#/definitions/routes.errorResponse'
+        "500":
+          description: Internal Server Error
+          schema:
+            $ref: '#/definitions/routes.errorResponse'
+        "501":
+          description: Not Implemented
+          schema:
+            $ref: '#/definitions/routes.errorResponse'
+        "502":
+          description: Bad Gateway
+          schema:
+            $ref: '#/definitions/routes.errorResponse'
+        "503":
+          description: Service Unavailable
+          schema:
+            $ref: '#/definitions/routes.errorResponse'
+      summary: Complete OAuth account link
+  /providers/{provider}/link:
+    post:
+      description: Returns the provider authorization URL for the authenticated user
+        and sets the state cookie. The client must send credentials to receive the
+        cookie, then navigate to the returned URL.
+      parameters:
+      - description: Provider ID
+        in: path
+        name: provider
+        required: true
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/routes.oauthLinkResponse'
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/routes.errorResponse'
+        "401":
+          description: Unauthorized
+          schema:
+            $ref: '#/definitions/routes.errorResponse'
+        "500":
+          description: Internal Server Error
+          schema:
+            $ref: '#/definitions/routes.errorResponse'
+        "501":
+          description: Not Implemented
+          schema:
+            $ref: '#/definitions/routes.errorResponse'
+        "503":
+          description: Service Unavailable
+          schema:
+            $ref: '#/definitions/routes.errorResponse'
+      summary: Start OAuth account link
   /register:
     post:
       consumes:
@@ -115,4 +270,23 @@ paths:
           schema:
             $ref: '#/definitions/routes.errorResponse'
       summary: Current user
+  /users/me/providers:
+    get:
+      description: Returns the external providers linked to the authenticated user.
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/routes.userProvidersResponse'
+        "401":
+          description: Unauthorized
+          schema:
+            $ref: '#/definitions/routes.errorResponse'
+        "500":
+          description: Internal Server Error
+          schema:
+            $ref: '#/definitions/routes.errorResponse'
+      summary: List linked providers
 swagger: "2.0"

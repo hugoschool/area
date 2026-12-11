@@ -5,7 +5,9 @@ import (
 
 	"github.com/gin-gonic/gin"
 
+	"github.com/hugoschool/area/backend/database"
 	"github.com/hugoschool/area/backend/models"
+	"github.com/hugoschool/area/backend/providers"
 )
 
 type meResponse struct {
@@ -23,4 +25,52 @@ type meResponse struct {
 func MeHandler(c *gin.Context) {
 	user := c.MustGet("user").(models.User)
 	c.JSON(http.StatusOK, meResponse{ID: user.ID, Username: user.Username})
+}
+
+type userProviderResponse struct {
+	ID             string `json:"id"`
+	Name           string `json:"name"`
+	ProviderUserID string `json:"provider_user_id"`
+}
+
+type userProvidersResponse struct {
+	Providers []userProviderResponse `json:"providers"`
+}
+
+// UserProvidersHandler godoc
+// @Summary List linked providers
+// @Description Returns the external providers linked to the authenticated user.
+// @Produce json
+// @Success 200 {object} userProvidersResponse
+// @Failure 401 {object} errorResponse
+// @Failure 500 {object} errorResponse
+// @Router /users/me/providers [get]
+func UserProvidersHandler(registry *providers.Registry) gin.HandlerFunc {
+	return func(c *gin.Context) {
+		user := c.MustGet("user").(models.User)
+
+		var accounts []models.OAuthAccount
+		if err := database.DB().WithContext(c.Request.Context()).
+			Where("user_id = ?", user.ID).
+			Order("provider, id").
+			Find(&accounts).Error; err != nil {
+			c.JSON(http.StatusInternalServerError, errorResponse{Error: "internal error"})
+			return
+		}
+
+		out := make([]userProviderResponse, 0, len(accounts))
+		for _, account := range accounts {
+			item := userProviderResponse{
+				ID:             account.Provider,
+				Name:           account.Provider,
+				ProviderUserID: account.ProviderUserID,
+			}
+			if provider, ok := registry.Get(account.Provider); ok {
+				item.Name = provider.Name
+			}
+			out = append(out, item)
+		}
+
+		c.JSON(http.StatusOK, userProvidersResponse{Providers: out})
+	}
 }

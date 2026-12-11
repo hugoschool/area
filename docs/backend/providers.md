@@ -1,0 +1,348 @@
+# Providers
+
+Providers are the external services AREA can connect to (GitHub, RSS, timers,
+webhooks...). This document explains how they are implemented in the backend
+and how to add a new one.
+
+## Overview
+
+Provider code lives in three packages:
+
+| Package             | Responsibility                                                                  |
+| ------------------- | ------------------------------------------------------------------------------- |
+| `backend/providers` | Declares what a provider is, loads the built-in list, stores them in a registry  |
+| `backend/oauth`     | Turns an OAuth 2.0 access token into a user `Profile` and links it to a user     |
+| `backend/routes`    | Exposes the registry, the account-link flow and the linked-providers endpoint    |
+
+The flow is: **declaration** (`providers.Provider`) → **registry**
+(`providers.Registry`) → **HTTP** (`routes`) → **identity** (`oauth.Fetcher`) →
+**link** (`oauth.LinkAccount`).
+
+## The provider model
+
+A provider is a static declaration, defined in `backend/providers/providers.go`:
+
+```go
+type Provider struct {
+    ID          string        // stable, URL-safe identifier ("github", "rss", ...)
+    Name        string        // human readable name
+    Description string        // shown by the frontend
+    Auth        AuthType      // how users grant access
+    OAuth2      *OAuth2Config // required iff Auth == AuthOAuth2
+}
+```
+
+### Auth types
+
+`AuthType` describes how access is granted:
+
+| Constant     | Value       | Meaning                                                       |
+| ------------ | ----------- | ------------------------------------------------------------- |
+| `AuthNone`   | `"none"`    | No credentials needed (webhooks, timers, public feeds)        |
+| `AuthOAuth2` | `"oauth2"`  | OAuth 2.0 authorization code flow                             |
+| `AuthAPIKey` | `"api_key"` | Static token provider (**not usable yet**, storage is missing) |
+
+`Provider.Configured()` decides whether a provider can be used right now:
+
+- `AuthNone` → always `true`.
+- `AuthOAuth2` → `true` only when the OAuth 2.0 client ID **and** secret are set.
+- anything else → `false` (API key support is not implemented).
+
+### OAuth 2.0 configuration
+
+```go
+type OAuth2Config struct {
+    ClientID     string   // from OAUTH_<ID>_CLIENT_ID
+    ClientSecret string   // from OAUTH_<ID>_CLIENT_SECRET
+    AuthURL      string   // provider authorization endpoint
+    TokenURL     string   // provider token endpoint
+    Scopes       []string // requested scopes
+}
+```
+
+`OAuth2Config.Config(redirectURL)` builds a `golang.org/x/oauth2.Config` and
+returns:
+
+- `ErrNotOAuth2` when `AuthURL`/`TokenURL` are empty,
+- `ErrNotConfigured` when the client ID/secret are missing.
+
+`Provider.Validate()` checks the declaration itself: non-empty `ID` and `Name`,
+a known auth type, OAuth settings only on `AuthOAuth2` providers, and absolute
+`http(s)` URLs for both endpoints. The registry calls it on registration, so an
+invalid provider fails at startup.
+
+## The registry
+
+`backend/providers/registry.go` owns the list of providers:
+
+```go
+registry.Register(p)       // validates, rejects duplicate IDs, stores a deep copy
+registry.Get(id)           // returns a copy + whether it exists
+registry.List()            // all providers, sorted by ID
+registry.OAuth2Providers() // only AuthOAuth2 providers, sorted by ID
+```
+
+The registry is safe for concurrent use (guarded by a `sync.RWMutex`) and always
+returns **copies**, so callers cannot mutate the stored providers.
+
+## Built-in providers and loading
+
+`backend/providers/builtin.go` contains `builtins()`, the hard-coded list of
+providers known by the server. The current list is:
+
+| ID        | Auth        | Purpose                                  |
+| --------- | ----------- | ---------------------------------------- |
+| `github`  | `oauth2`    | Repositories, issues and pull requests   |
+| `rss`     | `none`      | Public feeds and their new items         |
+| `timer`   | `none`      | Time-based triggers                      |
+| `webhook` | `none`      | Inbound webhooks and outbound HTTP calls |
+
+On first use, `providers.Default()` loads this list once (via `sync.Once`) with
+`providers.Load(os.Getenv)`:
+
+1. start an empty registry,
+2. for each built-in provider, `applyCredentials` reads its OAuth 2.0 client
+   ID/secret from the environment,
+3. register the provider.
+
+Credentials use `EnvName(providerID, credential)`, which produces
+`OAUTH_<ID>_<CREDENTIAL>` with the ID upper-cased and `-` replaced by `_`:
+
+| Provider ID | Variable                     |
+| ----------- | ---------------------------- |
+| `github`    | `OAUTH_GITHUB_CLIENT_ID`     |
+| `github`    | `OAUTH_GITHUB_CLIENT_SECRET` |
+
+An invalid built-in declaration makes `Default()` panic at startup.
+
+## HTTP routes
+
+Routes are wired in `backend/routes/register.go`:
+
+| Route                                | Auth           | Handler                | Purpose                                |
+| ------------------------------------ | -------------- | ---------------------- | -------------------------------------- |
+| `GET /providers`                     | none           | `ProvidersHandler`     | List providers and their status        |
+| `POST /providers/:provider/link`     | bearer token   | `OAuthHandler.Link`    | Return the provider authorization URL  |
+| `GET /providers/:provider/callback`  | state cookie   | `OAuthHandler.Callback`| Link the provider identity to the user |
+| `GET /users/me/providers`            | bearer token   | `UserProvidersHandler` | List the providers linked to the user  |
+
+### Listing providers
+
+`ProvidersHandler` returns `id`, `name`, `description`, `auth`, `configured` and,
+for OAuth 2.0 providers, `scopes`. It **never** exposes client IDs or secrets.
+
+### Linked providers
+
+`UserProvidersHandler` (in `backend/routes/user.go`) reads the `oauth_accounts`
+rows of the authenticated user and returns `id`, `name` and `provider_user_id`
+for each link. The `name` falls back to the provider ID when the provider is no
+longer in the registry.
+
+### Account linking
+
+Providers are **not** used to log in. A user authenticates first (`/register` or
+`/login`) and then links provider identities to that existing account. The link
+flow never creates a user.
+
+`OAuthHandler` (in `backend/routes/oauth.go`) is built by `NewOAuthHandler`,
+which reads `PUBLIC_BASE_URL`, `OAUTH_COOKIE_SECURE`, and holds a
+`map[string]oauth.Fetcher` keyed by provider ID.
+
+Link (`POST /providers/:provider/link`):
+
+1. require a bearer token and look up the current user (otherwise `401`),
+2. look up the provider and require `AuthOAuth2` (otherwise `400`),
+3. require a registered fetcher (missing → `501 not implemented`),
+4. require `PUBLIC_BASE_URL` (otherwise `500`),
+5. build the OAuth config with the callback URL
+   `<PUBLIC_BASE_URL>/providers/<id>/callback` (`503` when not configured),
+6. generate a random `state`, then sign it with `JWT_SECRET` (HMAC-SHA256) so the
+   cookie binds the flow to the user, the provider and an expiry,
+7. store the signed value in an HttpOnly `oauth_state_<id>` cookie, scoped to
+   `<base-path>/providers/<id>`, valid for 10 minutes,
+8. return `200 {"url": "<provider authorization URL>"}`. The client navigates to
+   this URL.
+
+Callback (`GET /providers/:provider/callback`):
+
+1. validate the signed state cookie and compare `state` in constant time
+   (otherwise `400`),
+2. find the fetcher for this provider (missing → `501`),
+3. exchange the code for a token (`502` on failure),
+4. `fetcher.Fetch(ctx, token)` to get an `oauth.Profile` (`502` on failure),
+5. `oauth.LinkAccount(ctx, userID, providerID, profile)`:
+   - `ErrAccountLinked` → `409` (identity already linked to another user),
+   - `ErrInvalidProfile` → `502` (profile has no stable ID),
+   - any other error → `500`,
+6. return `200 {"provider": "<id>", "linked": true}`. No token is issued.
+
+`oauth.LinkAccount` (in `backend/oauth/account.go`) looks up an `oauth_accounts`
+row by `(provider, provider_user_id)`:
+
+- same user → success (idempotent),
+- other user → `ErrAccountLinked`,
+- no row → create the link, relying on the unique constraint for concurrent
+  callbacks.
+
+### State cookie
+
+The cookie value is `userID.state.expires.signature`, signed with HMAC-SHA256
+over the provider ID and payload using `JWT_SECRET`. The cookie path includes the
+path prefix of `PUBLIC_BASE_URL` (e.g. `https://example.com/api` →
+`/api/providers/github`) so subpath deployments receive it on the callback.
+
+Because the browser must send this cookie, CORS is configured with
+`AllowCredentials: true` in `backend/main.go`.
+
+## Identity fetchers
+
+`backend/oauth/profile.go` defines what a fetcher produces:
+
+```go
+type Profile struct {
+    ID       string // provider-side unique ID
+    Username string
+    Email    string
+}
+
+type Fetcher interface {
+    Fetch(ctx context.Context, token *oauth2.Token) (Profile, error)
+}
+```
+
+`backend/oauth/github.go` is the reference implementation. `GitHubFetcher.Fetch`
+builds an authenticated client, calls `GET /user`, applies a timeout and a
+response size limit, and maps the JSON into a `Profile`. `ID` and `Username`
+must be non-empty.
+
+## Adding a new provider
+
+### 1. Declare it
+
+Add an entry to `builtins()` in `backend/providers/builtin.go`.
+
+OAuth 2.0 example:
+
+```go
+{
+    ID:          "gitlab",
+    Name:        "GitLab",
+    Description: "Repositories, issues and merge requests.",
+    Auth:        AuthOAuth2,
+    OAuth2: &OAuth2Config{
+        AuthURL:  "https://gitlab.com/oauth/authorize",
+        TokenURL: "https://gitlab.com/oauth/token",
+        Scopes:   []string{"read_user"},
+    },
+},
+```
+
+Always-available provider (no credentials):
+
+```go
+{
+    ID:          "weather",
+    Name:        "Weather",
+    Description: "Public weather feeds.",
+    Auth:        AuthNone,
+},
+```
+
+Guidelines:
+
+- `ID` must be unique, lower-case and URL-safe (it becomes a path segment and an
+  environment variable component).
+- `Name` and `Description` are user-facing.
+- Only set `OAuth2` when `Auth` is `AuthOAuth2`.
+
+### 2. Add the credentials (OAuth 2.0 only)
+
+Credentials are read automatically from `OAUTH_<ID>_CLIENT_ID` and
+`OAUTH_<ID>_CLIENT_SECRET`. For the GitLab example above:
+
+```sh
+OAUTH_GITLAB_CLIENT_ID=""
+OAUTH_GITLAB_CLIENT_SECRET=""
+```
+
+Add these lines to `.env.example` (and your local `.env`). Without them the
+provider still appears in `/providers` but reports `"configured": false`, and
+`/providers/:provider/link` returns `503`.
+
+### 3. Implement a fetcher (OAuth 2.0 only)
+
+Create `backend/oauth/gitlab.go` implementing `oauth.Fetcher`:
+
+```go
+type GitLabFetcher struct {
+    BaseURL string
+}
+
+func (f *GitLabFetcher) Fetch(ctx context.Context, token *oauth2.Token) (Profile, error) {
+    // - reject a nil/invalid token
+    // - build an oauth2 client, call the provider API
+    // - map the response into Profile{ID, Username, Email}
+}
+```
+
+Rules to follow, as in the GitHub fetcher:
+
+- reject nil or invalid tokens,
+- use a request timeout and an `io.LimitReader` on the response body,
+- return an error on non-2xx responses,
+- ensure `ID` (and preferably `Username`) is present.
+
+### 4. Register the fetcher
+
+Register it in `NewOAuthHandler` in `backend/routes/oauth.go`:
+
+```go
+Fetchers: map[string]oauth.Fetcher{
+    "github": oauth.NewGitHubFetcher(""),
+    "gitlab": oauth.NewGitLabFetcher(""),
+},
+```
+
+The key **must** match the provider `ID`. A provider without a fetcher is
+rejected at the link step with `501 not implemented` (and again at the callback).
+
+### 5. Configure the provider application
+
+In the provider's developer console, register the callback URL:
+
+```
+<PUBLIC_BASE_URL>/providers/<id>/callback
+```
+
+e.g. `https://api.example.com/providers/gitlab/callback`.
+
+### 6. Test
+
+Follow the existing tests:
+
+- `backend/providers/providers_test.go` for declaration and registry behaviour,
+- `backend/routes/providers_test.go` for the listing endpoint,
+- `backend/routes/oauth_test.go` for the link/callback flow,
+- `backend/routes/user_test.go` for `/users/me/providers`,
+- `backend/oauth/github_test.go` as a model for a fetcher test using `httptest`.
+
+For a new declaration, at minimum assert it loads and reports the expected
+`Configured()` value; for OAuth 2.0, assert the generated authorization URL and
+the fetched profile.
+
+
+## Notes and gotchas
+
+- The built-in list is loaded **once**; restart the process after changing
+  credentials or declarations.
+- A provider that is declared but not configured is still listed, with
+  `configured: false`; secrets are never returned by the API.
+- `AuthAPIKey` is declared but unimplemented: such providers always report
+  `configured: false`.
+- Linking requires an existing local user: there is no provider login route, and
+  the callback never issues a JWT or creates a user.
+- The state cookie is signed with `JWT_SECRET`; rotating that secret invalidates
+  in-flight link flows.
+- The state cookie path follows `PUBLIC_BASE_URL`'s path prefix so subpath
+  deployments receive it on the callback; keep the `/providers/:provider/...`
+  route shape.
