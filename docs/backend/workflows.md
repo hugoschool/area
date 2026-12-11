@@ -28,8 +28,9 @@ The common-base rules are enforced when a workflow is saved with
 - there is no structural maximum on the number of reactions.
 
 Workflows may be stored as drafts with `enabled: false`. Drafts still validate
-node kinds, parameters and references, but the executable rules above are only
-applied when the workflow is enabled or triggered.
+node kinds, parameters and references. The executable rules above are applied
+when the workflow is enabled. Disabled workflows cannot be triggered until they
+are enabled.
 
 ## Node references and data
 
@@ -60,11 +61,23 @@ runtime a missing value renders as an empty string; conditions that evaluate a
 missing path are false, except `core.exists` which reports false explicitly.
 This behaviour is deterministic and is covered by tests.
 
+The `url` parameter of the `webhook.request` reaction must be a static
+`http`/`https` URL; it cannot contain `{{ }}` references. Outbound requests from
+that reaction are refused when the target resolves to a loopback, private,
+link-local or otherwise non-public address, and redirects are re-checked through
+the same guard.
+
 Trigger payloads are exposed under the trigger node:
 
 - webhook: `body`, `headers`, `query`, `received_at`;
 - timer: `scheduled_at`, `interval_seconds`;
 - manual runs: the request body is exposed as `body`.
+
+Because the payload is persisted with the run, sensitive request headers
+(`Authorization`, `Proxy-Authorization`, `Cookie`, `Set-Cookie`, `X-Api-Key`,
+`X-Auth-Token`) and query parameters (`token`, `access_token`, `api_key`,
+`apikey`, `key`, `secret`, `password`, `signature`, `sig`) are omitted from
+`headers` and `query`.
 
 ## Capabilities
 
@@ -87,13 +100,21 @@ published keys, authentication requirements and configuration status.
 A trigger:
 
 1. checks that the workflow is enabled and valid;
-2. records the event id for deduplication;
-3. creates a workflow run;
-4. dispatches the run to the in-process worker queue.
+2. records the event id and creates a workflow run in one transaction;
+3. dispatches the run to the in-process worker queue.
 
 The engine loads the current graph, starts at the action, walks the linear
 chain, evaluates the condition once, selects only the matching branch, and
 executes the reactions on that branch in order.
+
+Runs are persisted before dispatch. If the service stops while a run is still
+queued, it stays `pending` and is dispatched again on the next start or by the
+periodic pending-run recovery. Runs interrupted while `running` cannot be safely
+replayed and are marked `failed` on restart.
+
+Graph replacement is serialized with run execution inside one backend process.
+If the API is run as more than one instance, those instances need external
+coordination (for example a shared lock) to keep the same guarantee.
 
 Every condition and reaction creates a `workflow_run_steps` row with its
 snapshotted ref, service, name, status, output and timing. Reaction outputs are
@@ -120,7 +141,8 @@ The engine must not treat one occurrence as a new event indefinitely.
 - **Webhook**: the `X-AREA-Event-ID` header is used as the event key when
   provided. Otherwise the server hashes the JSON body. A repeat with the same
   key is acknowledged with `202` and `duplicate: true`, and no run is created.
-  Event keys are kept for seven days.
+  Event keys are kept for seven days. Finished run history is kept for thirty
+  days.
 - **Timer**: the event key is built from the trigger node and the scheduled
   slot. `workflow_trigger_states.next_run_at` stores the next slot. After a
   restart the most recent missed slot triggers once; missed intervals are not
