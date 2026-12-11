@@ -2,8 +2,8 @@ package connectors
 
 import (
 	"context"
-	"fmt"
 	"reflect"
+	"strconv"
 	"strings"
 
 	"github.com/hugoschool/area/backend/workflow"
@@ -254,8 +254,8 @@ func asNumber(value any) (float64, bool) {
 	case int32:
 		return float64(typed), true
 	case string:
-		var parsed float64
-		if _, err := fmt.Sscanf(typed, "%f", &parsed); err != nil {
+		parsed, err := strconv.ParseFloat(strings.TrimSpace(typed), 64)
+		if err != nil {
 			return 0, false
 		}
 		return parsed, true
