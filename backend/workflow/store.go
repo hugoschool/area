@@ -107,7 +107,6 @@ func (s *Store) ReplaceWorkflow(ctx context.Context, userID, workflowID int64, n
 			existingByRef[existing[index].NodeRef] = &existing[index]
 		}
 
-		kept := make(map[string]bool, len(nodes))
 		byRef := make(map[string]int64, len(nodes))
 		for index := range nodes {
 			node := &nodes[index]
@@ -115,7 +114,6 @@ func (s *Store) ReplaceWorkflow(ctx context.Context, userID, workflowID int64, n
 			if node.Params == nil {
 				node.Params = map[string]any{}
 			}
-			kept[node.NodeRef] = true
 			if current, ok := existingByRef[node.NodeRef]; ok {
 				node.ID = current.ID
 				if err := tx.Model(node).Select(
@@ -291,6 +289,18 @@ func (s *Store) EnsureWebhookToken(ctx context.Context, workflowID, nodeID int64
 		if !errors.Is(err, gorm.ErrDuplicatedKey) {
 			return "", err
 		}
+		// A concurrent request may have created the token for this workflow
+		// first. Reuse it and point it at the current trigger node; otherwise the
+		// generated token itself collided and we retry with a new one.
+		var existing models.WorkflowWebhookToken
+		if fetchErr := s.db.WithContext(ctx).Where("workflow_id = ?", workflowID).First(&existing).Error; fetchErr == nil {
+			if existing.NodeID != nodeID {
+				if updateErr := s.db.WithContext(ctx).Model(&existing).Update("node_id", nodeID).Error; updateErr != nil {
+					return "", updateErr
+				}
+			}
+			return existing.Token, nil
+		}
 	}
 	return "", errors.New("workflow: could not generate a unique webhook token")
 }
@@ -369,20 +379,6 @@ func (s *Store) AdvanceTimer(ctx context.Context, workflowID, nodeID int64, last
 			"last_run_at": lastRun,
 			"next_run_at": nextRun,
 		}).Error
-}
-
-func (s *Store) MarkEvent(ctx context.Context, workflowID, nodeID int64, eventKey string) (bool, error) {
-	row := models.WorkflowEventKey{
-		WorkflowID:  workflowID,
-		NodeID:      nodeID,
-		EventKey:    eventKey,
-		FirstSeenAt: s.now(),
-	}
-	result := s.db.WithContext(ctx).Clauses(clause.OnConflict{DoNothing: true}).Create(&row)
-	if result.Error != nil {
-		return false, result.Error
-	}
-	return result.RowsAffected == 0, nil
 }
 
 func (s *Store) PurgeEvents(ctx context.Context, before time.Time) error {
