@@ -12,7 +12,36 @@ import (
 	"github.com/hugoschool/area/backend/workflow"
 )
 
-const maxWebhookBody = 1 << 20
+const (
+	maxWebhookBody    = 1 << 20
+	maxEventKeyLength = 512
+)
+
+// sensitiveHeaders are not copied into the trigger payload. Webhooks commonly
+// carry credentials or session cookies, and the payload is persisted with the
+// run and returned through the run-history API.
+var sensitiveHeaders = map[string]bool{
+	"authorization":       true,
+	"proxy-authorization": true,
+	"cookie":              true,
+	"set-cookie":          true,
+	"x-api-key":           true,
+	"x-auth-token":        true,
+}
+
+// sensitiveQueryKeys are query parameters that commonly carry credentials.
+// Like sensitive headers, they are not persisted in the trigger payload.
+var sensitiveQueryKeys = map[string]bool{
+	"token":        true,
+	"access_token": true,
+	"api_key":      true,
+	"apikey":       true,
+	"key":          true,
+	"secret":       true,
+	"password":     true,
+	"signature":    true,
+	"sig":          true,
+}
 
 type webhookResponse struct {
 	RunID     int64 `json:"run_id,omitempty"`
@@ -55,6 +84,10 @@ func WebhookHandler(service *workflow.Service) gin.HandlerFunc {
 		}
 
 		eventKey := strings.TrimSpace(c.GetHeader("X-AREA-Event-ID"))
+		if len(eventKey) > maxEventKeyLength {
+			c.JSON(http.StatusBadRequest, errorResponse{Error: "X-AREA-Event-ID is too long"})
+			return
+		}
 		if eventKey == "" {
 			eventKey = workflow.FingerprintPayload(payload)
 		}
@@ -81,6 +114,9 @@ func WebhookHandler(service *workflow.Service) gin.HandlerFunc {
 func headerMap(headers http.Header) map[string]any {
 	out := make(map[string]any, len(headers))
 	for key, values := range headers {
+		if sensitiveHeaders[strings.ToLower(key)] {
+			continue
+		}
 		out[key] = strings.Join(values, ", ")
 	}
 	return out
@@ -89,6 +125,9 @@ func headerMap(headers http.Header) map[string]any {
 func queryMap(values map[string][]string) map[string]any {
 	out := make(map[string]any, len(values))
 	for key, items := range values {
+		if sensitiveQueryKeys[strings.ToLower(key)] {
+			continue
+		}
 		out[key] = strings.Join(items, ", ")
 	}
 	return out
