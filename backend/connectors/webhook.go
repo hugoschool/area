@@ -2,11 +2,11 @@ package connectors
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"io"
 	"net/http"
 	"strings"
-	"time"
 
 	"github.com/hugoschool/area/backend/workflow"
 )
@@ -90,10 +90,14 @@ func sendRequest(ctx context.Context, node workflow.NodeContext) (map[string]any
 	if rawURL == "" {
 		return nil, fmt.Errorf("webhook: url is required")
 	}
+	if err := validateOutboundURL(rawURL); err != nil {
+		return nil, err
+	}
 
+	bodyText := stringParam(params, "body")
 	var body io.Reader
-	if text := stringParam(params, "body"); text != "" {
-		body = strings.NewReader(text)
+	if bodyText != "" {
+		body = strings.NewReader(bodyText)
 	}
 	request, err := http.NewRequestWithContext(ctx, method, rawURL, body)
 	if err != nil {
@@ -103,11 +107,14 @@ func sendRequest(ctx context.Context, node workflow.NodeContext) (map[string]any
 		request.Header.Set(key, value)
 	}
 	if body != nil && request.Header.Get("Content-Type") == "" {
-		request.Header.Set("Content-Type", "application/json")
+		contentType := "text/plain; charset=utf-8"
+		if json.Valid([]byte(bodyText)) {
+			contentType = "application/json"
+		}
+		request.Header.Set("Content-Type", contentType)
 	}
 
-	client := &http.Client{Timeout: 15 * time.Second}
-	response, err := client.Do(request)
+	response, err := outboundClient.Do(request)
 	if err != nil {
 		return nil, fmt.Errorf("webhook: request failed: %w", err)
 	}
