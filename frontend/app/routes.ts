@@ -6,4 +6,5 @@ export default [
     route("/login", "routes/login.tsx"),
     route("/profile", "routes/profile.tsx"),
     route("/settings", "routes/settings.tsx"),
+    route("/build", "routes/build.tsx"),
 ] satisfies RouteConfig;
