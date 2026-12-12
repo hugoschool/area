@@ -24,6 +24,11 @@ workflows:
     '.github/workflows/mobile.yml':
         - 'actions/checkout@v7.0.1'
         - 'pnpm/setup@v3.2.0'
+    '.github/workflows/release.yml':
+        - 'actions/checkout@v7.0.1'
+        - 'docker/login-action@v4.8.0'
+        - 'docker/setup-buildx-action@v4.4.1'
+        - 'pnpm/setup@v3.2.0'
     '.github/workflows/zizmor.yml':
         - 'actions/checkout@v7.0.1'
         - 'zizmorcore/zizmor-action@v0.9.2'

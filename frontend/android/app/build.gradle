@@ -7,14 +7,17 @@ def junitVersion = rootProject.ext.junitVersion
 def androidxJunitVersion = rootProject.ext.androidxJunitVersion
 def androidxEspressoCoreVersion = rootProject.ext.androidxEspressoCoreVersion
 
+def areaVersionCode = Integer.parseInt(project.findProperty("areaVersionCode")?.toString() ?: "1")
+def areaVersionName = project.findProperty("areaVersionName")?.toString() ?: "1.0"
+
 android {
     namespace = "com.hugoschool.area"
     compileSdk = rootProject.ext.compileSdkVersion
     defaultConfig {
         applicationId "com.hugoschool.area"
         minSdkVersion rootProject.ext.minSdkVersion
-        versionCode 1
-        versionName "1.0"
+        versionCode areaVersionCode
+        versionName areaVersionName
         testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
         aaptOptions {
              // Files and dirs to omit from the packaged assets dir, modified to accommodate modern web apps.

@@ -1,5 +1,11 @@
 # AREA
 
+<!-- CI (GitHub Actions) Badges -->
+
+[![Backend](https://github.com/hugoschool/area/actions/workflows/backend.yml/badge.svg?branch=main)](https://github.com/hugoschool/area/actions/workflows/backend.yml?query=branch%3Amain)
+[![Frontend](https://github.com/hugoschool/area/actions/workflows/frontend.yml/badge.svg?branch=main)](https://github.com/hugoschool/area/actions/workflows/frontend.yml?query=branch%3Amain)
+[![Mobile](https://github.com/hugoschool/area/actions/workflows/mobile.yml/badge.svg?branch=main)](https://github.com/hugoschool/area/actions/workflows/mobile.yml?query=branch%3Amain)
+
 > [!NOTE]
 > Main repository URL: https://github.com/hugoschool/area
 
