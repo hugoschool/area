@@ -1,5 +1,9 @@
 {
     "description": "An action & reaction platform similar to IFTTT / Zapier / n8n.",
+    "home": {
+        "login": "Login",
+        "register": "Register"
+    },
     "login": {
         "title": "Sign in",
         "username": "Username",
