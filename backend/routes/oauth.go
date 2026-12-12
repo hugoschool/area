@@ -59,6 +59,7 @@ func NewOAuthHandler(registry *providers.Registry) *OAuthHandler {
 // OAuthLinkHandler godoc
 // @Summary Start OAuth account link
 // @Description Returns the provider authorization URL for the authenticated user and sets the state cookie. The client must send credentials to receive the cookie, then navigate to the returned URL.
+// @Tags Providers
 // @Produce json
 // @Param provider path string true "Provider ID"
 // @Success 200 {object} oauthLinkResponse
@@ -114,6 +115,7 @@ func (h *OAuthHandler) Link(c *gin.Context) {
 // OAuthCallbackHandler godoc
 // @Summary Complete OAuth account link
 // @Description Links the provider identity to the user referenced by the signed state cookie.
+// @Tags Providers
 // @Produce json
 // @Param provider path string true "Provider ID"
 // @Param code query string true "Authorization code"

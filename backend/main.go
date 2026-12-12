@@ -25,6 +25,22 @@ import (
 // @version 1.0
 // @description AREA backend API
 // @BasePath /
+// @tag.name System
+// @tag.description Health checks and server status.
+// @tag.name Auth
+// @tag.description Account registration and login.
+// @tag.name Users
+// @tag.description The authenticated user and their linked accounts.
+// @tag.name Providers
+// @tag.description External services and OAuth account linking.
+// @tag.name Catalog
+// @tag.description Services, actions, reactions and conditions available to workflows.
+// @tag.name Workflows
+// @tag.description Create and manage workflows.
+// @tag.name Runs
+// @tag.description Trigger and inspect workflow executions.
+// @tag.name Webhooks
+// @tag.description Receive events that trigger workflows.
 func main() {
 	err := godotenv.Load()
 	if err != nil {

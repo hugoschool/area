@@ -457,6 +457,8 @@ paths:
           schema:
             $ref: '#/definitions/routes.catalogResponse'
       summary: Service catalog
+      tags:
+      - Catalog
   /login:
     post:
       consumes:
@@ -485,6 +487,8 @@ paths:
           schema:
             $ref: '#/definitions/routes.errorResponse'
       summary: Login
+      tags:
+      - Auth
   /ping:
     get:
       produces:
@@ -495,6 +499,8 @@ paths:
           schema:
             type: string
       summary: Ping
+      tags:
+      - System
   /providers:
     get:
       description: Returns the external providers known by the server and whether
@@ -507,6 +513,8 @@ paths:
           schema:
             $ref: '#/definitions/routes.providersResponse'
       summary: List providers
+      tags:
+      - Providers
   /providers/{provider}/callback:
     get:
       description: Links the provider identity to the user referenced by the signed
@@ -561,6 +569,8 @@ paths:
           schema:
             $ref: '#/definitions/routes.errorResponse'
       summary: Complete OAuth account link
+      tags:
+      - Providers
   /providers/{provider}/link:
     post:
       description: Returns the provider authorization URL for the authenticated user
@@ -600,6 +610,8 @@ paths:
           schema:
             $ref: '#/definitions/routes.errorResponse'
       summary: Start OAuth account link
+      tags:
+      - Providers
   /register:
     post:
       consumes:
@@ -629,6 +641,8 @@ paths:
           schema:
             $ref: '#/definitions/routes.errorResponse'
       summary: Register
+      tags:
+      - Auth
   /users/me:
     get:
       description: Returns the user linked to the bearer token.
@@ -644,6 +658,8 @@ paths:
           schema:
             $ref: '#/definitions/routes.errorResponse'
       summary: Current user
+      tags:
+      - Users
   /users/me/providers:
     get:
       description: Returns the external providers linked to the authenticated user.
@@ -663,6 +679,8 @@ paths:
           schema:
             $ref: '#/definitions/routes.errorResponse'
       summary: List linked providers
+      tags:
+      - Users
   /users/me/providers/{provider}:
     delete:
       description: Removes the external provider linked to the authenticated user.
@@ -690,6 +708,8 @@ paths:
           schema:
             $ref: '#/definitions/routes.errorResponse'
       summary: Unlink provider
+      tags:
+      - Users
   /webhooks/{token}:
     post:
       consumes:
@@ -726,6 +746,8 @@ paths:
           schema:
             $ref: '#/definitions/routes.errorResponse'
       summary: Trigger a webhook workflow
+      tags:
+      - Webhooks
   /workflows:
     get:
       description: Returns the workflows owned by the authenticated user.
@@ -745,6 +767,8 @@ paths:
           schema:
             $ref: '#/definitions/routes.errorResponse'
       summary: List workflows
+      tags:
+      - Workflows
     post:
       consumes:
       - application/json
@@ -776,6 +800,8 @@ paths:
           schema:
             $ref: '#/definitions/routes.errorResponse'
       summary: Create workflow
+      tags:
+      - Workflows
   /workflows/{id}:
     delete:
       description: Deletes a workflow and its graph.
@@ -801,6 +827,8 @@ paths:
           schema:
             $ref: '#/definitions/routes.errorResponse'
       summary: Delete workflow
+      tags:
+      - Workflows
     get:
       description: Returns one workflow and its graph.
       parameters:
@@ -829,6 +857,8 @@ paths:
           schema:
             $ref: '#/definitions/routes.errorResponse'
       summary: Get workflow
+      tags:
+      - Workflows
     patch:
       consumes:
       - application/json
@@ -865,6 +895,8 @@ paths:
           schema:
             $ref: '#/definitions/routes.errorResponse'
       summary: Update workflow metadata
+      tags:
+      - Workflows
     put:
       consumes:
       - application/json
@@ -901,6 +933,8 @@ paths:
           schema:
             $ref: '#/definitions/routes.errorResponse'
       summary: Replace workflow
+      tags:
+      - Workflows
   /workflows/{id}/runs:
     get:
       description: Returns the execution history of a workflow.
@@ -930,6 +964,8 @@ paths:
           schema:
             $ref: '#/definitions/routes.errorResponse'
       summary: List workflow runs
+      tags:
+      - Runs
     post:
       consumes:
       - application/json
@@ -969,6 +1005,8 @@ paths:
           schema:
             $ref: '#/definitions/routes.errorResponse'
       summary: Run workflow manually
+      tags:
+      - Runs
   /workflows/{id}/runs/{runId}:
     get:
       description: Returns one run and its steps.
@@ -999,4 +1037,23 @@ paths:
           schema:
             $ref: '#/definitions/routes.errorResponse'
       summary: Get workflow run
+      tags:
+      - Runs
 swagger: "2.0"
+tags:
+- description: Health checks and server status.
+  name: System
+- description: Account registration and login.
+  name: Auth
+- description: The authenticated user and their linked accounts.
+  name: Users
+- description: External services and OAuth account linking.
+  name: Providers
+- description: Services, actions, reactions and conditions available to workflows.
+  name: Catalog
+- description: Create and manage workflows.
+  name: Workflows
+- description: Trigger and inspect workflow executions.
+  name: Runs
+- description: Receive events that trigger workflows.
+  name: Webhooks

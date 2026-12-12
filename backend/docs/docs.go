@@ -21,6 +21,9 @@ const docTemplate = `{
                 "produces": [
                     "application/json"
                 ],
+                "tags": [
+                    "Catalog"
+                ],
                 "summary": "Service catalog",
                 "responses": {
                     "200": {
@@ -40,6 +43,9 @@ const docTemplate = `{
                 ],
                 "produces": [
                     "application/json"
+                ],
+                "tags": [
+                    "Auth"
                 ],
                 "summary": "Login",
                 "parameters": [
@@ -80,6 +86,9 @@ const docTemplate = `{
                 "produces": [
                     "text/plain"
                 ],
+                "tags": [
+                    "System"
+                ],
                 "summary": "Ping",
                 "responses": {
                     "200": {
@@ -97,6 +106,9 @@ const docTemplate = `{
                 "produces": [
                     "application/json"
                 ],
+                "tags": [
+                    "Providers"
+                ],
                 "summary": "List providers",
                 "responses": {
                     "200": {
@@ -113,6 +125,9 @@ const docTemplate = `{
                 "description": "Links the provider identity to the user referenced by the signed state cookie.",
                 "produces": [
                     "application/json"
+                ],
+                "tags": [
+                    "Providers"
                 ],
                 "summary": "Complete OAuth account link",
                 "parameters": [
@@ -193,6 +208,9 @@ const docTemplate = `{
                 "produces": [
                     "application/json"
                 ],
+                "tags": [
+                    "Providers"
+                ],
                 "summary": "Start OAuth account link",
                 "parameters": [
                     {
@@ -252,6 +270,9 @@ const docTemplate = `{
                 "produces": [
                     "application/json"
                 ],
+                "tags": [
+                    "Auth"
+                ],
                 "summary": "Register",
                 "parameters": [
                     {
@@ -292,6 +313,9 @@ const docTemplate = `{
                 "produces": [
                     "application/json"
                 ],
+                "tags": [
+                    "Users"
+                ],
                 "summary": "Current user",
                 "responses": {
                     "200": {
@@ -314,6 +338,9 @@ const docTemplate = `{
                 "description": "Returns the external providers linked to the authenticated user.",
                 "produces": [
                     "application/json"
+                ],
+                "tags": [
+                    "Users"
                 ],
                 "summary": "List linked providers",
                 "responses": {
@@ -343,6 +370,9 @@ const docTemplate = `{
                 "description": "Removes the external provider linked to the authenticated user.",
                 "produces": [
                     "application/json"
+                ],
+                "tags": [
+                    "Users"
                 ],
                 "summary": "Unlink provider",
                 "parameters": [
@@ -387,6 +417,9 @@ const docTemplate = `{
                 ],
                 "produces": [
                     "application/json"
+                ],
+                "tags": [
+                    "Webhooks"
                 ],
                 "summary": "Trigger a webhook workflow",
                 "parameters": [
@@ -438,6 +471,9 @@ const docTemplate = `{
                 "produces": [
                     "application/json"
                 ],
+                "tags": [
+                    "Workflows"
+                ],
                 "summary": "List workflows",
                 "responses": {
                     "200": {
@@ -467,6 +503,9 @@ const docTemplate = `{
                 ],
                 "produces": [
                     "application/json"
+                ],
+                "tags": [
+                    "Workflows"
                 ],
                 "summary": "Create workflow",
                 "parameters": [
@@ -514,6 +553,9 @@ const docTemplate = `{
                 "produces": [
                     "application/json"
                 ],
+                "tags": [
+                    "Workflows"
+                ],
                 "summary": "Get workflow",
                 "parameters": [
                     {
@@ -558,6 +600,9 @@ const docTemplate = `{
                 ],
                 "produces": [
                     "application/json"
+                ],
+                "tags": [
+                    "Workflows"
                 ],
                 "summary": "Replace workflow",
                 "parameters": [
@@ -607,6 +652,9 @@ const docTemplate = `{
             },
             "delete": {
                 "description": "Deletes a workflow and its graph.",
+                "tags": [
+                    "Workflows"
+                ],
                 "summary": "Delete workflow",
                 "parameters": [
                     {
@@ -648,6 +696,9 @@ const docTemplate = `{
                 ],
                 "produces": [
                     "application/json"
+                ],
+                "tags": [
+                    "Workflows"
                 ],
                 "summary": "Update workflow metadata",
                 "parameters": [
@@ -702,6 +753,9 @@ const docTemplate = `{
                 "produces": [
                     "application/json"
                 ],
+                "tags": [
+                    "Runs"
+                ],
                 "summary": "List workflow runs",
                 "parameters": [
                     {
@@ -746,6 +800,9 @@ const docTemplate = `{
                 ],
                 "produces": [
                     "application/json"
+                ],
+                "tags": [
+                    "Runs"
                 ],
                 "summary": "Run workflow manually",
                 "parameters": [
@@ -804,6 +861,9 @@ const docTemplate = `{
                 "description": "Returns one run and its steps.",
                 "produces": [
                     "application/json"
+                ],
+                "tags": [
+                    "Runs"
                 ],
                 "summary": "Get workflow run",
                 "parameters": [
@@ -1519,7 +1579,41 @@ const docTemplate = `{
                 }
             }
         }
-    }
+    },
+    "tags": [
+        {
+            "description": "Health checks and server status.",
+            "name": "System"
+        },
+        {
+            "description": "Account registration and login.",
+            "name": "Auth"
+        },
+        {
+            "description": "The authenticated user and their linked accounts.",
+            "name": "Users"
+        },
+        {
+            "description": "External services and OAuth account linking.",
+            "name": "Providers"
+        },
+        {
+            "description": "Services, actions, reactions and conditions available to workflows.",
+            "name": "Catalog"
+        },
+        {
+            "description": "Create and manage workflows.",
+            "name": "Workflows"
+        },
+        {
+            "description": "Trigger and inspect workflow executions.",
+            "name": "Runs"
+        },
+        {
+            "description": "Receive events that trigger workflows.",
+            "name": "Webhooks"
+        }
+    ]
 }`
 
 // SwaggerInfo holds exported Swagger Info so clients can modify it

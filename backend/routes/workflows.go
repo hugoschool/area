@@ -58,6 +58,7 @@ func writeWorkflowError(c *gin.Context, err error) {
 // ListWorkflowsHandler godoc
 // @Summary List workflows
 // @Description Returns the workflows owned by the authenticated user.
+// @Tags Workflows
 // @Produce json
 // @Success 200 {object} workflowsResponse
 // @Failure 401 {object} errorResponse
@@ -82,6 +83,7 @@ func ListWorkflowsHandler(service *workflow.Service) gin.HandlerFunc {
 // CreateWorkflowHandler godoc
 // @Summary Create workflow
 // @Description Creates a workflow and its graph.
+// @Tags Workflows
 // @Accept json
 // @Produce json
 // @Param workflow body workflow.WorkflowInput true "Workflow"
@@ -114,6 +116,7 @@ func CreateWorkflowHandler(service *workflow.Service) gin.HandlerFunc {
 // GetWorkflowHandler godoc
 // @Summary Get workflow
 // @Description Returns one workflow and its graph.
+// @Tags Workflows
 // @Produce json
 // @Param id path int true "Workflow ID"
 // @Success 200 {object} workflowResponse
@@ -144,6 +147,7 @@ func GetWorkflowHandler(service *workflow.Service) gin.HandlerFunc {
 // ReplaceWorkflowHandler godoc
 // @Summary Replace workflow
 // @Description Replaces a workflow's name, enabled state and graph.
+// @Tags Workflows
 // @Accept json
 // @Produce json
 // @Param id path int true "Workflow ID"
@@ -186,6 +190,7 @@ type patchWorkflowRequest struct {
 // PatchWorkflowHandler godoc
 // @Summary Update workflow metadata
 // @Description Renames a workflow or enables/disables it.
+// @Tags Workflows
 // @Accept json
 // @Produce json
 // @Param id path int true "Workflow ID"
@@ -235,6 +240,7 @@ func PatchWorkflowHandler(service *workflow.Service) gin.HandlerFunc {
 // DeleteWorkflowHandler godoc
 // @Summary Delete workflow
 // @Description Deletes a workflow and its graph.
+// @Tags Workflows
 // @Param id path int true "Workflow ID"
 // @Success 204
 // @Failure 400 {object} errorResponse
@@ -263,6 +269,7 @@ func DeleteWorkflowHandler(service *workflow.Service) gin.HandlerFunc {
 // ManualRunHandler godoc
 // @Summary Run workflow manually
 // @Description Triggers a workflow once with an optional JSON payload.
+// @Tags Runs
 // @Accept json
 // @Produce json
 // @Param id path int true "Workflow ID"
@@ -305,6 +312,7 @@ type workflowRunResponse struct {
 // ListRunsHandler godoc
 // @Summary List workflow runs
 // @Description Returns the execution history of a workflow.
+// @Tags Runs
 // @Produce json
 // @Param id path int true "Workflow ID"
 // @Param limit query int false "Maximum number of runs"
@@ -347,6 +355,7 @@ func ListRunsHandler(service *workflow.Service) gin.HandlerFunc {
 // GetRunHandler godoc
 // @Summary Get workflow run
 // @Description Returns one run and its steps.
+// @Tags Runs
 // @Produce json
 // @Param id path int true "Workflow ID"
 // @Param runId path int true "Run ID"

@@ -30,6 +30,7 @@ type catalogResponse struct {
 // CatalogHandler godoc
 // @Summary Service catalog
 // @Description Returns the services, actions, reactions and conditions clients can use.
+// @Tags Catalog
 // @Produce json
 // @Success 200 {object} catalogResponse
 // @Router /catalog [get]

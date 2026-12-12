@@ -51,6 +51,7 @@ type webhookResponse struct {
 // WebhookHandler godoc
 // @Summary Trigger a webhook workflow
 // @Description Starts every workflow bound to this webhook token. The JSON body becomes the trigger payload.
+// @Tags Webhooks
 // @Accept json
 // @Produce json
 // @Param token path string true "Webhook token"

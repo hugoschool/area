@@ -63,6 +63,7 @@ func parseToken(signed string) (int64, error) {
 // RegisterHandler godoc
 // @Summary Register
 // @Description Creates a user from a username and a password, and returns a bearer token.
+// @Tags Auth
 // @Accept json
 // @Produce json
 // @Param credentials body credentials true "Credentials"
@@ -104,6 +105,7 @@ func RegisterHandler(c *gin.Context) {
 // LoginHandler godoc
 // @Summary Login
 // @Description Checks the credentials and returns a bearer token.
+// @Tags Auth
 // @Accept json
 // @Produce json
 // @Param credentials body credentials true "Credentials"

@@ -8,6 +8,7 @@ import (
 
 // PingHandler godoc
 // @Summary Ping
+// @Tags System
 // @Produce plain
 // @Success 200 {string} string "pong"
 // @Router /ping [get]
