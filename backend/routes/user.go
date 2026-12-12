@@ -20,6 +20,7 @@ type meResponse struct {
 // MeHandler godoc
 // @Summary Current user
 // @Description Returns the user linked to the bearer token.
+// @Tags Users
 // @Produce json
 // @Success 200 {object} meResponse
 // @Failure 401 {object} errorResponse
@@ -46,6 +47,7 @@ type userProvidersResponse struct {
 // UserProvidersHandler godoc
 // @Summary List linked providers
 // @Description Returns the external providers linked to the authenticated user.
+// @Tags Users
 // @Produce json
 // @Success 200 {object} userProvidersResponse
 // @Failure 401 {object} errorResponse
@@ -84,6 +86,7 @@ func UserProvidersHandler(registry *providers.Registry) gin.HandlerFunc {
 // UserProviderUnlinkHandler godoc
 // @Summary Unlink provider
 // @Description Removes the external provider linked to the authenticated user.
+// @Tags Users
 // @Produce json
 // @Param provider path string true "Provider ID"
 // @Success 204 "No Content"

@@ -24,6 +24,7 @@ type providersResponse struct {
 // ProvidersHandler godoc
 // @Summary List providers
 // @Description Returns the external providers known by the server and whether they are ready to use.
+// @Tags Providers
 // @Produce json
 // @Success 200 {object} providersResponse
 // @Router /providers [get]

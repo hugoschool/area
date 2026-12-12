@@ -1,0 +1,402 @@
+package workflow
+
+import (
+	"context"
+	"crypto/rand"
+	"encoding/base64"
+	"errors"
+	"time"
+
+	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
+
+	"github.com/hugoschool/area/backend/models"
+)
+
+type EdgeSpec struct {
+	SourceRef string
+	TargetRef string
+	Branch    string
+}
+
+type DueTimer struct {
+	WorkflowID int64
+	NodeID     int64
+	NextRunAt  time.Time
+}
+
+type Store struct {
+	db  *gorm.DB
+	now func() time.Time
+}
+
+func NewStore(db *gorm.DB) *Store {
+	return &Store{db: db, now: time.Now}
+}
+
+func (s *Store) CreateWorkflow(ctx context.Context, workflow *models.Workflow, nodes []models.WorkflowNode, edges []EdgeSpec) (*Graph, error) {
+	workflow.UpdatedAt = s.now()
+	if err := s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		if err := tx.Create(workflow).Error; err != nil {
+			return err
+		}
+		for index := range nodes {
+			nodes[index].WorkflowID = workflow.ID
+		}
+		if len(nodes) > 0 {
+			if err := tx.Create(&nodes).Error; err != nil {
+				return err
+			}
+		}
+		byRef := make(map[string]int64, len(nodes))
+		for index := range nodes {
+			byRef[nodes[index].NodeRef] = nodes[index].ID
+		}
+		dbEdges := make([]models.WorkflowEdge, 0, len(edges))
+		for _, edge := range edges {
+			sourceID, sourceOK := byRef[edge.SourceRef]
+			targetID, targetOK := byRef[edge.TargetRef]
+			if !sourceOK || !targetOK {
+				return invalid("edge %q -> %q references a missing node", edge.SourceRef, edge.TargetRef)
+			}
+			dbEdges = append(dbEdges, models.WorkflowEdge{
+				WorkflowID:   workflow.ID,
+				SourceNodeID: sourceID,
+				TargetNodeID: targetID,
+				Branch:       edge.Branch,
+			})
+		}
+		if len(dbEdges) > 0 {
+			if err := tx.Create(&dbEdges).Error; err != nil {
+				return err
+			}
+		}
+		return nil
+	}); err != nil {
+		return nil, err
+	}
+	return s.GetWorkflowByID(ctx, workflow.ID)
+}
+
+func (s *Store) ReplaceWorkflow(ctx context.Context, userID, workflowID int64, name string, enabled bool, nodes []models.WorkflowNode, edges []EdgeSpec) (*Graph, error) {
+	err := s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		var workflow models.Workflow
+		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).
+			Where("id = ? AND user_id = ?", workflowID, userID).
+			First(&workflow).Error; err != nil {
+			if errors.Is(err, gorm.ErrRecordNotFound) {
+				return ErrNotFound
+			}
+			return err
+		}
+
+		if err := tx.Model(&workflow).Updates(map[string]any{
+			"name":       name,
+			"enabled":    enabled,
+			"updated_at": s.now(),
+		}).Error; err != nil {
+			return err
+		}
+
+		var existing []models.WorkflowNode
+		if err := tx.Where("workflow_id = ?", workflowID).Find(&existing).Error; err != nil {
+			return err
+		}
+		existingByRef := make(map[string]*models.WorkflowNode, len(existing))
+		for index := range existing {
+			existingByRef[existing[index].NodeRef] = &existing[index]
+		}
+
+		byRef := make(map[string]int64, len(nodes))
+		for index := range nodes {
+			node := &nodes[index]
+			node.WorkflowID = workflowID
+			if node.Params == nil {
+				node.Params = map[string]any{}
+			}
+			if current, ok := existingByRef[node.NodeRef]; ok {
+				node.ID = current.ID
+				if err := tx.Model(node).Select(
+					"node_ref", "kind", "service", "name", "params",
+					"position_x", "position_y", "account_id",
+				).Updates(node).Error; err != nil {
+					return err
+				}
+				byRef[node.NodeRef] = node.ID
+				continue
+			}
+			if err := tx.Create(node).Error; err != nil {
+				return err
+			}
+			byRef[node.NodeRef] = node.ID
+		}
+
+		keepIDs := make([]int64, 0, len(byRef))
+		for _, id := range byRef {
+			keepIDs = append(keepIDs, id)
+		}
+		deleteQuery := tx.Where("workflow_id = ?", workflowID)
+		if len(keepIDs) > 0 {
+			deleteQuery = deleteQuery.Where("id NOT IN ?", keepIDs)
+		}
+		if err := deleteQuery.Delete(&models.WorkflowNode{}).Error; err != nil {
+			return err
+		}
+
+		if err := tx.Where("workflow_id = ?", workflowID).Delete(&models.WorkflowEdge{}).Error; err != nil {
+			return err
+		}
+		dbEdges := make([]models.WorkflowEdge, 0, len(edges))
+		for _, edge := range edges {
+			sourceID, sourceOK := byRef[edge.SourceRef]
+			targetID, targetOK := byRef[edge.TargetRef]
+			if !sourceOK || !targetOK {
+				return invalid("edge %q -> %q references a missing node", edge.SourceRef, edge.TargetRef)
+			}
+			dbEdges = append(dbEdges, models.WorkflowEdge{
+				WorkflowID:   workflowID,
+				SourceNodeID: sourceID,
+				TargetNodeID: targetID,
+				Branch:       edge.Branch,
+			})
+		}
+		if len(dbEdges) > 0 {
+			if err := tx.Create(&dbEdges).Error; err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	return s.GetWorkflowByID(ctx, workflowID)
+}
+
+func (s *Store) GetWorkflow(ctx context.Context, userID, workflowID int64) (*Graph, error) {
+	return s.loadGraph(ctx, "id = ? AND user_id = ?", workflowID, userID)
+}
+
+func (s *Store) GetWorkflowByID(ctx context.Context, workflowID int64) (*Graph, error) {
+	return s.loadGraph(ctx, "id = ?", workflowID)
+}
+
+func (s *Store) loadGraph(ctx context.Context, query string, args ...any) (*Graph, error) {
+	var workflow models.Workflow
+	if err := s.db.WithContext(ctx).Where(query, args...).First(&workflow).Error; err != nil {
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			return nil, ErrNotFound
+		}
+		return nil, err
+	}
+
+	var nodes []models.WorkflowNode
+	if err := s.db.WithContext(ctx).Where("workflow_id = ?", workflow.ID).Order("id").Find(&nodes).Error; err != nil {
+		return nil, err
+	}
+	for index := range nodes {
+		if nodes[index].Params == nil {
+			nodes[index].Params = map[string]any{}
+		}
+	}
+	var edges []models.WorkflowEdge
+	if err := s.db.WithContext(ctx).Where("workflow_id = ?", workflow.ID).Order("id").Find(&edges).Error; err != nil {
+		return nil, err
+	}
+	return NewGraph(workflow, nodes, edges), nil
+}
+
+func (s *Store) ListWorkflows(ctx context.Context, userID int64) ([]models.Workflow, error) {
+	var workflows []models.Workflow
+	if err := s.db.WithContext(ctx).
+		Where("user_id = ?", userID).
+		Order("updated_at DESC, id DESC").
+		Find(&workflows).Error; err != nil {
+		return nil, err
+	}
+	return workflows, nil
+}
+
+func (s *Store) SetEnabled(ctx context.Context, userID, workflowID int64, enabled bool) (*Graph, error) {
+	result := s.db.WithContext(ctx).Model(&models.Workflow{}).
+		Where("id = ? AND user_id = ?", workflowID, userID).
+		Updates(map[string]any{"enabled": enabled, "updated_at": s.now()})
+	if result.Error != nil {
+		return nil, result.Error
+	}
+	if result.RowsAffected == 0 {
+		return nil, ErrNotFound
+	}
+	return s.GetWorkflowByID(ctx, workflowID)
+}
+
+func (s *Store) UpdateName(ctx context.Context, userID, workflowID int64, name string) error {
+	result := s.db.WithContext(ctx).Model(&models.Workflow{}).
+		Where("id = ? AND user_id = ?", workflowID, userID).
+		Updates(map[string]any{"name": name, "updated_at": s.now()})
+	if result.Error != nil {
+		return result.Error
+	}
+	if result.RowsAffected == 0 {
+		return ErrNotFound
+	}
+	return nil
+}
+
+func (s *Store) DeleteWorkflow(ctx context.Context, userID, workflowID int64) error {
+	result := s.db.WithContext(ctx).
+		Where("id = ? AND user_id = ?", workflowID, userID).
+		Delete(&models.Workflow{})
+	if result.Error != nil {
+		return result.Error
+	}
+	if result.RowsAffected == 0 {
+		return ErrNotFound
+	}
+	return nil
+}
+
+func (s *Store) EnsureWebhookToken(ctx context.Context, workflowID, nodeID int64) (string, error) {
+	var token models.WorkflowWebhookToken
+	err := s.db.WithContext(ctx).Where("workflow_id = ?", workflowID).First(&token).Error
+	if err == nil {
+		if token.NodeID != nodeID {
+			if err := s.db.WithContext(ctx).Model(&token).Update("node_id", nodeID).Error; err != nil {
+				return "", err
+			}
+		}
+		return token.Token, nil
+	}
+	if !errors.Is(err, gorm.ErrRecordNotFound) {
+		return "", err
+	}
+
+	for attempt := 0; attempt < 3; attempt++ {
+		raw := make([]byte, 32)
+		if _, err := rand.Read(raw); err != nil {
+			return "", err
+		}
+		token = models.WorkflowWebhookToken{
+			WorkflowID: workflowID,
+			NodeID:     nodeID,
+			Token:      base64.RawURLEncoding.EncodeToString(raw),
+			CreatedAt:  s.now(),
+		}
+		err = s.db.WithContext(ctx).Create(&token).Error
+		if err == nil {
+			return token.Token, nil
+		}
+		if !errors.Is(err, gorm.ErrDuplicatedKey) {
+			return "", err
+		}
+		// A concurrent request may have created the token for this workflow
+		// first. Reuse it and point it at the current trigger node; otherwise the
+		// generated token itself collided and we retry with a new one.
+		var existing models.WorkflowWebhookToken
+		if fetchErr := s.db.WithContext(ctx).Where("workflow_id = ?", workflowID).First(&existing).Error; fetchErr == nil {
+			if existing.NodeID != nodeID {
+				if updateErr := s.db.WithContext(ctx).Model(&existing).Update("node_id", nodeID).Error; updateErr != nil {
+					return "", updateErr
+				}
+			}
+			return existing.Token, nil
+		}
+	}
+	return "", errors.New("workflow: could not generate a unique webhook token")
+}
+
+func (s *Store) WebhookToken(ctx context.Context, workflowID int64) (string, bool, error) {
+	var token models.WorkflowWebhookToken
+	err := s.db.WithContext(ctx).Where("workflow_id = ?", workflowID).First(&token).Error
+	if err != nil {
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			return "", false, nil
+		}
+		return "", false, err
+	}
+	return token.Token, true, nil
+}
+
+func (s *Store) DeleteWebhookToken(ctx context.Context, workflowID int64) error {
+	return s.db.WithContext(ctx).
+		Where("workflow_id = ?", workflowID).
+		Delete(&models.WorkflowWebhookToken{}).Error
+}
+
+func (s *Store) WorkflowByToken(ctx context.Context, token string) (*Graph, *models.WorkflowWebhookToken, error) {
+	var record models.WorkflowWebhookToken
+	if err := s.db.WithContext(ctx).Where("token = ?", token).First(&record).Error; err != nil {
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			return nil, nil, ErrNotFound
+		}
+		return nil, nil, err
+	}
+	graph, err := s.GetWorkflowByID(ctx, record.WorkflowID)
+	if err != nil {
+		return nil, nil, err
+	}
+	return graph, &record, nil
+}
+
+func (s *Store) ReplaceTriggerStates(ctx context.Context, workflowID, nodeID int64, nextRun time.Time) error {
+	return s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		if err := tx.Where("workflow_id = ?", workflowID).Delete(&models.WorkflowTriggerState{}).Error; err != nil {
+			return err
+		}
+		state := models.WorkflowTriggerState{
+			WorkflowID: workflowID,
+			NodeID:     nodeID,
+			Cursor:     map[string]any{},
+			NextRunAt:  &nextRun,
+		}
+		return tx.Create(&state).Error
+	})
+}
+
+func (s *Store) DeleteTriggerStates(ctx context.Context, workflowID int64) error {
+	return s.db.WithContext(ctx).
+		Where("workflow_id = ?", workflowID).
+		Delete(&models.WorkflowTriggerState{}).Error
+}
+
+func (s *Store) DueTimers(ctx context.Context, now time.Time, limit int) ([]DueTimer, error) {
+	var due []DueTimer
+	err := s.db.WithContext(ctx).
+		Table("workflow_trigger_states AS ts").
+		Select("ts.workflow_id, ts.node_id, ts.next_run_at").
+		Joins("JOIN workflows AS w ON w.id = ts.workflow_id").
+		Where("w.enabled = ? AND ts.next_run_at IS NOT NULL AND ts.next_run_at <= ?", true, now).
+		Order("ts.next_run_at, ts.workflow_id, ts.node_id").
+		Limit(limit).
+		Scan(&due).Error
+	return due, err
+}
+
+func (s *Store) AdvanceTimer(ctx context.Context, workflowID, nodeID int64, lastRun, nextRun time.Time) error {
+	return s.db.WithContext(ctx).Model(&models.WorkflowTriggerState{}).
+		Where("workflow_id = ? AND node_id = ?", workflowID, nodeID).
+		Updates(map[string]any{
+			"last_run_at": lastRun,
+			"next_run_at": nextRun,
+		}).Error
+}
+
+func (s *Store) PurgeEvents(ctx context.Context, before time.Time) error {
+	return s.db.WithContext(ctx).
+		Where("first_seen_at < ?", before).
+		Delete(&models.WorkflowEventKey{}).Error
+}
+
+func (s *Store) CheckAccount(ctx context.Context, userID, accountID int64, service string) error {
+	var account models.OAuthAccount
+	err := s.db.WithContext(ctx).
+		Where("id = ? AND user_id = ? AND provider = ?", accountID, userID, service).
+		First(&account).Error
+	if err != nil {
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			return invalid("account %d is not linked to this user for service %q", accountID, service)
+		}
+		return err
+	}
+	return nil
+}

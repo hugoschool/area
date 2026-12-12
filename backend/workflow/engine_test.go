@@ -1,0 +1,177 @@
+package workflow_test
+
+import (
+	"context"
+	"errors"
+	"testing"
+
+	"github.com/hugoschool/area/backend/models"
+	"github.com/hugoschool/area/backend/workflow"
+)
+
+type recordedSteps struct {
+	steps []*models.WorkflowRunStep
+}
+
+func (r *recordedSteps) AddStep(_ context.Context, step *models.WorkflowRunStep) error {
+	r.steps = append(r.steps, step)
+	return nil
+}
+
+func testGraph(t *testing.T, nodes []models.WorkflowNode, edges []models.WorkflowEdge) *workflow.Graph {
+	t.Helper()
+	for index := range nodes {
+		if nodes[index].Params == nil {
+			nodes[index].Params = map[string]any{}
+		}
+		nodes[index].WorkflowID = 1
+	}
+	for index := range edges {
+		edges[index].WorkflowID = 1
+	}
+	return workflow.NewGraph(models.Workflow{
+		ID:      1,
+		UserID:  1,
+		Name:    "test",
+		Enabled: true,
+	}, nodes, edges)
+}
+
+func nodeModel(id int64, ref, kind, name string, params map[string]any) models.WorkflowNode {
+	return models.WorkflowNode{
+		ID:      id,
+		NodeRef: ref,
+		Kind:    kind,
+		Service: "test",
+		Name:    name,
+		Params:  params,
+	}
+}
+
+func edgeModel(id, source, target int64, branch string) models.WorkflowEdge {
+	return models.WorkflowEdge{
+		ID:           id,
+		SourceNodeID: source,
+		TargetNodeID: target,
+		Branch:       branch,
+	}
+}
+
+func execute(t *testing.T, graph *workflow.Graph, event workflow.Event) (*recordedSteps, error) {
+	t.Helper()
+	engine := workflow.NewEngine(testCatalog(t))
+	recorder := &recordedSteps{}
+	err := engine.Execute(context.Background(), workflow.ExecutionInput{
+		WorkflowID:    1,
+		RunID:         10,
+		UserID:        1,
+		TriggerNodeID: 1,
+		Event:         event,
+		Graph:         graph,
+	}, recorder)
+	return recorder, err
+}
+
+func TestEngineTakesTrueBranch(t *testing.T) {
+	graph := testGraph(t, []models.WorkflowNode{
+		nodeModel(1, "trigger", workflow.KindAction, "start", nil),
+		nodeModel(2, "node_2", workflow.KindCondition, "result", map[string]any{"result": true}),
+		nodeModel(3, "node_3", workflow.KindReaction, "record", map[string]any{"value": "true"}),
+		nodeModel(4, "node_4", workflow.KindReaction, "record", map[string]any{"value": "false"}),
+	}, []models.WorkflowEdge{
+		edgeModel(1, 1, 2, ""),
+		edgeModel(2, 2, 3, "true"),
+		edgeModel(3, 2, 4, "false"),
+	})
+
+	recorder, err := execute(t, graph, workflow.Event{Payload: map[string]any{}})
+	if err != nil {
+		t.Fatalf("execute: %v", err)
+	}
+	if len(recorder.steps) != 2 {
+		t.Fatalf("expected 2 steps, got %d", len(recorder.steps))
+	}
+	if recorder.steps[0].NodeRef != "node_2" || recorder.steps[1].NodeRef != "node_3" {
+		t.Fatalf("unexpected steps: %s, %s", recorder.steps[0].NodeRef, recorder.steps[1].NodeRef)
+	}
+}
+
+func TestEngineTakesFalseBranch(t *testing.T) {
+	graph := testGraph(t, []models.WorkflowNode{
+		nodeModel(1, "trigger", workflow.KindAction, "start", nil),
+		nodeModel(2, "node_2", workflow.KindCondition, "result", map[string]any{"result": false}),
+		nodeModel(3, "node_3", workflow.KindReaction, "record", map[string]any{"value": "true"}),
+		nodeModel(4, "node_4", workflow.KindReaction, "record", map[string]any{"value": "false"}),
+	}, []models.WorkflowEdge{
+		edgeModel(1, 1, 2, ""),
+		edgeModel(2, 2, 3, "true"),
+		edgeModel(3, 2, 4, "false"),
+	})
+
+	recorder, err := execute(t, graph, workflow.Event{Payload: map[string]any{}})
+	if err != nil {
+		t.Fatalf("execute: %v", err)
+	}
+	if len(recorder.steps) != 2 || recorder.steps[1].NodeRef != "node_4" {
+		t.Fatalf("unexpected steps: %+v", recorder.steps)
+	}
+}
+
+func TestEnginePassesNodeOutputsToLaterTemplates(t *testing.T) {
+	graph := testGraph(t, []models.WorkflowNode{
+		nodeModel(1, "trigger", workflow.KindAction, "start", nil),
+		nodeModel(2, "node_2", workflow.KindReaction, "record", map[string]any{"value": "first"}),
+		nodeModel(3, "node_3", workflow.KindReaction, "record", map[string]any{"value": "{{ node_2.result }}"}),
+	}, []models.WorkflowEdge{
+		edgeModel(1, 1, 2, ""),
+		edgeModel(2, 2, 3, ""),
+	})
+
+	recorder, err := execute(t, graph, workflow.Event{Payload: map[string]any{}})
+	if err != nil {
+		t.Fatalf("execute: %v", err)
+	}
+	if got, _ := recorder.steps[1].Output["result"].(string); got != "first" {
+		t.Fatalf("expected rendered output first, got %q", got)
+	}
+}
+
+func TestEngineStopsWhenReactionFails(t *testing.T) {
+	catalog := testCatalog(t)
+	if err := catalog.RegisterReaction(workflow.ReactionDefinition{
+		Service:     "test",
+		Name:        "fail",
+		DisplayName: "Fail",
+		Publishes:   []workflow.Publish{},
+	}, workflow.ReactionFunc(func(_ context.Context, _ workflow.NodeContext) (map[string]any, error) {
+		return nil, errors.New("boom")
+	})); err != nil {
+		t.Fatal(err)
+	}
+
+	graph := testGraph(t, []models.WorkflowNode{
+		nodeModel(1, "trigger", workflow.KindAction, "start", nil),
+		nodeModel(2, "node_2", workflow.KindReaction, "fail", nil),
+		nodeModel(3, "node_3", workflow.KindReaction, "record", nil),
+	}, []models.WorkflowEdge{
+		edgeModel(1, 1, 2, ""),
+		edgeModel(2, 2, 3, ""),
+	})
+
+	engine := workflow.NewEngine(catalog)
+	recorder := &recordedSteps{}
+	err := engine.Execute(context.Background(), workflow.ExecutionInput{
+		WorkflowID:    1,
+		RunID:         1,
+		UserID:        1,
+		TriggerNodeID: 1,
+		Event:         workflow.Event{Payload: map[string]any{}},
+		Graph:         graph,
+	}, recorder)
+	if err == nil {
+		t.Fatal("expected reaction failure")
+	}
+	if len(recorder.steps) != 1 || recorder.steps[0].Status != models.StepFailed {
+		t.Fatalf("expected one failed step, got %+v", recorder.steps)
+	}
+}
