@@ -13,42 +13,85 @@ contribute to the research. They must be provided during MVP or Final Product pe
 
 ### Need
 
-Workflows must be stored and traversed by the engine. A workflow is a set of blocks (actions, reactions, conditions) linked by arrows. The engine starts from the trigger, follows the arrows, and at a condition node takes only the "true" or "false" branch. The storage must verify that every arrow links real blocks, and the connected account (OAuth2) must be linkable via a column.
+Workflows must be stored and traversed by the engine. A workflow is a set of
+blocks (one action/trigger, an optional condition, reactions) linked by directed
+arrows. The engine starts from the trigger, follows the chain, and at the
+condition takes only the matching true or false branch. Storage must reject
+dangling arrows, and a service that needs OAuth2 must be able to reference the
+user's linked account.
 
 ### Alternatives
 
-1. **Tables for nodes and edges (CHOSEN)** — nothing new to install; the database verifies that every edge links real nodes; the connected account (OAuth2) is linked via a column.
-2. **Everything in a single JSONB column** — nothing to install, but nothing verifies the content of the JSON.
-3. **Graph database (Neo4j)** — traversal is the most natural, but a second database must be deployed and learned.
+- Tables for nodes and edges were chosen. They keep everything in PostgreSQL, let
+foreign keys verify that every edge links real nodes, and store the linked
+account on the node.
+
+- Keeping the whole graph in a single JSONB column would avoid new tables, but the
+database could not verify nodes, edges or references.
+
+- A graph database such as **Neo4j** would make general traversal natural, but it
+would add a second database to deploy and learn.
 
 ### Evidence
 
-Three tables in PostgreSQL (the database already in place):
+Three PostgreSQL tables store the graph. `workflows` holds the owner, name,
+enabled flag and timestamps. `workflow_nodes` holds the blocks: workflow, node
+ref, kind, service, name, JSONB params, optional OAuth account and editor
+position. `workflow_edges` holds the arrows: workflow, source node, target node
+and branch (`''` for a normal arrow, `'true'` or `'false'` for a condition
+output).
 
-- **`workflows`** — the workflow itself: `id`, `user_id` (→ users), `name`, `enabled` (boolean, default true), `created_at`.
-- **`workflow_nodes`** — the blocks: `id`, `workflow_id` (→ workflows), `node_ref` (unique inside the workflow, used by `{{ node_2.key }}` references), `kind` (action / reaction / condition, the database rejects any other value), `service` (github, gmail, discord…), `name` (new_issue, send_email…), `params` (JSONB, block-specific settings), `account_id` (→ `oauth_accounts`, nullable), `position_x` / `position_y` (position on screen in the editor).
-- **`workflow_edges`** — the arrows: `from_node` (→ workflow_nodes), `to_node` (→ workflow_nodes), `branch` (empty for a simple arrow, TRUE or FALSE for the output of a condition). Two blocks can be linked only once for a given branch; deleting a block deletes its edges.
+The database verifies those relations: foreign keys reject dangling arrows, a
+check constraint rejects unknown kinds, node refs are unique per workflow, and
+an edge links two nodes only once per branch. Deleting a node also deletes its
+edges.
 
-Traversal (engine):
+At a glance:
 
+```mermaid
+erDiagram
+    users ||--o{ workflows : owns
+    workflows ||--o{ workflow_nodes : contains
+    workflows ||--o{ workflow_edges : contains
+    workflow_nodes }o--o{ workflow_edges : "source / target"
+    oauth_accounts |o--o{ workflow_nodes : "optional account"
 ```
-traverse(node, data):
-    if node is a reaction  →  execute it, publish its declared keys
-    if node is a condition →  result = test(node.params, data)
-    for each edge leaving this node:
-        if node is not a condition, or edge.branch = result:
-            traverse(edge.to_node, data)
-```
+
+Enabled workflows follow a deliberately restricted shape. There is exactly one
+action, the trigger with ref `trigger`, at most one condition, and a linear
+reaction chain around it. The condition has exactly one true and one false edge;
+both branches start with a reaction, stay linear and cannot merge.
+
+Every node must be reachable from the trigger. Drafts can be saved with a less
+constrained layout, but must pass the full shape validation before they can be
+enabled or triggered.
+
+The engine loads the graph, starts at the trigger, walks the chain, evaluates
+the condition once, selects only the matching branch and executes the reactions
+in order.
+
+Each condition or reaction is recorded as a run step, and its output becomes
+available to later nodes through the node ref. Trigger payloads are exposed
+under `trigger`. Runs have a time limit and a step cap as guards. The full
+semantics are in `docs/backend/workflows.md`; run history and trigger state use
+separate tables outside this decision.
 
 ### Decision
 
-Use three PostgreSQL tables (`workflows`, `workflow_nodes`, `workflow_edges`) with foreign keys and a check constraint on `kind`. The engine traverses the graph in Go by following edges from the trigger node, branching on condition results.
+Store the graph in three PostgreSQL tables (`workflows`, `workflow_nodes`, `workflow_edges`) with foreign keys, a check constraint on `kind`, and a per-workflow unique node ref. Traverse it in Go as a linear chain with at most one condition, rather than as a general graph.
 
 ### Trade-offs
 
-- AREA workflows are small (a few blocks); the 3 loading queries cost almost nothing, and the comfort of a graph database is not worth a second database.
-- **Loops**: an arrow that goes back to an already-visited node would make the engine run forever; the editor or the engine must reject them.
-- **Free-form settings**: the database does not verify the content of `params`; the Go code must validate it for each block type.
+AREA workflows are small, so loading a graph takes three simple queries; a graph
+database is not worth a second deployment. Conditional branching is limited to
+one condition and non-merging branches, which keeps execution predictable.
+Supporting nested or merging branches would require a more general traversal.
+
+Enabled workflows cannot form a cycle reachable from the trigger, so loops are
+rejected when the workflow is saved or enabled. Drafts may hold invalid graphs
+but cannot be triggered, and the engine's step cap is a final runtime guard.
+Finally, `params` are free-form JSONB at the database level, while the Go
+catalogue validates them per block type before saving or executing.
 
 ### Observed result
 
