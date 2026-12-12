@@ -1,5 +1,10 @@
 # Contributing to AREA
 
+> [!IMPORTANT]
+> This document covers the contribution workflow and coding conventions.
+>
+> To add services, actions, reactions, conditions or workflow nodes (the `HOWTOCONTRIBUTE.md` file), see [implementations.md](implementations.md).
+
 Thanks for your interest in contributing to the AREA project.
 
 Here are a couple of rules to follow to contribute correctly to the project.
