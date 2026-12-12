@@ -40,5 +40,17 @@
         "loading": "Loading profile…",
         "error": "Could not load your profile, try again.",
         "backHome": "Back to home"
+    },
+    "settings": {
+        "link": "Server settings",
+        "title": "Server settings",
+        "description": "Choose which AREA backend this app connects to.",
+        "backendUrl": "Backend URL",
+        "defaultHint": "Defaults to {{url}}.",
+        "save": "Save",
+        "saved": "Backend URL saved.",
+        "reset": "Reset to default",
+        "invalid": "Enter a valid http(s) URL.",
+        "backHome": "Back to home"
     }
 }

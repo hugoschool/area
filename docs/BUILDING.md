@@ -82,6 +82,8 @@ pnpm start
 
 The development server runs on [http://localhost:5173](http://localhost:5173) by default.
 
+The clients use `http://localhost:8080` as the default backend URL. It can be overridden at build time with the `VITE_API_URL` environment variable, and users can change it at runtime from the "Server settings" page.
+
 ### Mobile
 
 All commands are run from the `frontend/` directory.
@@ -105,6 +107,9 @@ cd android
 ```
 
 The resulting APK is located in `android/app/build/outputs/apk/debug/`.
+
+> [!NOTE]
+> On a physical device, `localhost` refers to the device itself. Use the "Server settings" page to enter the address of the machine running the backend (for example `http://192.168.1.10:8080`).
 
 > [!NOTE]
 > After any change to the frontend code, run `pnpm build && npx cap sync android` again to update the native project.

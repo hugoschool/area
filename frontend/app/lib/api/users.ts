@@ -1,4 +1,4 @@
-import { API_URL } from "./common";
+import { getApiUrl } from "./common";
 
 interface MeResponse {
     id: number;
@@ -23,7 +23,7 @@ export class UserError extends Error {
 }
 
 export async function getCurrentUser(token: string): Promise<User> {
-    const res = await fetch(`${API_URL}/users/me`, {
+    const res = await fetch(`${getApiUrl()}/users/me`, {
         headers: { Authorization: `Bearer ${token}` },
     });
     if (!res.ok) {

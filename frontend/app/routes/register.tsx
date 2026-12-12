@@ -12,12 +12,20 @@ export default function Home() {
                 <h2 className="text-neutral-500">{t("description")}</h2>
             </div>
             <Register />
-            <Link
-                className="text-sm text-neutral-500 underline hover:text-neutral-900 dark:hover:text-white"
-                to="/login"
-            >
-                {t("register.switch")}
-            </Link>
+            <div className="flex flex-col items-center gap-2">
+                <Link
+                    className="text-sm text-neutral-500 underline hover:text-neutral-900 dark:hover:text-white"
+                    to="/login"
+                >
+                    {t("register.switch")}
+                </Link>
+                <Link
+                    className="text-sm text-neutral-500 underline hover:text-neutral-900 dark:hover:text-white"
+                    to="/settings"
+                >
+                    {t("settings.link")}
+                </Link>
+            </div>
         </main>
     );
 }

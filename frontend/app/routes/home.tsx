@@ -42,6 +42,12 @@ export default function Home() {
                     </button>
                 </div>
             )}
+            <Link
+                className="text-sm text-neutral-500 underline hover:text-neutral-900 dark:hover:text-white"
+                to="/settings"
+            >
+                {t("settings.link")}
+            </Link>
         </main>
     );
 }

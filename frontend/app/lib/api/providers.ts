@@ -1,4 +1,4 @@
-import { API_URL } from "./common";
+import { getApiUrl } from "./common";
 
 interface ProviderResponse {
     id: string;
@@ -53,7 +53,7 @@ export class ProviderError extends Error {
 }
 
 export async function getProviders(): Promise<Provider[]> {
-    const res = await fetch(`${API_URL}/providers`);
+    const res = await fetch(`${getApiUrl()}/providers`);
     if (!res.ok) {
         throw new ProviderError(res.status);
     }
@@ -72,7 +72,7 @@ export async function getProviders(): Promise<Provider[]> {
 export async function getLinkedProviders(
     token: string,
 ): Promise<LinkedProvider[]> {
-    const res = await fetch(`${API_URL}/users/me/providers`, {
+    const res = await fetch(`${getApiUrl()}/users/me/providers`, {
         headers: { Authorization: `Bearer ${token}` },
     });
     if (!res.ok) {
@@ -92,7 +92,7 @@ export async function linkProvider(
     providerId: string,
 ): Promise<string> {
     const res = await fetch(
-        `${API_URL}/providers/${encodeURIComponent(providerId)}/link`,
+        `${getApiUrl()}/providers/${encodeURIComponent(providerId)}/link`,
         {
             method: "POST",
             // The backend stores the OAuth state in a cookie.
@@ -113,7 +113,7 @@ export async function unlinkProvider(
     providerId: string,
 ): Promise<void> {
     const res = await fetch(
-        `${API_URL}/users/me/providers/${encodeURIComponent(providerId)}`,
+        `${getApiUrl()}/users/me/providers/${encodeURIComponent(providerId)}`,
         {
             method: "DELETE",
             headers: { Authorization: `Bearer ${token}` },

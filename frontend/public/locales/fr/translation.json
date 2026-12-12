@@ -40,5 +40,17 @@
         "loading": "Chargement du profil…",
         "error": "Impossible de charger votre profil, réessayez.",
         "backHome": "Retour à l'accueil"
+    },
+    "settings": {
+        "link": "Paramètres du serveur",
+        "title": "Paramètres du serveur",
+        "description": "Choisissez le backend AREA auquel cette application se connecte.",
+        "backendUrl": "URL du backend",
+        "defaultHint": "Par défaut : {{url}}.",
+        "save": "Enregistrer",
+        "saved": "URL du backend enregistrée.",
+        "reset": "Rétablir la valeur par défaut",
+        "invalid": "Saisissez une URL http(s) valide.",
+        "backHome": "Retour à l'accueil"
     }
 }
