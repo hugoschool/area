@@ -14,6 +14,7 @@ permissions:
 env:
   DOCKER_IMAGE_BACKEND: "area-backend"
   DOCKER_IMAGE_FRONTEND: "area-frontend"
+  DOCKER_IMAGE_MOBILE: "area-mobile"
 
 jobs:
   images:
@@ -42,7 +43,7 @@ jobs:
         run: |
           set -euo pipefail
 
-          for image in "$DOCKER_IMAGE_BACKEND" "$DOCKER_IMAGE_FRONTEND"; do
+          for image in "$DOCKER_IMAGE_BACKEND" "$DOCKER_IMAGE_FRONTEND" "$DOCKER_IMAGE_MOBILE"; do
             source_image="ghcr.io/${OWNER}/${image}:${SHA}"
 
             if ! docker buildx imagetools inspect "$source_image" > /dev/null 2>&1; then
@@ -119,8 +120,9 @@ jobs:
 
           - Backend: \`ghcr.io/${OWNER}/area-backend:${TAG}\`
           - Frontend: \`ghcr.io/${OWNER}/area-frontend:${TAG}\`
+          - Mobile: \`ghcr.io/${OWNER}/area-mobile:${TAG}\`
 
-          Both images are also tagged \`latest\` and were built from commit \`${GITHUB_SHA}\`.
+          All images are also tagged \`latest\` and were built from commit \`${GITHUB_SHA}\`.
 
           ## Android application
 
