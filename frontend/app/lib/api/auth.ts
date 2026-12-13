@@ -1,4 +1,4 @@
-import { API_URL } from "./common";
+import { getApiUrl } from "./common";
 
 interface AuthResponse {
     token: string;
@@ -23,7 +23,7 @@ async function authRequest(
     endpoint: string,
     body: AuthRequest,
 ): Promise<AuthResponse> {
-    const res = await fetch(`${API_URL}/${endpoint}`, {
+    const res = await fetch(`${getApiUrl()}/${endpoint}`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(body),
