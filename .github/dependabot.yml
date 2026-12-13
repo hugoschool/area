@@ -9,6 +9,13 @@ updates:
       default-days: 7
     commit-message:
       prefix: "ci"
+    groups:
+      github-actions:
+        applies-to: version-updates
+        patterns: ["*"]
+      github-actions-security:
+        applies-to: security-updates
+        patterns: ["*"]
 
   - package-ecosystem: "npm"
     directory: "/frontend"
@@ -18,6 +25,13 @@ updates:
       default-days: 7
     commit-message:
       prefix: "build"
+    groups:
+      frontend:
+        applies-to: version-updates
+        patterns: ["*"]
+      frontend-security:
+        applies-to: security-updates
+        patterns: ["*"]
 
   - package-ecosystem: "gomod"
     directory: "/backend"
@@ -27,6 +41,13 @@ updates:
       default-days: 7
     commit-message:
       prefix: "build"
+    groups:
+      backend:
+        applies-to: version-updates
+        patterns: ["*"]
+      backend-security:
+        applies-to: security-updates
+        patterns: ["*"]
 
   - package-ecosystem: "docker"
     directories:
@@ -39,6 +60,10 @@ updates:
       default-days: 7
     commit-message:
       prefix: "build"
+    groups:
+      docker-images:
+        applies-to: version-updates
+        patterns: ["*"]
 
   - package-ecosystem: "docker-compose"
     directory: "/"
@@ -48,3 +73,7 @@ updates:
       default-days: 7
     commit-message:
       prefix: "build"
+    groups:
+      compose:
+        applies-to: version-updates
+        patterns: ["*"]
