@@ -1,0 +1,270 @@
+package workflow
+
+import (
+	"sort"
+)
+
+type Option struct {
+	Value string `json:"value"`
+	Label string `json:"label"`
+}
+
+type Param struct {
+	Key         string   `json:"key"`
+	Label       string   `json:"label,omitempty"`
+	Type        string   `json:"type"`
+	Required    bool     `json:"required"`
+	Default     any      `json:"default,omitempty"`
+	Min         *float64 `json:"min,omitempty"`
+	Max         *float64 `json:"max,omitempty"`
+	Options     []Option `json:"options,omitempty"`
+	Description string   `json:"description,omitempty"`
+	Secret      bool     `json:"secret,omitempty"`
+}
+
+type Publish struct {
+	Key         string `json:"key"`
+	Label       string `json:"label,omitempty"`
+	Type        string `json:"type"`
+	Description string `json:"description,omitempty"`
+}
+
+type ActionDefinition struct {
+	Service         string    `json:"service"`
+	Name            string    `json:"name"`
+	DisplayName     string    `json:"display_name"`
+	Description     string    `json:"description,omitempty"`
+	Trigger         string    `json:"trigger"`
+	Params          []Param   `json:"params"`
+	Publishes       []Publish `json:"publishes"`
+	RequiresAccount bool      `json:"requires_account,omitempty"`
+}
+
+type ReactionDefinition struct {
+	Service         string    `json:"service"`
+	Name            string    `json:"name"`
+	DisplayName     string    `json:"display_name"`
+	Description     string    `json:"description,omitempty"`
+	Params          []Param   `json:"params"`
+	Publishes       []Publish `json:"publishes"`
+	RequiresAccount bool      `json:"requires_account,omitempty"`
+}
+
+type ConditionDefinition struct {
+	Service     string    `json:"service"`
+	Name        string    `json:"name"`
+	DisplayName string    `json:"display_name"`
+	Description string    `json:"description,omitempty"`
+	Params      []Param   `json:"params"`
+	Publishes   []Publish `json:"publishes"`
+}
+
+type Catalog struct {
+	actions      map[string]ActionDefinition
+	conditions   map[string]ConditionDefinition
+	reactions    map[string]ReactionDefinition
+	conditionFns map[string]ConditionHandler
+	reactionFns  map[string]ReactionHandler
+}
+
+func NewCatalog() *Catalog {
+	return &Catalog{
+		actions:      make(map[string]ActionDefinition),
+		conditions:   make(map[string]ConditionDefinition),
+		reactions:    make(map[string]ReactionDefinition),
+		conditionFns: make(map[string]ConditionHandler),
+		reactionFns:  make(map[string]ReactionHandler),
+	}
+}
+
+func capabilityKey(service, name string) string {
+	return service + "/" + name
+}
+
+func (c *Catalog) RegisterAction(def ActionDefinition) error {
+	if err := validateCapability(def.Service, def.Name, def.DisplayName, def.Params, def.Publishes); err != nil {
+		return err
+	}
+	if def.Trigger != TriggerWebhook && def.Trigger != TriggerTimer {
+		return invalid("action %q has unknown trigger %q", capabilityKey(def.Service, def.Name), def.Trigger)
+	}
+
+	key := capabilityKey(def.Service, def.Name)
+	if _, exists := c.actions[key]; exists {
+		return invalid("action %q is already registered", key)
+	}
+	c.actions[key] = def
+	return nil
+}
+
+func (c *Catalog) RegisterReaction(def ReactionDefinition, handler ReactionHandler) error {
+	if handler == nil {
+		return invalid("reaction %q has no handler", capabilityKey(def.Service, def.Name))
+	}
+	if err := validateCapability(def.Service, def.Name, def.DisplayName, def.Params, def.Publishes); err != nil {
+		return err
+	}
+
+	key := capabilityKey(def.Service, def.Name)
+	if _, exists := c.reactions[key]; exists {
+		return invalid("reaction %q is already registered", key)
+	}
+	if _, exists := c.reactionFns[key]; exists {
+		return invalid("reaction handler %q is already registered", key)
+	}
+	c.reactions[key] = def
+	c.reactionFns[key] = handler
+	return nil
+}
+
+func (c *Catalog) RegisterCondition(def ConditionDefinition, handler ConditionHandler) error {
+	if handler == nil {
+		return invalid("condition %q has no handler", capabilityKey(def.Service, def.Name))
+	}
+	if err := validateCapability(def.Service, def.Name, def.DisplayName, def.Params, def.Publishes); err != nil {
+		return err
+	}
+
+	key := capabilityKey(def.Service, def.Name)
+	if _, exists := c.conditions[key]; exists {
+		return invalid("condition %q is already registered", key)
+	}
+	if _, exists := c.conditionFns[key]; exists {
+		return invalid("condition handler %q is already registered", key)
+	}
+	c.conditions[key] = def
+	c.conditionFns[key] = handler
+	return nil
+}
+
+func (c *Catalog) Action(service, name string) (ActionDefinition, bool) {
+	def, ok := c.actions[capabilityKey(service, name)]
+	return def, ok
+}
+
+func (c *Catalog) Reaction(service, name string) (ReactionDefinition, bool) {
+	def, ok := c.reactions[capabilityKey(service, name)]
+	return def, ok
+}
+
+func (c *Catalog) Condition(service, name string) (ConditionDefinition, bool) {
+	def, ok := c.conditions[capabilityKey(service, name)]
+	return def, ok
+}
+
+func (c *Catalog) ConditionHandler(service, name string) (ConditionHandler, bool) {
+	handler, ok := c.conditionFns[capabilityKey(service, name)]
+	return handler, ok
+}
+
+func (c *Catalog) ReactionHandler(service, name string) (ReactionHandler, bool) {
+	handler, ok := c.reactionFns[capabilityKey(service, name)]
+	return handler, ok
+}
+
+func (c *Catalog) Actions() []ActionDefinition {
+	list := make([]ActionDefinition, 0, len(c.actions))
+	for _, def := range c.actions {
+		list = append(list, def)
+	}
+	sort.Slice(list, func(i, j int) bool {
+		return capabilityKey(list[i].Service, list[i].Name) < capabilityKey(list[j].Service, list[j].Name)
+	})
+	return list
+}
+
+func (c *Catalog) Reactions() []ReactionDefinition {
+	list := make([]ReactionDefinition, 0, len(c.reactions))
+	for _, def := range c.reactions {
+		list = append(list, def)
+	}
+	sort.Slice(list, func(i, j int) bool {
+		return capabilityKey(list[i].Service, list[i].Name) < capabilityKey(list[j].Service, list[j].Name)
+	})
+	return list
+}
+
+func (c *Catalog) Conditions() []ConditionDefinition {
+	list := make([]ConditionDefinition, 0, len(c.conditions))
+	for _, def := range c.conditions {
+		list = append(list, def)
+	}
+	sort.Slice(list, func(i, j int) bool {
+		return capabilityKey(list[i].Service, list[i].Name) < capabilityKey(list[j].Service, list[j].Name)
+	})
+	return list
+}
+
+func validateCapability(service, name, displayName string, params []Param, publishes []Publish) error {
+	if service == "" {
+		return invalid("capability has an empty service")
+	}
+	if name == "" {
+		return invalid("capability %q has an empty name", service)
+	}
+	if displayName == "" {
+		return invalid("capability %q/%q has no display name", service, name)
+	}
+
+	paramKeys := make(map[string]bool, len(params))
+	for _, param := range params {
+		if param.Key == "" {
+			return invalid("capability %q/%q has a parameter with an empty key", service, name)
+		}
+		if paramKeys[param.Key] {
+			return invalid("capability %q/%q has duplicate parameter %q", service, name, param.Key)
+		}
+		paramKeys[param.Key] = true
+		switch param.Type {
+		case ParamString, ParamText, ParamNumber, ParamBoolean, ParamSelect, ParamURL, ParamJSON:
+		default:
+			return invalid("capability %q/%q has unknown parameter type %q", service, name, param.Type)
+		}
+		if param.Type == ParamSelect && len(param.Options) == 0 {
+			return invalid("capability %q/%q select parameter %q has no options", service, name, param.Key)
+		}
+	}
+
+	publishKeys := make(map[string]bool, len(publishes))
+	for _, publish := range publishes {
+		if publish.Key == "" {
+			return invalid("capability %q/%q has a published key with an empty name", service, name)
+		}
+		if publishKeys[publish.Key] {
+			return invalid("capability %q/%q publishes %q twice", service, name, publish.Key)
+		}
+		publishKeys[publish.Key] = true
+		switch publish.Type {
+		case PublishString, PublishNumber, PublishBoolean, PublishObject, PublishArray, PublishAny:
+		default:
+			return invalid("capability %q/%q has unknown publish type %q", service, name, publish.Type)
+		}
+	}
+
+	return nil
+}
+
+func publishedKey(defPublishes []Publish, key string) (Publish, bool) {
+	for _, publish := range defPublishes {
+		if publish.Key == key {
+			return publish, true
+		}
+	}
+	return Publish{}, false
+}
+
+func definitionForNode(c *Catalog, kind, service, name string) (params []Param, publishes []Publish, ok bool) {
+	switch kind {
+	case KindAction:
+		def, found := c.Action(service, name)
+		return def.Params, def.Publishes, found
+	case KindCondition:
+		def, found := c.Condition(service, name)
+		return def.Params, def.Publishes, found
+	case KindReaction:
+		def, found := c.Reaction(service, name)
+		return def.Params, def.Publishes, found
+	default:
+		return nil, nil, false
+	}
+}

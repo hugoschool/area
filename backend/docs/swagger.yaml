@@ -1,5 +1,93 @@
 basePath: /
 definitions:
+  models.WorkflowRun:
+    properties:
+      created_at:
+        type: string
+      error:
+        type: string
+      event_key:
+        type: string
+      finished_at:
+        type: string
+      id:
+        type: integer
+      payload:
+        additionalProperties: {}
+        type: object
+      started_at:
+        type: string
+      status:
+        type: string
+      trigger_node_id:
+        type: integer
+      trigger_source:
+        type: string
+      workflow_id:
+        type: integer
+    type: object
+  models.WorkflowRunStep:
+    properties:
+      error:
+        type: string
+      finished_at:
+        type: string
+      id:
+        type: integer
+      kind:
+        type: string
+      name:
+        type: string
+      node_id:
+        type: integer
+      node_ref:
+        type: string
+      output:
+        additionalProperties: {}
+        type: object
+      run_id:
+        type: integer
+      service:
+        type: string
+      started_at:
+        type: string
+      status:
+        type: string
+    type: object
+  routes.catalogResponse:
+    properties:
+      conditions:
+        items:
+          $ref: '#/definitions/workflow.ConditionDefinition'
+        type: array
+      services:
+        items:
+          $ref: '#/definitions/routes.catalogService'
+        type: array
+      version:
+        type: integer
+    type: object
+  routes.catalogService:
+    properties:
+      actions:
+        items:
+          $ref: '#/definitions/workflow.ActionDefinition'
+        type: array
+      auth:
+        type: string
+      configured:
+        type: boolean
+      description:
+        type: string
+      id:
+        type: string
+      name:
+        type: string
+      reactions:
+        items:
+          $ref: '#/definitions/workflow.ReactionDefinition'
+        type: array
+    type: object
   routes.credentials:
     properties:
       password:
@@ -29,6 +117,13 @@ definitions:
       url:
         type: string
     type: object
+  routes.patchWorkflowRequest:
+    properties:
+      enabled:
+        type: boolean
+      name:
+        type: string
+    type: object
   routes.providerResponse:
     properties:
       auth:
@@ -53,6 +148,13 @@ definitions:
           $ref: '#/definitions/routes.providerResponse'
         type: array
     type: object
+  routes.runsResponse:
+    properties:
+      runs:
+        items:
+          $ref: '#/definitions/models.WorkflowRun'
+        type: array
+    type: object
   routes.tokenResponse:
     properties:
       token:
@@ -74,12 +176,289 @@ definitions:
           $ref: '#/definitions/routes.userProviderResponse'
         type: array
     type: object
+  routes.validationErrorResponse:
+    properties:
+      details:
+        items:
+          type: string
+        type: array
+      error:
+        type: string
+    type: object
+  routes.webhookResponse:
+    properties:
+      duplicate:
+        type: boolean
+      run_id:
+        type: integer
+    type: object
+  routes.workflowResponse:
+    properties:
+      workflow:
+        $ref: '#/definitions/workflow.WorkflowView'
+    type: object
+  routes.workflowRunResponse:
+    properties:
+      run:
+        $ref: '#/definitions/models.WorkflowRun'
+    type: object
+  routes.workflowsResponse:
+    properties:
+      workflows:
+        items:
+          $ref: '#/definitions/workflow.WorkflowSummary'
+        type: array
+    type: object
+  workflow.ActionDefinition:
+    properties:
+      description:
+        type: string
+      display_name:
+        type: string
+      name:
+        type: string
+      params:
+        items:
+          $ref: '#/definitions/workflow.Param'
+        type: array
+      publishes:
+        items:
+          $ref: '#/definitions/workflow.Publish'
+        type: array
+      requires_account:
+        type: boolean
+      service:
+        type: string
+      trigger:
+        type: string
+    type: object
+  workflow.ConditionDefinition:
+    properties:
+      description:
+        type: string
+      display_name:
+        type: string
+      name:
+        type: string
+      params:
+        items:
+          $ref: '#/definitions/workflow.Param'
+        type: array
+      publishes:
+        items:
+          $ref: '#/definitions/workflow.Publish'
+        type: array
+      service:
+        type: string
+    type: object
+  workflow.EdgeInput:
+    properties:
+      branch:
+        type: string
+      source:
+        type: string
+      target:
+        type: string
+    type: object
+  workflow.EdgeView:
+    properties:
+      branch:
+        type: string
+      id:
+        type: integer
+      source:
+        type: string
+      target:
+        type: string
+    type: object
+  workflow.NodeInput:
+    properties:
+      account_id:
+        type: integer
+      kind:
+        type: string
+      name:
+        type: string
+      params:
+        additionalProperties: {}
+        type: object
+      position:
+        $ref: '#/definitions/workflow.Position'
+      ref:
+        type: string
+      service:
+        type: string
+    type: object
+  workflow.NodeView:
+    properties:
+      account_id:
+        type: integer
+      id:
+        type: integer
+      kind:
+        type: string
+      name:
+        type: string
+      params:
+        additionalProperties: {}
+        type: object
+      position:
+        $ref: '#/definitions/workflow.Position'
+      ref:
+        type: string
+      service:
+        type: string
+    type: object
+  workflow.Option:
+    properties:
+      label:
+        type: string
+      value:
+        type: string
+    type: object
+  workflow.Param:
+    properties:
+      default: {}
+      description:
+        type: string
+      key:
+        type: string
+      label:
+        type: string
+      max:
+        type: number
+      min:
+        type: number
+      options:
+        items:
+          $ref: '#/definitions/workflow.Option'
+        type: array
+      required:
+        type: boolean
+      secret:
+        type: boolean
+      type:
+        type: string
+    type: object
+  workflow.Position:
+    properties:
+      x:
+        type: number
+      "y":
+        type: number
+    type: object
+  workflow.Publish:
+    properties:
+      description:
+        type: string
+      key:
+        type: string
+      label:
+        type: string
+      type:
+        type: string
+    type: object
+  workflow.ReactionDefinition:
+    properties:
+      description:
+        type: string
+      display_name:
+        type: string
+      name:
+        type: string
+      params:
+        items:
+          $ref: '#/definitions/workflow.Param'
+        type: array
+      publishes:
+        items:
+          $ref: '#/definitions/workflow.Publish'
+        type: array
+      requires_account:
+        type: boolean
+      service:
+        type: string
+    type: object
+  workflow.RunView:
+    properties:
+      run:
+        $ref: '#/definitions/models.WorkflowRun'
+      steps:
+        items:
+          $ref: '#/definitions/models.WorkflowRunStep'
+        type: array
+    type: object
+  workflow.WorkflowInput:
+    properties:
+      edges:
+        items:
+          $ref: '#/definitions/workflow.EdgeInput'
+        type: array
+      enabled:
+        type: boolean
+      name:
+        type: string
+      nodes:
+        items:
+          $ref: '#/definitions/workflow.NodeInput'
+        type: array
+    type: object
+  workflow.WorkflowSummary:
+    properties:
+      created_at:
+        type: string
+      enabled:
+        type: boolean
+      id:
+        type: integer
+      name:
+        type: string
+      updated_at:
+        type: string
+    type: object
+  workflow.WorkflowView:
+    properties:
+      created_at:
+        type: string
+      edges:
+        items:
+          $ref: '#/definitions/workflow.EdgeView'
+        type: array
+      enabled:
+        type: boolean
+      id:
+        type: integer
+      name:
+        type: string
+      nodes:
+        items:
+          $ref: '#/definitions/workflow.NodeView'
+        type: array
+      updated_at:
+        type: string
+      webhook_url:
+        type: string
+    type: object
 info:
   contact: {}
   description: AREA backend API
   title: AREA API
   version: "1.0"
 paths:
+  /catalog:
+    get:
+      description: Returns the services, actions, reactions and conditions clients
+        can use.
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/routes.catalogResponse'
+      summary: Service catalog
+      tags:
+      - Catalog
   /login:
     post:
       consumes:
@@ -108,6 +487,8 @@ paths:
           schema:
             $ref: '#/definitions/routes.errorResponse'
       summary: Login
+      tags:
+      - Auth
   /ping:
     get:
       produces:
@@ -118,6 +499,8 @@ paths:
           schema:
             type: string
       summary: Ping
+      tags:
+      - System
   /providers:
     get:
       description: Returns the external providers known by the server and whether
@@ -130,6 +513,8 @@ paths:
           schema:
             $ref: '#/definitions/routes.providersResponse'
       summary: List providers
+      tags:
+      - Providers
   /providers/{provider}/callback:
     get:
       description: Links the provider identity to the user referenced by the signed
@@ -184,6 +569,8 @@ paths:
           schema:
             $ref: '#/definitions/routes.errorResponse'
       summary: Complete OAuth account link
+      tags:
+      - Providers
   /providers/{provider}/link:
     post:
       description: Returns the provider authorization URL for the authenticated user
@@ -223,6 +610,8 @@ paths:
           schema:
             $ref: '#/definitions/routes.errorResponse'
       summary: Start OAuth account link
+      tags:
+      - Providers
   /register:
     post:
       consumes:
@@ -252,6 +641,8 @@ paths:
           schema:
             $ref: '#/definitions/routes.errorResponse'
       summary: Register
+      tags:
+      - Auth
   /users/me:
     get:
       description: Returns the user linked to the bearer token.
@@ -267,6 +658,8 @@ paths:
           schema:
             $ref: '#/definitions/routes.errorResponse'
       summary: Current user
+      tags:
+      - Users
   /users/me/providers:
     get:
       description: Returns the external providers linked to the authenticated user.
@@ -286,6 +679,8 @@ paths:
           schema:
             $ref: '#/definitions/routes.errorResponse'
       summary: List linked providers
+      tags:
+      - Users
   /users/me/providers/{provider}:
     delete:
       description: Removes the external provider linked to the authenticated user.
@@ -313,4 +708,352 @@ paths:
           schema:
             $ref: '#/definitions/routes.errorResponse'
       summary: Unlink provider
+      tags:
+      - Users
+  /webhooks/{token}:
+    post:
+      consumes:
+      - application/json
+      description: Starts every workflow bound to this webhook token. The JSON body
+        becomes the trigger payload.
+      parameters:
+      - description: Webhook token
+        in: path
+        name: token
+        required: true
+        type: string
+      - description: Idempotency key
+        in: header
+        name: X-AREA-Event-ID
+        type: string
+      produces:
+      - application/json
+      responses:
+        "202":
+          description: Accepted
+          schema:
+            $ref: '#/definitions/routes.webhookResponse'
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/routes.errorResponse'
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/routes.errorResponse'
+        "409":
+          description: Conflict
+          schema:
+            $ref: '#/definitions/routes.errorResponse'
+      summary: Trigger a webhook workflow
+      tags:
+      - Webhooks
+  /workflows:
+    get:
+      description: Returns the workflows owned by the authenticated user.
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/routes.workflowsResponse'
+        "401":
+          description: Unauthorized
+          schema:
+            $ref: '#/definitions/routes.errorResponse'
+        "500":
+          description: Internal Server Error
+          schema:
+            $ref: '#/definitions/routes.errorResponse'
+      summary: List workflows
+      tags:
+      - Workflows
+    post:
+      consumes:
+      - application/json
+      description: Creates a workflow and its graph.
+      parameters:
+      - description: Workflow
+        in: body
+        name: workflow
+        required: true
+        schema:
+          $ref: '#/definitions/workflow.WorkflowInput'
+      produces:
+      - application/json
+      responses:
+        "201":
+          description: Created
+          schema:
+            $ref: '#/definitions/routes.workflowResponse'
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/routes.validationErrorResponse'
+        "401":
+          description: Unauthorized
+          schema:
+            $ref: '#/definitions/routes.errorResponse'
+        "500":
+          description: Internal Server Error
+          schema:
+            $ref: '#/definitions/routes.errorResponse'
+      summary: Create workflow
+      tags:
+      - Workflows
+  /workflows/{id}:
+    delete:
+      description: Deletes a workflow and its graph.
+      parameters:
+      - description: Workflow ID
+        in: path
+        name: id
+        required: true
+        type: integer
+      responses:
+        "204":
+          description: No Content
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/routes.errorResponse'
+        "401":
+          description: Unauthorized
+          schema:
+            $ref: '#/definitions/routes.errorResponse'
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/routes.errorResponse'
+      summary: Delete workflow
+      tags:
+      - Workflows
+    get:
+      description: Returns one workflow and its graph.
+      parameters:
+      - description: Workflow ID
+        in: path
+        name: id
+        required: true
+        type: integer
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/routes.workflowResponse'
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/routes.errorResponse'
+        "401":
+          description: Unauthorized
+          schema:
+            $ref: '#/definitions/routes.errorResponse'
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/routes.errorResponse'
+      summary: Get workflow
+      tags:
+      - Workflows
+    patch:
+      consumes:
+      - application/json
+      description: Renames a workflow or enables/disables it.
+      parameters:
+      - description: Workflow ID
+        in: path
+        name: id
+        required: true
+        type: integer
+      - description: Workflow metadata
+        in: body
+        name: workflow
+        required: true
+        schema:
+          $ref: '#/definitions/routes.patchWorkflowRequest'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/routes.workflowResponse'
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/routes.validationErrorResponse'
+        "401":
+          description: Unauthorized
+          schema:
+            $ref: '#/definitions/routes.errorResponse'
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/routes.errorResponse'
+      summary: Update workflow metadata
+      tags:
+      - Workflows
+    put:
+      consumes:
+      - application/json
+      description: Replaces a workflow's name, enabled state and graph.
+      parameters:
+      - description: Workflow ID
+        in: path
+        name: id
+        required: true
+        type: integer
+      - description: Workflow
+        in: body
+        name: workflow
+        required: true
+        schema:
+          $ref: '#/definitions/workflow.WorkflowInput'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/routes.workflowResponse'
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/routes.validationErrorResponse'
+        "401":
+          description: Unauthorized
+          schema:
+            $ref: '#/definitions/routes.errorResponse'
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/routes.errorResponse'
+      summary: Replace workflow
+      tags:
+      - Workflows
+  /workflows/{id}/runs:
+    get:
+      description: Returns the execution history of a workflow.
+      parameters:
+      - description: Workflow ID
+        in: path
+        name: id
+        required: true
+        type: integer
+      - description: Maximum number of runs
+        in: query
+        name: limit
+        type: integer
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/routes.runsResponse'
+        "401":
+          description: Unauthorized
+          schema:
+            $ref: '#/definitions/routes.errorResponse'
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/routes.errorResponse'
+      summary: List workflow runs
+      tags:
+      - Runs
+    post:
+      consumes:
+      - application/json
+      description: Triggers a workflow once with an optional JSON payload.
+      parameters:
+      - description: Workflow ID
+        in: path
+        name: id
+        required: true
+        type: integer
+      - description: Trigger payload
+        in: body
+        name: payload
+        schema:
+          type: object
+      produces:
+      - application/json
+      responses:
+        "202":
+          description: Accepted
+          schema:
+            $ref: '#/definitions/routes.workflowRunResponse'
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/routes.validationErrorResponse'
+        "401":
+          description: Unauthorized
+          schema:
+            $ref: '#/definitions/routes.errorResponse'
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/routes.errorResponse'
+        "409":
+          description: Conflict
+          schema:
+            $ref: '#/definitions/routes.errorResponse'
+      summary: Run workflow manually
+      tags:
+      - Runs
+  /workflows/{id}/runs/{runId}:
+    get:
+      description: Returns one run and its steps.
+      parameters:
+      - description: Workflow ID
+        in: path
+        name: id
+        required: true
+        type: integer
+      - description: Run ID
+        in: path
+        name: runId
+        required: true
+        type: integer
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/workflow.RunView'
+        "401":
+          description: Unauthorized
+          schema:
+            $ref: '#/definitions/routes.errorResponse'
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/routes.errorResponse'
+      summary: Get workflow run
+      tags:
+      - Runs
 swagger: "2.0"
+tags:
+- description: Health checks and server status.
+  name: System
+- description: Account registration and login.
+  name: Auth
+- description: The authenticated user and their linked accounts.
+  name: Users
+- description: External services and OAuth account linking.
+  name: Providers
+- description: Services, actions, reactions and conditions available to workflows.
+  name: Catalog
+- description: Create and manage workflows.
+  name: Workflows
+- description: Trigger and inspect workflow executions.
+  name: Runs
+- description: Receive events that trigger workflows.
+  name: Webhooks

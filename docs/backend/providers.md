@@ -18,6 +18,11 @@ The flow is: **declaration** (`providers.Provider`) → **registry**
 (`providers.Registry`) → **HTTP** (`routes`) → **identity** (`oauth.Fetcher`) →
 **link** (`oauth.LinkAccount`).
 
+Executable workflow capabilities (actions, conditions, reactions), their
+parameters and the keys they publish live in `backend/connectors` and are
+exposed by `GET /catalog`. See [workflows](./workflows.md) for that catalogue,
+the workflow model and the execution engine.
+
 ## The provider model
 
 A provider is a static declaration, defined in `backend/providers/providers.go`:

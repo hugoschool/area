@@ -1,0 +1,28 @@
+package workflow
+
+import (
+	"errors"
+	"fmt"
+	"strings"
+)
+
+var (
+	ErrNotFound = errors.New("workflow: not found")
+	ErrDisabled = errors.New("workflow: disabled")
+)
+
+type ValidationError struct {
+	Problems []string
+}
+
+func (e *ValidationError) Error() string {
+	return "workflow: invalid: " + strings.Join(e.Problems, "; ")
+}
+
+func (e *ValidationError) add(format string, args ...any) {
+	e.Problems = append(e.Problems, fmt.Sprintf(format, args...))
+}
+
+func invalid(format string, args ...any) *ValidationError {
+	return &ValidationError{Problems: []string{fmt.Sprintf(format, args...)}}
+}
