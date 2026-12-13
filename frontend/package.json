@@ -32,7 +32,7 @@
     },
     "devDependencies": {
         "@biomejs/biome": "2.6.9",
-        "@capacitor/cli": "^9.0.0",
+        "@capacitor/cli": "^9.1.0",
         "@react-router/dev": "^8.5.3",
         "@tailwindcss/vite": "^4.2.2",
         "@types/node": "^26",
