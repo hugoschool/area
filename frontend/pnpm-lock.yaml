@@ -111,10 +111,10 @@ importers:
     dependencies:
       '@capacitor/android':
         specifier: ^9.0.0
-        version: 9.0.0(@capacitor/core@9.0.0)
+        version: 9.0.0(@capacitor/core@9.1.0)
       '@capacitor/core':
-        specifier: ^9.0.0
-        version: 9.0.0
+        specifier: ^9.1.0
+        version: 9.1.0
       '@react-router/node':
         specifier: ^8.5.3
         version: 8.5.3(react-router@8.5.3(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.1(react@19.3.1))(react@19.3.1))(typescript@7.0.2)
@@ -332,8 +332,8 @@ packages:
     engines: {node: '>=24.0.0'}
     hasBin: true
 
-  '@capacitor/core@9.0.0':
-    resolution: {integrity: sha512-LbXWyB/KpqpKUxabIkhEK7KRjkNXaX8IBwm5zQyCpDbL2FAS6XNGmfyoSl+X6Mg4+z5XUYJXWYO3GAVx5QZRMQ==}
+  '@capacitor/core@9.1.0':
+    resolution: {integrity: sha512-vX7+XBqmgvg3y2ouMonbKV22lix8+L0kVMKzKL/Hb/UZ+iM9Nsku3UuTc/acin2G2StFMD9Q38qWkFhCfn67cw==}
 
   '@ionic/cli-framework-output@2.2.8':
     resolution: {integrity: sha512-TshtaFQsovB4NWRBydbNFawql6yul7d5bMiW1WYYf17hd99V6xdDdk3vtF51bw6sLkxON3bDQpWsnUc9/hVo3g==}
@@ -2069,9 +2069,9 @@ snapshots:
   '@biomejs/cli-win32-x64@2.6.9':
     optional: true
 
-  '@capacitor/android@9.0.0(@capacitor/core@9.0.0)':
+  '@capacitor/android@9.0.0(@capacitor/core@9.1.0)':
     dependencies:
-      '@capacitor/core': 9.0.0
+      '@capacitor/core': 9.1.0
 
   '@capacitor/cli@9.0.0':
     dependencies:
@@ -2097,7 +2097,7 @@ snapshots:
     transitivePeerDependencies:
       - supports-color
 
-  '@capacitor/core@9.0.0':
+  '@capacitor/core@9.1.0':
     dependencies:
       tslib: 2.9.1
 
