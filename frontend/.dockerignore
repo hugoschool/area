@@ -1,0 +1,11 @@
+node_modules
+build
+.react-router
+.env
+.env.*
+android/.gradle
+android/.idea
+android/build
+android/app/build
+android/capacitor-cordova-android-plugins/build
+android/local.properties

@@ -141,3 +141,4 @@ Once everything is up:
 - the frontend is available at [http://localhost:3000](http://localhost:3000)
 - the backend is available at [http://localhost:8080](http://localhost:8080)
 - the database is reachable on `localhost:5432`
+- the mobile debug APK is served at [http://localhost:3001](http://localhost:3001)

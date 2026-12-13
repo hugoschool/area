@@ -29,8 +29,9 @@ The release workflow retags the images already published for the tagged commit:
 
 - `ghcr.io/hugoschool/area-backend:vX.Y.Z`
 - `ghcr.io/hugoschool/area-frontend:vX.Y.Z`
+- `ghcr.io/hugoschool/area-mobile:vX.Y.Z`
 
-Both are also published as `latest`. The images are not rebuilt: the `vX.Y.Z` tags point to the same image as the commit SHA tag.
+All are also published as `latest`. The images are not rebuilt: the `vX.Y.Z` tags point to the same image as the commit SHA tag.
 
 ## Android application
 
