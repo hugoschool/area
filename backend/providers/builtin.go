@@ -61,6 +61,17 @@ func builtins() []Provider {
 			},
 		},
 		{
+			ID:          "google",
+			Name:        "Google",
+			Description: "Google account and calendar events.",
+			Auth:        AuthOAuth2,
+			OAuth2: &OAuth2Config{
+				AuthURL:  "https://accounts.google.com/o/oauth2/v2/auth",
+				TokenURL: "https://oauth2.googleapis.com/token",
+				Scopes:   []string{"openid", "email", "https://www.googleapis.com/auth/calendar.events"},
+			},
+		},
+		{
 			ID:          "rss",
 			Name:        "RSS / Atom",
 			Description: "Public feeds and their new items.",
