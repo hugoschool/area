@@ -188,7 +188,7 @@ func (h *OAuthHandler) Callback(c *gin.Context) {
 		return
 	}
 
-	if err := oauth.LinkAccount(ctx, userID, providerID, profile); err != nil {
+	if err := oauth.LinkAccount(ctx, userID, providerID, profile, token); err != nil {
 		switch {
 		case errors.Is(err, oauth.ErrAccountLinked):
 			c.JSON(http.StatusConflict, errorResponse{Error: "provider account is already linked to another user"})

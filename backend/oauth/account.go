@@ -4,7 +4,9 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"time"
 
+	"golang.org/x/oauth2"
 	"gorm.io/gorm"
 
 	"github.com/hugoschool/area/backend/database"
@@ -19,9 +21,9 @@ var (
 	ErrInvalidProfile = errors.New("oauth: provider profile has no identifier")
 )
 
-// LinkAccount links a provider identity to an existing local user. It never
-// creates a user.
-func LinkAccount(ctx context.Context, userID int64, providerID string, profile Profile) error {
+// LinkAccount links a provider identity to an existing local user and stores
+// the provider token. It never creates a user.
+func LinkAccount(ctx context.Context, userID int64, providerID string, profile Profile, token *oauth2.Token) error {
 	if profile.ID == "" {
 		return ErrInvalidProfile
 	}
@@ -32,7 +34,7 @@ func LinkAccount(ctx context.Context, userID int64, providerID string, profile P
 	switch {
 	case err == nil:
 		if account.UserID == userID {
-			return nil
+			return SaveToken(ctx, account.ID, token)
 		}
 		return ErrAccountLinked
 	case !errors.Is(err, gorm.ErrRecordNotFound):
@@ -43,6 +45,9 @@ func LinkAccount(ctx context.Context, userID int64, providerID string, profile P
 		UserID:         userID,
 		Provider:       providerID,
 		ProviderUserID: profile.ID,
+		AccessToken:    token.AccessToken,
+		RefreshToken:   token.RefreshToken,
+		TokenExpiry:    tokenExpiry(token),
 	}).Error
 	if err == nil {
 		return nil
@@ -53,12 +58,42 @@ func LinkAccount(ctx context.Context, userID int64, providerID string, profile P
 	account, findErr := findAccount(db, providerID, profile.ID)
 	if findErr == nil {
 		if account.UserID == userID {
-			return nil
+			return SaveToken(ctx, account.ID, token)
 		}
 		return ErrAccountLinked
 	}
 
 	return fmt.Errorf("oauth: linking account: %w", err)
+}
+
+// SaveToken stores the provider token of an account. An empty refresh token
+// keeps the stored one: Google only sends it on the first consent.
+func SaveToken(ctx context.Context, accountID int64, token *oauth2.Token) error {
+	// A map, not a struct: GORM skips zero struct fields, so a nil expiry would not be cleared.
+	updates := map[string]any{
+		"access_token": token.AccessToken,
+		"token_expiry": tokenExpiry(token),
+	}
+	if token.RefreshToken != "" {
+		updates["refresh_token"] = token.RefreshToken
+	}
+
+	err := database.DB().WithContext(ctx).
+		Model(&models.OAuthAccount{}).
+		Where("id = ?", accountID).
+		Updates(updates).Error
+	if err != nil {
+		return fmt.Errorf("oauth: saving token: %w", err)
+	}
+	return nil
+}
+
+func tokenExpiry(token *oauth2.Token) *time.Time {
+	if token.Expiry.IsZero() {
+		return nil
+	}
+	expiry := token.Expiry
+	return &expiry
 }
 
 func findAccount(db *gorm.DB, providerID, providerUserID string) (models.OAuthAccount, error) {
