@@ -51,17 +51,6 @@ Most of the content comes from the subject itself.
 
 **Learning rationale**: reproducible, secure and portable workflow sharing.
 
-## [Backup and restore (SYS-BACKUP)](https://github.com/hugoschool/area/issues/43)
-
-**From the subject**:
-- Timestamped database backups run on a schedule and are stored outside the database container.
-- A single documented command or script restores a backup.
-- The evaluator destroys data and sees a successful restore, with the product working on the previous data.
-- The worst case data loss is stated and follows from the schedule.
-- Third party tokens in backups are encrypted, or the documentation states what protects them.
-
-**Learning rationale**: knowing how to backup and restore from a database — and doing it right.
-
 ## [Encryption at rest (SEC-CRYPTO)](https://github.com/hugoschool/area/issues/48)
 
 **From the subject**:
