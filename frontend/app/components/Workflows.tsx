@@ -82,7 +82,7 @@ export default function Workflows() {
                     {workflows.map((workflow) => (
                         <li key={workflow.id}>
                             <Link
-                                to={`/build?id=${workflow.id}`}
+                                to={`/profile/workflows/${workflow.id}`}
                                 className="flex items-center gap-4 py-3 hover:opacity-80"
                             >
                                 <div className="flex min-w-0 flex-1 flex-col">

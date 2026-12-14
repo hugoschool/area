@@ -69,7 +69,24 @@
         "enabled": "Enabled",
         "disabled": "Disabled",
         "updated": "Updated {{date}}",
-        "backProfile": "Back to profile"
+        "backProfile": "Back to profile",
+        "detail": {
+            "subtitle": "Workflow details and logs",
+            "loading": "Loading workflow…",
+            "error": "Could not load this workflow, try again.",
+            "notFound": "Workflow not found.",
+            "activate": "Activate",
+            "deactivate": "Deactivate",
+            "saving": "Saving…",
+            "toggleError": "Could not update this workflow, try again.",
+            "edit": "Edit workflow",
+            "back": "Back to workflows",
+            "logs": "Logs",
+            "refresh": "Refresh",
+            "logsLoading": "Loading logs…",
+            "logsEmpty": "No runs recorded yet.",
+            "logsError": "Could not load the logs, try again."
+        }
     },
     "build": {
         "title": "Build",

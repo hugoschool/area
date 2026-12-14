@@ -69,7 +69,24 @@
         "enabled": "Activé",
         "disabled": "Désactivé",
         "updated": "Modifié le {{date}}",
-        "backProfile": "Retour au profil"
+        "backProfile": "Retour au profil",
+        "detail": {
+            "subtitle": "Détails et journaux du workflow",
+            "loading": "Chargement du workflow…",
+            "error": "Impossible de charger ce workflow, réessayez.",
+            "notFound": "Workflow introuvable.",
+            "activate": "Activer",
+            "deactivate": "Désactiver",
+            "saving": "Enregistrement…",
+            "toggleError": "Impossible de mettre à jour ce workflow, réessayez.",
+            "edit": "Modifier le workflow",
+            "back": "Retour aux workflows",
+            "logs": "Journaux",
+            "refresh": "Actualiser",
+            "logsLoading": "Chargement des journaux…",
+            "logsEmpty": "Aucune exécution enregistrée.",
+            "logsError": "Impossible de charger les journaux, réessayez."
+        }
     },
     "build": {
         "title": "Créer",
