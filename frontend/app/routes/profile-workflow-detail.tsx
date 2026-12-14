@@ -1,6 +1,6 @@
 import { useTranslation } from "react-i18next";
 import { Link } from "react-router";
-import WorkflowDetail from "../components/WorkflowDetail";
+import WorkflowDetail from "~/components/WorkflowDetail";
 
 export function meta() {
     return [

@@ -1,6 +1,6 @@
 import { useTranslation } from "react-i18next";
 import { Link } from "react-router";
-import Profile from "../components/Profile";
+import Profile from "~/components/Profile";
 
 export function meta() {
     return [

@@ -1,6 +1,6 @@
 import { useTranslation } from "react-i18next";
 import { Link } from "react-router";
-import Register from "../components/Register";
+import Register from "~/components/Register";
 
 export default function Home() {
     const { t } = useTranslation();
