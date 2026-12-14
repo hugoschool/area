@@ -35,7 +35,10 @@ export async function request<T>(
         }
     }
 
-    const response = await fetch(`${getApiUrl()}/${path}`, {
+    // Callers pass paths with a leading slash; joining naively would give "//".
+    const base = getApiUrl().replace(/\/+$/, "");
+    const url = `${base}/${path.replace(/^\/+/, "")}`;
+    const response = await fetch(url, {
         ...init,
         headers,
     });
