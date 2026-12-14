@@ -109,10 +109,16 @@ func corsConfig() cors.Config {
 	origins := []string{
 		"http://localhost:5173", // local web dev server
 		"http://localhost:3000", // docker web dev server
-		"http://localhost",      // Capacitor Android
+		"http://localhost",      // Capacitor Android (http scheme)
+		"https://localhost",     // Capacitor Android (default https scheme)
 	}
 	if raw := os.Getenv("CORS_ALLOWED_ORIGINS"); raw != "" {
-		origins = strings.Split(raw, ",")
+		origins = nil
+		for _, origin := range strings.Split(raw, ",") {
+			if origin = strings.TrimSpace(origin); origin != "" {
+				origins = append(origins, origin)
+			}
+		}
 	}
 
 	return cors.Config{
