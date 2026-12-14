@@ -53,6 +53,7 @@ func NewOAuthHandler(registry *providers.Registry) *OAuthHandler {
 		CookieSecure:  oauthCookieSecure(),
 		Fetchers: map[string]oauth.Fetcher{
 			"github": oauth.NewGitHubFetcher(""),
+			"google": oauth.NewGoogleFetcher(""),
 		},
 	}
 }
@@ -110,8 +111,8 @@ func (h *OAuthHandler) Link(c *gin.Context) {
 	}
 
 	setOAuthStateCookie(c.Writer, providerID, signedState, h.stateCookiePath(providerID), h.CookieSecure)
-	// Without offline access Google returns no refresh token; GitHub ignores it.
-	c.JSON(http.StatusOK, oauthLinkResponse{URL: cfg.AuthCodeURL(state, oauth2.AccessTypeOffline)})
+	// Offline access and a fresh consent make Google return a refresh token; GitHub ignores both.
+	c.JSON(http.StatusOK, oauthLinkResponse{URL: cfg.AuthCodeURL(state, oauth2.AccessTypeOffline, oauth2.SetAuthURLParam("prompt", "consent"))})
 }
 
 // OAuthCallbackHandler godoc
@@ -190,7 +191,7 @@ func (h *OAuthHandler) Callback(c *gin.Context) {
 		return
 	}
 
-	if err := oauth.LinkAccount(ctx, userID, providerID, profile); err != nil {
+	if err := oauth.LinkAccount(ctx, userID, providerID, profile, token); err != nil {
 		switch {
 		case errors.Is(err, oauth.ErrAccountLinked):
 			c.JSON(http.StatusConflict, errorResponse{Error: "provider account is already linked to another user"})
