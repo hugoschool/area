@@ -33,6 +33,7 @@ export default function Home() {
             {loggedIn ? (
                 <div className="flex flex-row items-center gap-7">
                     <Link to="/build">{t("build.title")}</Link>
+                    <Link to="/profile">{t("profile.title")}</Link>
                     <button
                         type="button"
                         onClick={handleLogout}

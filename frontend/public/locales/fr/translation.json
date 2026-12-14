@@ -43,6 +43,7 @@
         "logout": "Se déconnecter",
         "loading": "Chargement du profil…",
         "error": "Impossible de charger votre profil, réessayez.",
+        "workflows": "Mes workflows",
         "backHome": "Retour à l'accueil"
     },
     "settings": {
@@ -56,6 +57,19 @@
         "reset": "Rétablir la valeur par défaut",
         "invalid": "Saisissez une URL http(s) valide.",
         "backHome": "Retour à l'accueil"
+    },
+    "workflows": {
+        "title": "Mes workflows",
+        "subtitle": "Les workflows que vous avez créés.",
+        "loading": "Chargement des workflows…",
+        "error": "Impossible de charger vos workflows, réessayez.",
+        "empty": "Vous n'avez pas encore créé de workflow.",
+        "create": "Créer un workflow",
+        "untitled": "Workflow sans nom",
+        "enabled": "Activé",
+        "disabled": "Désactivé",
+        "updated": "Modifié le {{date}}",
+        "backProfile": "Retour au profil"
     },
     "build": {
         "title": "Créer",

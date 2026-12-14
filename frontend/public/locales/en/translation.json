@@ -43,6 +43,7 @@
         "logout": "Log out",
         "loading": "Loading profile…",
         "error": "Could not load your profile, try again.",
+        "workflows": "My workflows",
         "backHome": "Back to home"
     },
     "settings": {
@@ -56,6 +57,19 @@
         "reset": "Reset to default",
         "invalid": "Enter a valid http(s) URL.",
         "backHome": "Back to home"
+    },
+    "workflows": {
+        "title": "My workflows",
+        "subtitle": "Workflows you have created.",
+        "loading": "Loading workflows…",
+        "error": "Could not load your workflows, try again.",
+        "empty": "You have not created any workflows yet.",
+        "create": "Create a workflow",
+        "untitled": "Untitled workflow",
+        "enabled": "Enabled",
+        "disabled": "Disabled",
+        "updated": "Updated {{date}}",
+        "backProfile": "Back to profile"
     },
     "build": {
         "title": "Build",
