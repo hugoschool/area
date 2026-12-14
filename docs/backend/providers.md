@@ -175,7 +175,7 @@ Callback (`GET /providers/:provider/callback`):
 2. find the fetcher for this provider (missing → `501`),
 3. exchange the code for a token (`502` on failure),
 4. `fetcher.Fetch(ctx, token)` to get an `oauth.Profile` (`502` on failure),
-5. `oauth.LinkAccount(ctx, userID, providerID, profile)`:
+5. `oauth.LinkAccount(ctx, userID, providerID, profile, token)`:
    - `ErrAccountLinked` → `409` (identity already linked to another user),
    - `ErrInvalidProfile` → `502` (profile has no stable ID),
    - any other error → `500`,
@@ -184,7 +184,7 @@ Callback (`GET /providers/:provider/callback`):
 `oauth.LinkAccount` (in `backend/oauth/account.go`) looks up an `oauth_accounts`
 row by `(provider, provider_user_id)`:
 
-- same user → success (idempotent),
+- same user → tokens refreshed with `oauth.SaveToken`, success,
 - other user → `ErrAccountLinked`,
 - no row → create the link, relying on the unique constraint for concurrent
   callbacks.
