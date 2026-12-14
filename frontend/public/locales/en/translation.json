@@ -2,7 +2,8 @@
     "description": "An action & reaction platform similar to IFTTT / Zapier / n8n.",
     "home": {
         "login": "Login",
-        "register": "Register"
+        "register": "Register",
+        "logout": "Log out"
     },
     "login": {
         "title": "Sign in",
@@ -357,8 +358,5 @@
                 "skipped": "Skipped"
             }
         }
-    },
-    "home": {
-        "logout": "Log out"
     }
 }
