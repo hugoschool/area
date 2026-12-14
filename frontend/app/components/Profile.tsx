@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { useNavigate } from "react-router";
+import { Link, useNavigate } from "react-router";
 import {
     getLinkedProviders,
     getProviders,
@@ -296,6 +296,12 @@ export default function Profile() {
                     </p>
                 )}
             </section>
+            <Link
+                to="/profile/workflow"
+                className="rounded-lg border border-neutral-300 py-2 text-center font-medium hover:bg-neutral-100 dark:border-neutral-700 dark:hover:bg-neutral-800"
+            >
+                {t("profile.workflows")}
+            </Link>
             <button
                 type="button"
                 onClick={handleLogout}

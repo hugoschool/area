@@ -2,7 +2,8 @@
     "description": "Une plateforme d'action & reaction similaire à IFTTT / Zapier / n8n.",
     "home": {
         "login": "Connexion",
-        "register": "Inscription"
+        "register": "Inscription",
+        "logout": "Se déconnecter"
     },
     "login": {
         "title": "Connexion",
@@ -43,6 +44,7 @@
         "logout": "Se déconnecter",
         "loading": "Chargement du profil…",
         "error": "Impossible de charger votre profil, réessayez.",
+        "workflows": "Mes workflows",
         "backHome": "Retour à l'accueil"
     },
     "settings": {
@@ -56,5 +58,305 @@
         "reset": "Rétablir la valeur par défaut",
         "invalid": "Saisissez une URL http(s) valide.",
         "backHome": "Retour à l'accueil"
+    },
+    "workflows": {
+        "title": "Mes workflows",
+        "subtitle": "Les workflows que vous avez créés.",
+        "loading": "Chargement des workflows…",
+        "error": "Impossible de charger vos workflows, réessayez.",
+        "empty": "Vous n'avez pas encore créé de workflow.",
+        "create": "Créer un workflow",
+        "untitled": "Workflow sans nom",
+        "enabled": "Activé",
+        "disabled": "Désactivé",
+        "updated": "Modifié le {{date}}",
+        "backProfile": "Retour au profil",
+        "detail": {
+            "subtitle": "Détails et journaux du workflow",
+            "loading": "Chargement du workflow…",
+            "error": "Impossible de charger ce workflow, réessayez.",
+            "notFound": "Workflow introuvable.",
+            "activate": "Activer",
+            "deactivate": "Désactiver",
+            "saving": "Enregistrement…",
+            "toggleError": "Impossible de mettre à jour ce workflow, réessayez.",
+            "edit": "Modifier le workflow",
+            "back": "Retour aux workflows",
+            "logs": "Journaux",
+            "refresh": "Actualiser",
+            "logsLoading": "Chargement des journaux…",
+            "logsEmpty": "Aucune exécution enregistrée.",
+            "logsError": "Impossible de charger les journaux, réessayez."
+        }
+    },
+    "build": {
+        "title": "Créer",
+        "untitled": "Workflow sans nom",
+        "loading": "Chargement…",
+        "notFound": "Workflow introuvable",
+        "startNew": "Démarrer un nouveau workflow",
+        "back": "Retour",
+        "save": "Enregistrer",
+        "saved": "Enregistré",
+        "saveFailed": "Échec de l'enregistrement",
+        "newWorkflow": "Nouveau workflow",
+        "authRequired": "Vous devez être connecté pour créer un workflow.",
+        "signIn": "Se connecter",
+        "catalog": {
+            "title": "Catalogue",
+            "close": "Fermer",
+            "hint": "Glissez un élément sur le canevas, ou cliquez pour l'ajouter.",
+            "triggers": "Déclencheurs",
+            "reactions": "Réactions",
+            "conditions": "Conditions",
+            "loading": "Chargement des capacités…",
+            "error": "Impossible de charger le catalogue des capacités.",
+            "retry": "Réessayer",
+            "services": {
+                "webhook": "Webhook",
+                "timer": "Minuteur",
+                "core": "Cœur",
+                "github": "GitHub",
+                "rss": "RSS / Atom"
+            },
+            "capabilities": {
+                "webhook": {
+                    "received": {
+                        "name": "Webhook entrant",
+                        "description": "Reçoit une requête HTTP POST sur une URL générée et démarre le workflow."
+                    },
+                    "request": {
+                        "name": "Envoyer une requête HTTP",
+                        "description": "Envoie une requête HTTP vers une URL.",
+                        "params": {
+                            "method": {
+                                "label": "Méthode"
+                            },
+                            "url": {
+                                "label": "URL"
+                            },
+                            "headers": {
+                                "label": "En-têtes"
+                            },
+                            "body": {
+                                "label": "Corps"
+                            }
+                        }
+                    }
+                },
+                "timer": {
+                    "every": {
+                        "name": "À intervalle régulier",
+                        "description": "Déclenche le workflow toutes les N secondes.",
+                        "params": {
+                            "interval_seconds": {
+                                "label": "Intervalle (secondes)"
+                            }
+                        }
+                    }
+                },
+                "core": {
+                    "equals": {
+                        "name": "Égal à",
+                        "description": "Vrai lorsque la valeur au chemin est égale à la valeur attendue.",
+                        "params": {
+                            "path": {
+                                "label": "Chemin de la valeur"
+                            },
+                            "value": {
+                                "label": "Valeur"
+                            }
+                        }
+                    },
+                    "not_equals": {
+                        "name": "Différent de",
+                        "description": "Vrai lorsque la valeur au chemin est différente de la valeur attendue.",
+                        "params": {
+                            "path": {
+                                "label": "Chemin de la valeur"
+                            },
+                            "value": {
+                                "label": "Valeur"
+                            }
+                        }
+                    },
+                    "contains": {
+                        "name": "Contient",
+                        "description": "Vrai lorsque le texte au chemin contient le texte attendu.",
+                        "params": {
+                            "path": {
+                                "label": "Chemin de la valeur"
+                            },
+                            "value": {
+                                "label": "Valeur"
+                            }
+                        }
+                    },
+                    "starts_with": {
+                        "name": "Commence par",
+                        "description": "Vrai lorsque le texte au chemin commence par le texte attendu.",
+                        "params": {
+                            "path": {
+                                "label": "Chemin de la valeur"
+                            },
+                            "value": {
+                                "label": "Valeur"
+                            }
+                        }
+                    },
+                    "ends_with": {
+                        "name": "Se termine par",
+                        "description": "Vrai lorsque le texte au chemin se termine par le texte attendu.",
+                        "params": {
+                            "path": {
+                                "label": "Chemin de la valeur"
+                            },
+                            "value": {
+                                "label": "Valeur"
+                            }
+                        }
+                    },
+                    "exists": {
+                        "name": "Existe",
+                        "description": "Vrai lorsque le chemin correspond à une valeur.",
+                        "params": {
+                            "path": {
+                                "label": "Chemin de la valeur"
+                            }
+                        }
+                    },
+                    "greater_than": {
+                        "name": "Supérieur à",
+                        "description": "Vrai lorsque le nombre au chemin est supérieur au nombre attendu.",
+                        "params": {
+                            "path": {
+                                "label": "Chemin de la valeur"
+                            },
+                            "value": {
+                                "label": "Valeur"
+                            }
+                        }
+                    },
+                    "less_than": {
+                        "name": "Inférieur à",
+                        "description": "Vrai lorsque le nombre au chemin est inférieur au nombre attendu.",
+                        "params": {
+                            "path": {
+                                "label": "Chemin de la valeur"
+                            },
+                            "value": {
+                                "label": "Valeur"
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        "kinds": {
+            "action": "Déclencheur",
+            "condition": "Condition",
+            "reaction": "Réaction"
+        },
+        "resume": {
+            "label": "Workflows enregistrés",
+            "placeholder": "Ouvrir un workflow enregistré…",
+            "empty": "Aucun workflow enregistré",
+            "confirm": "Abandonner les modifications non enregistrées et ouvrir un autre workflow ?"
+        },
+        "inspector": {
+            "settings": "Paramètres du workflow",
+            "name": "Nom",
+            "enabled": "Activé",
+            "remove": "Supprimer",
+            "noParameters": "Aucun paramètre.",
+            "noSelection": "Sélectionnez un nœud pour modifier ses paramètres.",
+            "selectPlaceholder": "Sélectionner…",
+            "jsonInvalid": "JSON invalide."
+        },
+        "validation": {
+            "triggers_one": "{{count}} déclencheur",
+            "triggers_other": "{{count}} déclencheurs",
+            "conditions_one": "{{count}} condition",
+            "conditions_other": "{{count}} conditions",
+            "reactions_one": "{{count}} réaction",
+            "reactions_other": "{{count}} réactions"
+        },
+        "errors": {
+            "nameRequired": "Le workflow doit avoir un nom.",
+            "triggerRequired": "Le workflow doit avoir exactement un déclencheur.",
+            "triggerRef": "La référence du nœud déclencheur doit être \"trigger\".",
+            "conditionLimit": "Un workflow peut avoir au plus une condition.",
+            "reactionRequired": "Le workflow doit avoir au moins une réaction.",
+            "unknownCapability": "Le nœud {{ref}} utilise une capacité que le serveur ne fournit pas.",
+            "invalidRef": "La référence du nœud {{ref}} est invalide.",
+            "duplicateRef": "La référence du nœud {{ref}} est utilisée deux fois.",
+            "paramRequired": "{{node}} : le champ {{field}} est obligatoire.",
+            "paramType": "{{node}} : la valeur du champ {{field}} est invalide.",
+            "paramOption": "{{node}} : le champ {{field}} a une option non prise en charge.",
+            "paramStaticUrl": "{{node}} : le champ {{field}} doit être une URL statique sans références.",
+            "paramUrl": "{{node}} : le champ {{field}} doit être une URL http(s).",
+            "paramMin": "{{node}} : le champ {{field}} est inférieur au minimum.",
+            "paramMax": "{{node}} : le champ {{field}} est supérieur au maximum.",
+            "paramPath": "{{node}} : le champ {{field}} doit être un chemin valide.",
+            "unknownParam": "{{ref}} : paramètre inconnu {{field}}.",
+            "edgeUnknown": "Un lien relie des nœuds inexistants ({{source}} → {{target}}).",
+            "edgeSelf": "Le nœud {{ref}} ne peut pas se relier à lui-même.",
+            "edgeDuplicate": "Deux liens sont identiques.",
+            "edgeBranchRequired": "Les liens de la condition {{ref}} doivent être étiquetés true ou false.",
+            "edgeBranch": "Seuls les liens d'une condition peuvent avoir une étiquette true/false.",
+            "branchTarget": "Les branches de la condition {{ref}} doivent commencer par une réaction.",
+            "branchMerged": "La condition {{ref}} envoie ses deux branches vers le même nœud.",
+            "conditionBranches": "La condition {{ref}} a besoin d'une branche true et d'une branche false.",
+            "actionIncoming": "Le déclencheur {{ref}} ne peut pas avoir de lien entrant.",
+            "multipleIncoming": "Le nœud {{ref}} a besoin d'exactement un lien entrant ({{incomingCount}}).",
+            "tooManyOutgoing": "Le nœud {{ref}} peut avoir au plus un lien sortant.",
+            "unreachable": "Le nœud {{ref}} n'est pas atteignable depuis le déclencheur.",
+            "templateSyntax": "Le nœud {{ref}} contient une référence {{...}} invalide.",
+            "templateRoot": "Le nœud {{ref}} référence {{root}}, qui n'est pas un nœud antérieur.",
+            "templateKey": "Le nœud {{ref}} référence la clé non déclarée {{key}} sur {{root}}.",
+            "templateNested": "Le nœud {{ref}} utilise un chemin imbriqué sur la valeur scalaire {{key}}.",
+            "connectionUnknown": "Ce lien relie des nœuds inconnus.",
+            "connectionSelf": "Un nœud ne peut pas se relier à lui-même.",
+            "connectionTargetTrigger": "Le déclencheur ne peut pas être la cible d'un lien.",
+            "connectionBranch": "Un lien depuis une condition doit utiliser la poignée true ou false.",
+            "connectionBranchTarget": "Une branche de condition doit commencer par une réaction.",
+            "connectionBranchMerge": "Une condition ne peut pas envoyer ses deux branches vers le même nœud.",
+            "connectionDuplicate": "Ce lien existe déjà.",
+            "connectionOutgoing": "Ce nœud a déjà un lien sortant.",
+            "connectionIncoming": "Ce nœud a déjà un lien entrant.",
+            "connectionBranchUsed": "Cette branche est déjà reliée."
+        },
+        "warnings": {
+            "duplicateReaction": "Deux réactions sont identiques."
+        },
+        "runs": {
+            "title": "Exécutions",
+            "refresh": "Actualiser",
+            "webhookUrl": "URL du webhook",
+            "copy": "Copier",
+            "copied": "Copié",
+            "webhookHint": "Enregistrez le workflow pour générer une URL de webhook.",
+            "saveFirst": "Enregistrez le workflow pour l'exécuter.",
+            "payload": "Charge utile de l'exécution manuelle (objet JSON)",
+            "payloadInvalid": "La charge utile doit être un objet JSON.",
+            "runNow": "Exécuter",
+            "running": "Démarrage…",
+            "disabled": "Activez le workflow pour l'exécuter.",
+            "empty": "Aucune exécution.",
+            "loading": "Chargement des exécutions…",
+            "steps": "Étapes",
+            "noSteps": "Aucune étape enregistrée.",
+            "status": {
+                "pending": "En attente",
+                "running": "En cours",
+                "succeeded": "Réussi",
+                "failed": "Échoué"
+            },
+            "stepStatus": {
+                "succeeded": "Réussi",
+                "failed": "Échoué",
+                "skipped": "Ignoré"
+            }
+        }
     }
 }
