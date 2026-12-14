@@ -46,8 +46,8 @@
         "backHome": "Retour à l'accueil"
     },
     "settings": {
-        "link": "Paramètres du serveur",
-        "title": "Paramètres du serveur",
+        "link": "Paramètres",
+        "title": "Paramètres",
         "description": "Choisissez le backend AREA auquel cette application se connecte.",
         "backendUrl": "URL du backend",
         "defaultHint": "Par défaut : {{url}}.",

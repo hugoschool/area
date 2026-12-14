@@ -46,8 +46,8 @@
         "backHome": "Back to home"
     },
     "settings": {
-        "link": "Server settings",
-        "title": "Server settings",
+        "link": "Settings",
+        "title": "Settings",
         "description": "Choose which AREA backend this app connects to.",
         "backendUrl": "Backend URL",
         "defaultHint": "Defaults to {{url}}.",
