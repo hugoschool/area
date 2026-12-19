@@ -17,6 +17,9 @@ var (
 	// ErrAccountLinked is returned when the provider identity is already linked
 	// to another local user.
 	ErrAccountLinked = errors.New("oauth: provider identity is already linked to another user")
+	// ErrProviderAlreadyLinked is returned when the user already has a different
+	// identity linked for the same provider.
+	ErrProviderAlreadyLinked = errors.New("oauth: another account is already linked for this provider")
 	// ErrInvalidProfile is returned when the provider profile has no stable ID.
 	ErrInvalidProfile = errors.New("oauth: provider profile has no identifier")
 )
@@ -41,6 +44,19 @@ func LinkAccount(ctx context.Context, userID int64, providerID string, profile P
 		return fmt.Errorf("oauth: looking up linked account: %w", err)
 	}
 
+	// A user links at most one account per provider. Reject a different
+	// identity instead of creating a second link for the same service.
+	existing, err := findAccountForProvider(db, userID, providerID)
+	switch {
+	case err == nil:
+		if existing.ProviderUserID == profile.ID {
+			return SaveToken(ctx, existing.ID, token)
+		}
+		return ErrProviderAlreadyLinked
+	case !errors.Is(err, gorm.ErrRecordNotFound):
+		return fmt.Errorf("oauth: looking up linked provider: %w", err)
+	}
+
 	err = db.Create(&models.OAuthAccount{
 		UserID:         userID,
 		Provider:       providerID,
@@ -54,13 +70,21 @@ func LinkAccount(ctx context.Context, userID int64, providerID string, profile P
 	}
 
 	// A concurrent callback may have linked the same identity first. The unique
-	// constraint on (provider, provider_user_id) makes this safe.
+	// constraints on (provider, provider_user_id) and (user_id, provider) make
+	// this safe.
 	account, findErr := findAccount(db, providerID, profile.ID)
 	if findErr == nil {
 		if account.UserID == userID {
 			return SaveToken(ctx, account.ID, token)
 		}
 		return ErrAccountLinked
+	}
+	existing, providerErr := findAccountForProvider(db, userID, providerID)
+	if providerErr == nil {
+		if existing.ProviderUserID == profile.ID {
+			return SaveToken(ctx, existing.ID, token)
+		}
+		return ErrProviderAlreadyLinked
 	}
 
 	return fmt.Errorf("oauth: linking account: %w", err)
@@ -99,5 +123,11 @@ func tokenExpiry(token *oauth2.Token) *time.Time {
 func findAccount(db *gorm.DB, providerID, providerUserID string) (models.OAuthAccount, error) {
 	var account models.OAuthAccount
 	err := db.Where("provider = ? AND provider_user_id = ?", providerID, providerUserID).First(&account).Error
+	return account, err
+}
+
+func findAccountForProvider(db *gorm.DB, userID int64, providerID string) (models.OAuthAccount, error) {
+	var account models.OAuthAccount
+	err := db.Where("user_id = ? AND provider = ?", userID, providerID).First(&account).Error
 	return account, err
 }

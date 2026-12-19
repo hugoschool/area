@@ -511,6 +511,37 @@ func TestOAuthCallbackRejectsIdentityLinkedToAnotherUser(t *testing.T) {
 	}
 }
 
+func TestOAuthCallbackRejectsSecondIdentityForSameProvider(t *testing.T) {
+	setup(t)
+	gin.SetMode(gin.TestMode)
+
+	token, userID := registerLocalUser(t)
+	tokenServer := oauthTokenServer(t)
+	fetcher := &fakeFetcher{profile: oauth.Profile{ID: testUsername(t)}}
+	handler := newOAuthTestHandler(t, tokenServer.URL+"/token", fetcher)
+	router := newOAuthTestRouter(handler)
+
+	_, state, cookie := oauthLink(t, router, token)
+	assertProfileRedirect(t, oauthCallbackRequest(router, "test-code", state, cookie.Value))
+
+	fetcher.profile = oauth.Profile{ID: testUsername(t)}
+	_, state, cookie = oauthLink(t, router, token)
+	w := oauthCallbackRequest(router, "test-code", state, cookie.Value)
+	if w.Code != http.StatusConflict {
+		t.Errorf("expected %d, got %d: %s", http.StatusConflict, w.Code, w.Body.String())
+	}
+
+	var count int64
+	if err := database.DB().Model(&models.OAuthAccount{}).
+		Where("user_id = ? AND provider = ?", userID, "github").
+		Count(&count).Error; err != nil {
+		t.Fatalf("counting oauth accounts: %v", err)
+	}
+	if count != 1 {
+		t.Errorf("expected 1 account for provider, got %d", count)
+	}
+}
+
 func TestOAuthLinkRejectsProviderWithoutFetcher(t *testing.T) {
 	setup(t)
 	gin.SetMode(gin.TestMode)

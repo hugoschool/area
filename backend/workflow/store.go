@@ -400,3 +400,13 @@ func (s *Store) CheckAccount(ctx context.Context, userID, accountID int64, servi
 	}
 	return nil
 }
+
+// AccountForService returns the user's linked account for a provider service.
+// Users link at most one account per provider.
+func (s *Store) AccountForService(ctx context.Context, userID int64, service string) (models.OAuthAccount, error) {
+	var account models.OAuthAccount
+	err := s.db.WithContext(ctx).
+		Where("user_id = ? AND provider = ?", userID, service).
+		First(&account).Error
+	return account, err
+}
