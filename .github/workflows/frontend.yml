@@ -89,3 +89,43 @@ jobs:
       - name: Build the web
         run: pnpm biome ci
         working-directory: frontend
+
+  test:
+    name: Test
+    if: ${{ github.repository_owner == 'hugoschool' }}
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repo
+        uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Setup pnpm
+        uses: pnpm/setup@v3.2.0
+        with:
+          working-directory: frontend
+          cache: true
+
+      - name: Run the tests
+        run: pnpm test:coverage
+        working-directory: frontend
+
+      - name: Coverage summary
+        run: |
+          summary="$(jq -r '
+            .total as $total |
+            [
+              "Lines: \($total.lines.pct)% (\($total.lines.covered)/\($total.lines.total))",
+              "Statements: \($total.statements.pct)%",
+              "Functions: \($total.functions.pct)%",
+              "Branches: \($total.branches.pct)%"
+            ] | join(" | ")
+          ' coverage/coverage-summary.json)"
+          {
+            echo "### Frontend coverage"
+            echo
+            echo '```'
+            printf '%s\n' "$summary"
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+        working-directory: frontend
