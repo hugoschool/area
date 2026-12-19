@@ -15,5 +15,8 @@ func Register(catalog *workflow.Catalog) error {
 	if err := registerGoogle(catalog); err != nil {
 		return err
 	}
+	if err := registerRSS(catalog); err != nil {
+		return err
+	}
 	return registerCoreConditions(catalog)
 }

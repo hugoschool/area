@@ -72,6 +72,8 @@ Trigger payloads are exposed under the trigger node:
 - webhook: `body`, `headers`, `query`, `received_at`;
 - timer `every`: `scheduled_at`, `interval_seconds`;
 - timer `cron`: `scheduled_at`, `cron_expression`;
+- rss: `id`, `title`, `link`, `description`, `content`, `author`,
+  `published_at`, `feed_title`;
 - manual runs: the request body is exposed as `body`.
 
 Because the payload is persisted with the run, sensitive request headers
@@ -93,6 +95,7 @@ this milestone is:
 | `timer` | action | `cron` | `scheduled_at`, `cron_expression` |
 | `timer` | reaction | `wait` | `waited_seconds`, `resumed_at` |
 | `google` | reaction | `create_event` | `event_id`, `html_link`, `start`, `end` |
+| `rss` | action | `new_item` | `id`, `title`, `link`, `description`, `content`, `author`, `published_at`, `feed_title` |
 | `core` | condition | `equals`, `not_equals`, `contains`, `starts_with`, `ends_with`, `exists`, `greater_than`, `less_than` | `result` |
 
 `GET /catalog` returns the versioned, machine-readable description of every
@@ -164,8 +167,21 @@ The engine must not treat one occurrence as a new event indefinitely.
   `every` and `cron` triggers. After a restart the stored missed slot triggers
   once; missed intervals or cron occurrences are not replayed. When a due cron
   slot fires, its next slot is computed after the current time.
-- **RSS**: the trigger-state cursor is designed to store item identifiers so a
-  feed item is never emitted twice. The connector itself is tracked separately.
+- **RSS**: the `rss/new_item` action polls a static RSS 2.0 or Atom feed URL on
+  its configured `interval_seconds`. Feed requests use the guarded outbound
+  HTTP client (SSRF checks, timeout, 1 MiB response limit and non-2xx
+  rejection). The first successful poll records the current feed items as a
+  baseline and emits nothing, so enabling a workflow does not replay existing
+  entries. Every later poll emits one run per new item (oldest listed item
+  first), using the item's RSS `guid`, Atom `id`, link or a stable hash as its
+  identifier and `rss:<trigger-node>:<item-id>` as the event key.
+  `workflow_trigger_states.cursor` stores the feed URL, interval,
+  initialization flag and the seen item identifiers (bounded to the most recent
+  1000), so an item is not emitted twice. Fetch, parse and non-2xx failures are
+  logged and retried at the next interval without marking items seen. Changing
+  the feed URL resets the baseline; disabling or deleting the workflow removes
+  its RSS trigger state and enabling starts a new baseline. RSS states are
+  tagged in the cursor and ignored by the timer scheduler.
 
 ## API
 
@@ -378,9 +394,12 @@ func sendExampleMessage(ctx context.Context, node workflow.NodeContext) (map[str
 
 Important rules:
 
-- `Trigger` must be `workflow.TriggerWebhook` or `workflow.TriggerTimer`.
+- `Trigger` must be one of `workflow.TriggerWebhook`, `workflow.TriggerTimer`
+  or `workflow.TriggerRSS`.
 - Actions have no handler. The trigger type tells the service whether to create
-  a webhook token or timer state.
+  a webhook token, timer state or RSS polling state. The RSS fetcher is injected
+  through `workflow.Options.FeedFetcher` from `routes.NewWorkflowService` so
+  `workflow` does not import `connectors`.
 - `Publishes` is the contract used by reference validation. Declare every key
   later nodes are allowed to read.
 - `RequiresAccount` makes workflow creation require a linked account for that
@@ -411,8 +430,8 @@ func Register(catalog *workflow.Catalog) error {
 }
 ```
 
-No route, engine or persistence change is required. The new definitions
-automatically appear in `GET /catalog`.
+For webhook and OAuth-backed connectors, no route, engine or persistence change
+is required. The new definitions automatically appear in `GET /catalog`.
 
 ### 4. Use the new service in a workflow
 

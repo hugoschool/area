@@ -13,8 +13,8 @@ import (
 
 const outboundDialTimeout = 10 * time.Second
 
-// outboundClient is used by reactions that send HTTP requests. The guarded
-// dialer refuses to connect to loopback, private, link-local and other
+// outboundClient is used by connectors that make outbound HTTP requests. The
+// guarded dialer refuses to connect to loopback, private, link-local and other
 // non-public addresses so a user cannot make the server reach internal
 // services (SSRF). Redirects are followed through the same transport, so every
 // hop is subject to the same check.
@@ -27,10 +27,10 @@ var outboundClient = &http.Client{
 	},
 	CheckRedirect: func(req *http.Request, via []*http.Request) error {
 		if len(via) >= 5 {
-			return fmt.Errorf("webhook: too many redirects")
+			return fmt.Errorf("outbound: too many redirects")
 		}
 		if req.URL.Scheme != "http" && req.URL.Scheme != "https" {
-			return fmt.Errorf("webhook: unsupported redirect scheme %q", req.URL.Scheme)
+			return fmt.Errorf("outbound: unsupported redirect scheme %q", req.URL.Scheme)
 		}
 		return nil
 	},
@@ -102,10 +102,10 @@ func allowPrivateTargets() bool {
 func guardDialContext(ctx context.Context, network, address string) (net.Conn, error) {
 	host, port, err := net.SplitHostPort(address)
 	if err != nil {
-		return nil, fmt.Errorf("webhook: invalid address %q: %w", address, err)
+		return nil, fmt.Errorf("outbound: invalid address %q: %w", address, err)
 	}
 	if host == "" || port == "" {
-		return nil, fmt.Errorf("webhook: invalid address %q", address)
+		return nil, fmt.Errorf("outbound: invalid address %q", address)
 	}
 
 	dialer := &net.Dialer{Timeout: outboundDialTimeout}
@@ -115,16 +115,16 @@ func guardDialContext(ctx context.Context, network, address string) (net.Conn, e
 
 	resolved, err := net.DefaultResolver.LookupIPAddr(ctx, host)
 	if err != nil {
-		return nil, fmt.Errorf("webhook: resolving %q: %w", host, err)
+		return nil, fmt.Errorf("outbound: resolving %q: %w", host, err)
 	}
 	if len(resolved) == 0 {
-		return nil, fmt.Errorf("webhook: %q resolved to no addresses", host)
+		return nil, fmt.Errorf("outbound: %q resolved to no addresses", host)
 	}
 
 	var lastErr error
 	for _, candidate := range resolved {
 		if isBlockedIP(candidate.IP) {
-			lastErr = fmt.Errorf("webhook: refusing to connect to blocked address %s", candidate.IP)
+			lastErr = fmt.Errorf("outbound: refusing to connect to blocked address %s", candidate.IP)
 			continue
 		}
 		conn, err := dialer.DialContext(ctx, network, net.JoinHostPort(candidate.IP.String(), port))
@@ -135,7 +135,7 @@ func guardDialContext(ctx context.Context, network, address string) (net.Conn, e
 		return conn, nil
 	}
 	if lastErr == nil {
-		lastErr = fmt.Errorf("webhook: host %q has no allowed address", host)
+		lastErr = fmt.Errorf("outbound: host %q has no allowed address", host)
 	}
 	return nil, lastErr
 }
@@ -143,13 +143,13 @@ func guardDialContext(ctx context.Context, network, address string) (net.Conn, e
 func validateOutboundURL(raw string) error {
 	parsed, err := url.Parse(raw)
 	if err != nil {
-		return fmt.Errorf("webhook: invalid URL: %w", err)
+		return fmt.Errorf("outbound: invalid URL: %w", err)
 	}
 	if parsed.Scheme != "http" && parsed.Scheme != "https" {
-		return fmt.Errorf("webhook: unsupported URL scheme %q", parsed.Scheme)
+		return fmt.Errorf("outbound: unsupported URL scheme %q", parsed.Scheme)
 	}
 	if parsed.Host == "" {
-		return fmt.Errorf("webhook: URL has no host")
+		return fmt.Errorf("outbound: URL has no host")
 	}
 	return nil
 }
