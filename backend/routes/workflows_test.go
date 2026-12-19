@@ -617,6 +617,82 @@ func TestWorkflowValidationRejectsTwoConditions(t *testing.T) {
 	}
 }
 
+func TestWorkflowRequiresLinkedAccountWithoutNodeAccountID(t *testing.T) {
+	router, _ := newWorkflowRouter(t)
+	token, userID := registerLocalUser(t)
+	input := workflow.WorkflowInput{
+		Name:    "Google event",
+		Enabled: true,
+		Nodes: []workflow.NodeInput{
+			actionNode("trigger", "webhook", "received", nil),
+			reactionNode("node_2", "google", "create_event", map[string]any{
+				"summary": "Meeting",
+				"start":   "2026-12-20T10:00:00Z",
+			}),
+		},
+		Edges: []workflow.EdgeInput{{Source: "trigger", Target: "node_2"}},
+	}
+
+	w := doJSON(router, http.MethodPost, "/workflows", token, input)
+	if w.Code != http.StatusBadRequest {
+		t.Fatalf("unlinked google: expected %d, got %d: %s", http.StatusBadRequest, w.Code, w.Body.String())
+	}
+	if !strings.Contains(w.Body.String(), "requires a linked account") {
+		t.Errorf("unexpected error body: %s", w.Body.String())
+	}
+
+	account := models.OAuthAccount{
+		UserID:         userID,
+		Provider:       "google",
+		ProviderUserID: testUsername(t),
+	}
+	if err := database.DB().Create(&account).Error; err != nil {
+		t.Fatalf("creating google account: %v", err)
+	}
+
+	view := createWorkflow(t, router, token, input)
+	if len(view.Nodes) != 2 || view.Nodes[1].AccountID != nil {
+		t.Errorf("expected google reaction to save without account_id, got %+v", view.Nodes)
+	}
+}
+
+func TestWorkflowEnableRequiresLinkedAccountForService(t *testing.T) {
+	router, _ := newWorkflowRouter(t)
+	token, userID := registerLocalUser(t)
+	input := workflow.WorkflowInput{
+		Name:    "Google event draft",
+		Enabled: false,
+		Nodes: []workflow.NodeInput{
+			actionNode("trigger", "webhook", "received", nil),
+			reactionNode("node_2", "google", "create_event", map[string]any{
+				"summary": "Meeting",
+				"start":   "2026-12-20T10:00:00Z",
+			}),
+		},
+		Edges: []workflow.EdgeInput{{Source: "trigger", Target: "node_2"}},
+	}
+	view := createWorkflow(t, router, token, input)
+
+	w := doJSON(router, http.MethodPatch, "/workflows/"+itoa(view.ID), token, map[string]any{"enabled": true})
+	if w.Code != http.StatusBadRequest {
+		t.Fatalf("enable without linked account: expected %d, got %d: %s", http.StatusBadRequest, w.Code, w.Body.String())
+	}
+
+	account := models.OAuthAccount{
+		UserID:         userID,
+		Provider:       "google",
+		ProviderUserID: testUsername(t),
+	}
+	if err := database.DB().Create(&account).Error; err != nil {
+		t.Fatalf("creating google account: %v", err)
+	}
+
+	w = doJSON(router, http.MethodPatch, "/workflows/"+itoa(view.ID), token, map[string]any{"enabled": true})
+	if w.Code != http.StatusOK {
+		t.Fatalf("enable with linked account: expected %d, got %d: %s", http.StatusOK, w.Code, w.Body.String())
+	}
+}
+
 func TestCatalogEndpoint(t *testing.T) {
 	router, _ := newWorkflowRouter(t)
 	w := doRequest(router, http.MethodGet, "/catalog", "", nil)

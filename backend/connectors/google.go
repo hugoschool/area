@@ -43,9 +43,6 @@ func registerGoogle(catalog *workflow.Catalog) error {
 }
 
 func createCalendarEvent(ctx context.Context, node workflow.NodeContext) (map[string]any, error) {
-	if node.Node.AccountID == nil {
-		return nil, fmt.Errorf("google: no linked account")
-	}
 	params := node.Node.Params
 	start, err := time.Parse(time.RFC3339, stringParam(params, "start"))
 	if err != nil {
@@ -57,10 +54,11 @@ func createCalendarEvent(ctx context.Context, node workflow.NodeContext) (map[st
 	}
 	end := start.Add(time.Duration(minutes * float64(time.Minute)))
 
-	// Scoped to the run's user so a node can never use someone else's account.
+	// Use the run user's single linked Google account. Scoping the lookup to the
+	// user prevents a node from using someone else's account.
 	var account models.OAuthAccount
 	if err := database.DB().WithContext(ctx).
-		Where("id = ? AND user_id = ? AND provider = ?", *node.Node.AccountID, node.UserID, "google").
+		Where("user_id = ? AND provider = ?", node.UserID, "google").
 		First(&account).Error; err != nil {
 		return nil, fmt.Errorf("google: loading linked account: %w", err)
 	}

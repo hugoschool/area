@@ -195,6 +195,8 @@ func (h *OAuthHandler) Callback(c *gin.Context) {
 		switch {
 		case errors.Is(err, oauth.ErrAccountLinked):
 			c.JSON(http.StatusConflict, errorResponse{Error: "provider account is already linked to another user"})
+		case errors.Is(err, oauth.ErrProviderAlreadyLinked):
+			c.JSON(http.StatusConflict, errorResponse{Error: "another account is already linked for this provider"})
 		case errors.Is(err, oauth.ErrInvalidProfile):
 			c.JSON(http.StatusBadGateway, errorResponse{Error: "oauth profile request failed"})
 		default:
