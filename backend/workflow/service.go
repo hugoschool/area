@@ -681,13 +681,15 @@ func (s *Service) TickTimers(ctx context.Context, now time.Time) error {
 			_ = s.store.DeleteTriggerStates(ctx, timer.WorkflowID)
 			continue
 		}
-		interval := intervalFor(node)
 		eventKey := fmt.Sprintf("timer:%d:%d", node.ID, timer.NextRunAt.Unix())
-		_, _, _ = s.triggerGraph(ctx, graph, node, SourceTimer, eventKey, map[string]any{
-			"scheduled_at":     timer.NextRunAt.UTC().Format(time.RFC3339),
-			"interval_seconds": interval.Seconds(),
-		}, true)
-		_ = s.store.AdvanceTimer(ctx, timer.WorkflowID, timer.NodeID, now, now.Add(interval))
+		_, _, _ = s.triggerGraph(ctx, graph, node, SourceTimer, eventKey, timerPayload(node, timer.NextRunAt), true)
+		next, err := nextTimerRun(node, now)
+		if err != nil {
+			log.Printf("workflow: scheduling timer for workflow %d node %d: %v", timer.WorkflowID, timer.NodeID, err)
+			_ = s.store.DeleteTriggerStates(ctx, timer.WorkflowID)
+			continue
+		}
+		_ = s.store.AdvanceTimer(ctx, timer.WorkflowID, timer.NodeID, now, next)
 	}
 	return nil
 }
@@ -800,7 +802,10 @@ func (s *Service) syncTriggerResources(ctx context.Context, graph *Graph) error 
 	}
 
 	if known && def.Trigger == TriggerTimer {
-		next := time.Now().Add(intervalFor(trigger))
+		next, err := nextTimerRun(trigger, time.Now())
+		if err != nil {
+			return invalid("timer trigger %q: %v", trigger.NodeRef, err)
+		}
 		if err := s.store.ReplaceTriggerStates(ctx, graph.Workflow.ID, trigger.ID, next); err != nil {
 			return err
 		}

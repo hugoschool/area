@@ -99,7 +99,7 @@ providers known by the server. The current list is:
 | --------- | ----------- | ---------------------------------------- |
 | `github`  | `oauth2`    | Repositories, issues and pull requests   |
 | `rss`     | `none`      | Public feeds and their new items         |
-| `timer`   | `none`      | Time-based triggers                      |
+| `timer`   | `none`      | Time-based triggers and delays           |
 | `webhook` | `none`      | Inbound webhooks and outbound HTTP calls |
 
 On first use, `providers.Default()` loads this list once (via `sync.Once`) with
