@@ -102,6 +102,9 @@ providers known by the server. The current list is:
 | `timer`   | `none`      | Time-based triggers                      |
 | `webhook` | `none`      | Inbound webhooks and outbound HTTP calls |
 
+The `rss` provider exposes the `rss/new_item` polling action documented in
+[workflows](./workflows.md#capabilities).
+
 On first use, `providers.Default()` loads this list once (via `sync.Once`) with
 `providers.Load(os.Getenv)`:
 

@@ -85,7 +85,7 @@ func (c *Catalog) RegisterAction(def ActionDefinition) error {
 	if err := validateCapability(def.Service, def.Name, def.DisplayName, def.Params, def.Publishes); err != nil {
 		return err
 	}
-	if def.Trigger != TriggerWebhook && def.Trigger != TriggerTimer {
+	if def.Trigger != TriggerWebhook && def.Trigger != TriggerTimer && def.Trigger != TriggerRSS {
 		return invalid("action %q has unknown trigger %q", capabilityKey(def.Service, def.Name), def.Trigger)
 	}
 
