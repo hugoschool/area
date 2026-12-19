@@ -1,0 +1,1 @@
+DROP INDEX oauth_accounts_user_provider_idx;

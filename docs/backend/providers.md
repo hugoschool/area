@@ -98,6 +98,7 @@ providers known by the server. The current list is:
 | ID        | Auth        | Purpose                                  |
 | --------- | ----------- | ---------------------------------------- |
 | `github`  | `oauth2`    | Repositories, issues and pull requests   |
+| `google`  | `oauth2`    | Google account and calendar events       |
 | `rss`     | `none`      | Public feeds and their new items         |
 | `timer`   | `none`      | Time-based triggers                      |
 | `webhook` | `none`      | Inbound webhooks and outbound HTTP calls |
@@ -117,6 +118,8 @@ Credentials use `EnvName(providerID, credential)`, which produces
 | ----------- | ---------------------------- |
 | `github`    | `OAUTH_GITHUB_CLIENT_ID`     |
 | `github`    | `OAUTH_GITHUB_CLIENT_SECRET` |
+| `google`    | `OAUTH_GOOGLE_CLIENT_ID`     |
+| `google`    | `OAUTH_GOOGLE_CLIENT_SECRET` |
 
 An invalid built-in declaration makes `Default()` panic at startup.
 
@@ -141,7 +144,8 @@ for OAuth 2.0 providers, `scopes`. It **never** exposes client IDs or secrets.
 `UserProvidersHandler` (in `backend/routes/user.go`) reads the `oauth_accounts`
 rows of the authenticated user and returns `id`, `name` and `provider_user_id`
 for each link. The `name` falls back to the provider ID when the provider is no
-longer in the registry.
+longer in the registry. A user has at most one linked account per provider;
+this is enforced by a unique index on `(user_id, provider)`.
 
 ### Account linking
 
@@ -175,8 +179,10 @@ Callback (`GET /providers/:provider/callback`):
 2. find the fetcher for this provider (missing → `501`),
 3. exchange the code for a token (`502` on failure),
 4. `fetcher.Fetch(ctx, token)` to get an `oauth.Profile` (`502` on failure),
-5. `oauth.LinkAccount(ctx, userID, providerID, profile)`:
+5. `oauth.LinkAccount(ctx, userID, providerID, profile, token)`:
    - `ErrAccountLinked` → `409` (identity already linked to another user),
+   - `ErrProviderAlreadyLinked` → `409` (user already has a different identity
+     linked for this provider),
    - `ErrInvalidProfile` → `502` (profile has no stable ID),
    - any other error → `500`,
 6. return `200 {"provider": "<id>", "linked": true}`. No token is issued.
@@ -184,9 +190,11 @@ Callback (`GET /providers/:provider/callback`):
 `oauth.LinkAccount` (in `backend/oauth/account.go`) looks up an `oauth_accounts`
 row by `(provider, provider_user_id)`:
 
-- same user → success (idempotent),
+- same user → tokens refreshed with `oauth.SaveToken`, success,
 - other user → `ErrAccountLinked`,
-- no row → create the link, relying on the unique constraint for concurrent
+- same user already has another identity for this provider →
+  `ErrProviderAlreadyLinked`,
+- no row → create the link, relying on the unique constraints for concurrent
   callbacks.
 
 ### State cookie

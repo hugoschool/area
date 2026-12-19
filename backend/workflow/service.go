@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log"
 	"strings"
@@ -717,14 +718,16 @@ func (s *Service) validateGraph(graph *Graph, executable bool) error {
 
 func (s *Service) checkAccounts(ctx context.Context, userID int64, input WorkflowInput, requireLinked bool) error {
 	for _, node := range input.Nodes {
-		if node.AccountID == nil {
-			if requireLinked && s.requiresAccount(node.Kind, node.Service, node.Name) {
-				return invalid("%s %q requires a linked account", node.Kind, node.Ref)
+		if node.AccountID != nil {
+			if err := s.store.CheckAccount(ctx, userID, *node.AccountID, node.Service); err != nil {
+				return err
 			}
 			continue
 		}
-		if err := s.store.CheckAccount(ctx, userID, *node.AccountID, node.Service); err != nil {
-			return err
+		if requireLinked && s.requiresAccount(node.Kind, node.Service, node.Name) {
+			if err := s.requireLinkedAccount(ctx, userID, node.Kind, node.Ref, node.Service); err != nil {
+				return err
+			}
 		}
 	}
 	return nil
@@ -732,17 +735,30 @@ func (s *Service) checkAccounts(ctx context.Context, userID int64, input Workflo
 
 func (s *Service) checkGraphAccounts(ctx context.Context, userID int64, graph *Graph) error {
 	for _, node := range graph.Nodes {
-		if node.AccountID == nil {
-			if s.requiresAccount(node.Kind, node.Service, node.Name) {
-				return invalid("%s %q requires a linked account", node.Kind, node.NodeRef)
+		if node.AccountID != nil {
+			if err := s.store.CheckAccount(ctx, userID, *node.AccountID, node.Service); err != nil {
+				return err
 			}
 			continue
 		}
-		if err := s.store.CheckAccount(ctx, userID, *node.AccountID, node.Service); err != nil {
-			return err
+		if s.requiresAccount(node.Kind, node.Service, node.Name) {
+			if err := s.requireLinkedAccount(ctx, userID, node.Kind, node.NodeRef, node.Service); err != nil {
+				return err
+			}
 		}
 	}
 	return nil
+}
+
+func (s *Service) requireLinkedAccount(ctx context.Context, userID int64, kind, ref, service string) error {
+	_, err := s.store.AccountForService(ctx, userID, service)
+	if err == nil {
+		return nil
+	}
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		return invalid("%s %q requires a linked account", kind, ref)
+	}
+	return err
 }
 
 func (s *Service) requiresAccount(kind, service, name string) bool {

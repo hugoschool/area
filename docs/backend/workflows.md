@@ -89,6 +89,7 @@ this milestone is:
 | `webhook` | action | `received` | `body`, `headers`, `query`, `received_at` |
 | `webhook` | reaction | `request` | `status_code`, `response_body`, `response_headers`, `request_url` |
 | `timer` | action | `every` | `scheduled_at`, `interval_seconds` |
+| `google` | reaction | `create_event` | `event_id`, `html_link`, `start`, `end` |
 | `core` | condition | `equals`, `not_equals`, `contains`, `starts_with`, `ends_with`, `exists`, `greater_than`, `less_than` | `result` |
 
 `GET /catalog` returns the versioned, machine-readable description of every
@@ -367,7 +368,9 @@ Important rules:
 - `Publishes` is the contract used by reference validation. Declare every key
   later nodes are allowed to read.
 - `RequiresAccount` makes workflow creation require a linked account for that
-  node when the workflow is enabled.
+  node's service when the workflow is enabled. The node does not select an
+  account: a user links at most one account per provider, and the backend
+  resolves that linked account when the reaction runs.
 - Reaction parameters are already rendered when the handler runs. References
   such as `{{ trigger.body.message }}` have been resolved.
 - Return provider failures as errors. A failed reaction records a failed step
