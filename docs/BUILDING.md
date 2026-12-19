@@ -84,6 +84,21 @@ The development server runs on [http://localhost:5173](http://localhost:5173) by
 
 The clients use `http://localhost:8080` as the default backend URL. It can be overridden at build time with the `VITE_API_URL` environment variable, and users can change it at runtime from the "Server settings" page.
 
+#### Tests
+
+From the `frontend/` directory:
+
+```sh
+# Run the tests
+pnpm test
+
+# Run the tests in watch mode
+pnpm test:watch
+
+# Run the tests and generate a coverage report in coverage/
+pnpm test:coverage
+```
+
 ### Mobile
 
 All commands are run from the `frontend/` directory.
