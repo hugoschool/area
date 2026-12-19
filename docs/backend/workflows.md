@@ -70,7 +70,8 @@ the same guard.
 Trigger payloads are exposed under the trigger node:
 
 - webhook: `body`, `headers`, `query`, `received_at`;
-- timer: `scheduled_at`, `interval_seconds`;
+- timer `every`: `scheduled_at`, `interval_seconds`;
+- timer `cron`: `scheduled_at`, `cron_expression`;
 - manual runs: the request body is exposed as `body`.
 
 Because the payload is persisted with the run, sensitive request headers
@@ -89,6 +90,8 @@ this milestone is:
 | `webhook` | action | `received` | `body`, `headers`, `query`, `received_at` |
 | `webhook` | reaction | `request` | `status_code`, `response_body`, `response_headers`, `request_url` |
 | `timer` | action | `every` | `scheduled_at`, `interval_seconds` |
+| `timer` | action | `cron` | `scheduled_at`, `cron_expression` |
+| `timer` | reaction | `wait` | `waited_seconds`, `resumed_at` |
 | `google` | reaction | `create_event` | `event_id`, `html_link`, `start`, `end` |
 | `core` | condition | `equals`, `not_equals`, `contains`, `starts_with`, `ends_with`, `exists`, `greater_than`, `less_than` | `result` |
 
@@ -121,6 +124,18 @@ Every condition and reaction creates a `workflow_run_steps` row with its
 snapshotted ref, service, name, status, output and timing. Reaction outputs are
 added to the run context so later nodes can reference them.
 
+Runs have a 60-second time limit and each condition or reaction has a
+15-second step timeout. The `timer` `wait` reaction accepts a delay from 0.1 to
+10 seconds so it fits inside the step timeout; it honors context cancellation
+and fails its step if the step or run is cancelled while waiting.
+
+The `timer` `cron` action accepts standard five-field cron expressions
+(`minute hour day-of-month month day-of-week`) evaluated in UTC. It supports
+lists, ranges, steps, month and weekday names, `7` as Sunday, and the usual
+`@hourly`, `@daily`, `@weekly`, `@monthly` and `@yearly` macros. Expressions
+that are malformed or never match a date are rejected during validation. The
+`every` action accepts intervals from 10 to 604800 seconds (default 300).
+
 ## Failure semantics
 
 There are no retries in this milestone. If a reaction fails:
@@ -145,9 +160,10 @@ The engine must not treat one occurrence as a new event indefinitely.
   Event keys are kept for seven days. Finished run history is kept for thirty
   days.
 - **Timer**: the event key is built from the trigger node and the scheduled
-  slot. `workflow_trigger_states.next_run_at` stores the next slot. After a
-  restart the most recent missed slot triggers once; missed intervals are not
-  replayed.
+  slot. `workflow_trigger_states.next_run_at` stores the next slot for both
+  `every` and `cron` triggers. After a restart the stored missed slot triggers
+  once; missed intervals or cron occurrences are not replayed. When a due cron
+  slot fires, its next slot is computed after the current time.
 - **RSS**: the trigger-state cursor is designed to store item identifiers so a
   feed item is never emitted twice. The connector itself is tracked separately.
 

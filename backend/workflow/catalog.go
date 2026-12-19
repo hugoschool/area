@@ -13,6 +13,7 @@ type Param struct {
 	Key         string   `json:"key"`
 	Label       string   `json:"label,omitempty"`
 	Type        string   `json:"type"`
+	Format      string   `json:"format,omitempty"`
 	Required    bool     `json:"required"`
 	Default     any      `json:"default,omitempty"`
 	Min         *float64 `json:"min,omitempty"`
@@ -222,6 +223,14 @@ func validateCapability(service, name, displayName string, params []Param, publi
 		}
 		if param.Type == ParamSelect && len(param.Options) == 0 {
 			return invalid("capability %q/%q select parameter %q has no options", service, name, param.Key)
+		}
+		if param.Format != "" {
+			if param.Format != ParamFormatCron {
+				return invalid("capability %q/%q parameter %q has unknown format %q", service, name, param.Key, param.Format)
+			}
+			if param.Type != ParamString && param.Type != ParamText {
+				return invalid("capability %q/%q parameter %q cannot use format %q on type %q", service, name, param.Key, param.Format, param.Type)
+			}
 		}
 	}
 
