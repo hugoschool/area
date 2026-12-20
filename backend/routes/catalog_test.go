@@ -14,6 +14,30 @@ import (
 	"github.com/hugoschool/area/backend/workflow"
 )
 
+type catalogKey struct {
+	Key string `json:"key"`
+}
+
+type catalogAction struct {
+	Name            string       `json:"name"`
+	RequiresAccount bool         `json:"requires_account"`
+	Params          []catalogKey `json:"params"`
+	Publishes       []catalogKey `json:"publishes"`
+}
+
+type catalogReaction struct {
+	Name            string       `json:"name"`
+	RequiresAccount bool         `json:"requires_account"`
+	Params          []catalogKey `json:"params"`
+	Publishes       []catalogKey `json:"publishes"`
+}
+
+type catalogService struct {
+	ID        string            `json:"id"`
+	Actions   []catalogAction   `json:"actions"`
+	Reactions []catalogReaction `json:"reactions"`
+}
+
 func TestCatalogIncludesTimerCapabilities(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 	catalog := workflow.NewCatalog()
@@ -97,5 +121,85 @@ func TestCatalogIncludesTimerCapabilities(t *testing.T) {
 	}
 	if !foundService {
 		t.Fatal("timer service not found in catalog")
+	}
+}
+
+func TestCatalogExposesGitHubCapabilities(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+
+	registry, err := providers.Load(func(string) string { return "" })
+	if err != nil {
+		t.Fatalf("load providers: %v", err)
+	}
+	catalog := workflow.NewCatalog()
+	if err := connectors.Register(catalog); err != nil {
+		t.Fatalf("register connectors: %v", err)
+	}
+
+	router := gin.New()
+	router.GET("/catalog", routes.CatalogHandler(registry, catalog))
+
+	w := httptest.NewRecorder()
+	router.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/catalog", nil))
+	if w.Code != http.StatusOK {
+		t.Fatalf("expected %d, got %d: %s", http.StatusOK, w.Code, w.Body.String())
+	}
+
+	var response struct {
+		Services []catalogService `json:"services"`
+	}
+	if err := json.Unmarshal(w.Body.Bytes(), &response); err != nil {
+		t.Fatalf("invalid catalog response %q: %v", w.Body.String(), err)
+	}
+
+	var github *catalogService
+	for index := range response.Services {
+		if response.Services[index].ID == "github" {
+			github = &response.Services[index]
+			break
+		}
+	}
+	if github == nil {
+		t.Fatal("github service missing from catalog")
+	}
+
+	actionKeys := map[string][]string{}
+	for _, action := range github.Actions {
+		if !action.RequiresAccount {
+			t.Errorf("action %s should require an account", action.Name)
+		}
+		if len(action.Params) == 0 || len(action.Publishes) == 0 {
+			t.Errorf("action %s should expose params and publishes", action.Name)
+		}
+		keys := make([]string, 0, len(action.Params))
+		for _, param := range action.Params {
+			keys = append(keys, param.Key)
+		}
+		actionKeys[action.Name] = keys
+	}
+	for _, name := range []string{"new_issue", "new_pr", "push"} {
+		if _, ok := actionKeys[name]; !ok {
+			t.Errorf("action %s missing from catalog", name)
+		}
+	}
+
+	reactionKeys := map[string][]string{}
+	for _, reaction := range github.Reactions {
+		if !reaction.RequiresAccount {
+			t.Errorf("reaction %s should require an account", reaction.Name)
+		}
+		if len(reaction.Params) == 0 || len(reaction.Publishes) == 0 {
+			t.Errorf("reaction %s should expose params and publishes", reaction.Name)
+		}
+		keys := make([]string, 0, len(reaction.Params))
+		for _, param := range reaction.Params {
+			keys = append(keys, param.Key)
+		}
+		reactionKeys[reaction.Name] = keys
+	}
+	for _, name := range []string{"create_issue", "add_comment"} {
+		if _, ok := reactionKeys[name]; !ok {
+			t.Errorf("reaction %s missing from catalog", name)
+		}
 	}
 }
