@@ -87,7 +87,7 @@ func TestCatalogIncludesTimerCapabilities(t *testing.T) {
 				continue
 			}
 			foundWait = true
-			if len(reaction.Params) != 1 || reaction.Params[0].Key != "seconds" || reaction.Params[0].Max == nil || *reaction.Params[0].Max > 15 {
+			if len(reaction.Params) != 1 || reaction.Params[0].Key != "seconds" || reaction.Params[0].Max == nil || *reaction.Params[0].Max != 120 {
 				t.Fatalf("unexpected wait params in catalog: %+v", reaction.Params)
 			}
 		}

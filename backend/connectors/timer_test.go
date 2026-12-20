@@ -67,8 +67,8 @@ func TestRegisterTimerCapabilities(t *testing.T) {
 	if reaction.Params[0].Min == nil || reaction.Params[0].Max == nil {
 		t.Fatalf("wait bounds are missing: %+v", reaction.Params[0])
 	}
-	if *reaction.Params[0].Max >= 15 {
-		t.Fatalf("wait maximum %v must fit inside the 15-second step timeout", *reaction.Params[0].Max)
+	if *reaction.Params[0].Max != 120 {
+		t.Fatalf("wait maximum %v must be 120 seconds (2 minutes)", *reaction.Params[0].Max)
 	}
 }
 
@@ -95,7 +95,7 @@ func TestTimerWorkflowValidation(t *testing.T) {
 		t.Fatalf("expected empty cron expression to be rejected, got %v", err)
 	}
 
-	for _, seconds := range []float64{0, -1, 0.05, 10.1} {
+	for _, seconds := range []float64{0, -1, 0.05, 120.1} {
 		if err := workflow.ValidateWorkflow(timerTestWorkflow(
 			map[string]any{"cron_expression": "*/5 * * * *"},
 			map[string]any{"seconds": seconds},
@@ -180,7 +180,7 @@ func TestWaitReactionRejectsInvalidParams(t *testing.T) {
 		"zero":        0.0,
 		"negative":    -1.0,
 		"too short":   0.05,
-		"too long":    10.1,
+		"too long":    120.1,
 		"NaN":         math.NaN(),
 		"infinite":    math.Inf(1),
 	}

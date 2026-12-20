@@ -124,9 +124,9 @@ Every condition and reaction creates a `workflow_run_steps` row with its
 snapshotted ref, service, name, status, output and timing. Reaction outputs are
 added to the run context so later nodes can reference them.
 
-Runs have a 60-second time limit and each condition or reaction has a
-15-second step timeout. The `timer` `wait` reaction accepts a delay from 0.1 to
-10 seconds so it fits inside the step timeout; it honors context cancellation
+Runs have a 10-minute time limit and each condition or reaction has a 2-minute
+step timeout. The `timer` `wait` reaction accepts a delay from 0.1 to 120
+seconds (2 minutes), matching the step timeout; it honors context cancellation
 and fails its step if the step or run is cancelled while waiting.
 
 The `timer` `cron` action accepts standard five-field cron expressions

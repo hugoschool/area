@@ -10,8 +10,8 @@ import (
 )
 
 const (
-	runTimeout  = 60 * time.Second
-	stepTimeout = 15 * time.Second
+	runTimeout  = 10 * time.Minute
+	stepTimeout = 2 * time.Minute
 	maxSteps    = 1000
 )
 

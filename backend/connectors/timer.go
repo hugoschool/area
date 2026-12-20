@@ -11,7 +11,7 @@ import (
 
 const (
 	minWaitSeconds = 0.1
-	maxWaitSeconds = 10.0
+	maxWaitSeconds = 120.0
 )
 
 func registerTimer(catalog *workflow.Catalog) error {
@@ -83,7 +83,7 @@ func registerTimer(catalog *workflow.Catalog) error {
 				Default:     1.0,
 				Min:         &minWait,
 				Max:         &maxWait,
-				Description: "Delay in seconds; the maximum fits inside the 15-second step timeout.",
+				Description: "Delay in seconds; the maximum is 120 seconds (2 minutes).",
 			},
 		},
 		Publishes: []workflow.Publish{
