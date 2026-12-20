@@ -459,6 +459,55 @@ paths:
       summary: Service catalog
       tags:
       - Catalog
+  /github/webhooks/{token}:
+    post:
+      consumes:
+      - application/json
+      description: Verifies the GitHub HMAC signature and starts matching workflows.
+      parameters:
+      - description: GitHub webhook token
+        in: path
+        name: token
+        required: true
+        type: string
+      - description: GitHub event type
+        in: header
+        name: X-GitHub-Event
+        required: true
+        type: string
+      - description: GitHub HMAC signature
+        in: header
+        name: X-Hub-Signature-256
+        required: true
+        type: string
+      produces:
+      - application/json
+      responses:
+        "204":
+          description: No Content
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/routes.errorResponse'
+        "401":
+          description: Unauthorized
+          schema:
+            $ref: '#/definitions/routes.errorResponse'
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/routes.errorResponse'
+        "413":
+          description: Request Entity Too Large
+          schema:
+            $ref: '#/definitions/routes.errorResponse'
+        "500":
+          description: Internal Server Error
+          schema:
+            $ref: '#/definitions/routes.errorResponse'
+      summary: Receive a GitHub repository webhook
+      tags:
+      - Webhooks
   /login:
     post:
       consumes:

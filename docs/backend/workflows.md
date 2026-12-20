@@ -74,7 +74,16 @@ Trigger payloads are exposed under the trigger node:
 - timer `cron`: `scheduled_at`, `cron_expression`;
 - rss: `id`, `title`, `link`, `description`, `content`, `author`,
   `published_at`, `feed_title`;
+- github webhook: issue, pull request and commit fields (see the GitHub
+  connector section below);
 - manual runs: the request body is exposed as `body`.
+
+Nodes that need a provider account declare `requires_account`; a user links at
+most one account per provider, and the backend resolves that service's linked
+account automatically. When a node runs, the engine resolves the account's access
+token server-side and passes it to reaction handlers through
+`NodeContext.Account`; the token is never serialized into runs, steps, API
+responses or errors.
 
 Because the payload is persisted with the run, sensitive request headers
 (`Authorization`, `Proxy-Authorization`, `Cookie`, `Set-Cookie`, `X-Api-Key`,
@@ -96,11 +105,64 @@ this milestone is:
 | `timer` | reaction | `wait` | `waited_seconds`, `resumed_at` |
 | `google` | reaction | `create_event` | `event_id`, `html_link`, `start`, `end` |
 | `rss` | action | `new_item` | `id`, `title`, `link`, `description`, `content`, `author`, `published_at`, `feed_title` |
+| `github` | action | `new_issue` | `repo`, `event`, `issue`, `issue_id`, `issue_number`, `issue_title`, `issue_body`, `issue_url`, `issue_author`, `created_at` |
+| `github` | action | `new_pr` | `repo`, `event`, `pull_request`, `pr_id`, `pr_number`, `pr_title`, `pr_body`, `pr_url`, `pr_author`, `head_branch`, `base_branch`, `created_at` |
+| `github` | action | `push` | `repo`, `event`, `branch`, `sha`, `commit`, `message`, `author`, `url`, `created_at` |
+| `github` | reaction | `create_issue` | `issue_id`, `issue_number`, `issue_url`, `title` |
+| `github` | reaction | `add_comment` | `comment_id`, `comment_url` |
 | `core` | condition | `equals`, `not_equals`, `contains`, `starts_with`, `ends_with`, `exists`, `greater_than`, `less_than` | `result` |
 
 `GET /catalog` returns the versioned, machine-readable description of every
 service, action, reaction and condition, including parameter definitions,
-published keys, authentication requirements and configuration status.
+published keys, authentication requirements (`requires_account`) and
+configuration status.
+
+### GitHub connector
+
+GitHub capabilities require a linked GitHub account for the user and the
+`github` provider must be configured with the `read:user`, `repo` and
+`admin:repo_hook` OAuth scopes. `PUBLIC_BASE_URL` must be set so repository
+webhooks can point at the public API route.
+
+Parameters:
+
+- `new_issue`, `new_pr`: `repo` (`owner/name`) required.
+- `push`: `repo` required and `branch` required.
+- `create_issue`: `repo`, `title` required; `body` optional.
+- `add_comment`: `repo`, `issue_number` and `body` required. `issue_number` is a
+  string parameter so it can reference a numeric key such as
+  `{{ trigger.issue_number }}`; the handler validates a positive integer.
+
+Webhook semantics:
+
+- GitHub trigger actions use `TriggerWebhook` and register an
+  `ActionWebhookHandler` plus a repository webhook provisioner with the workflow
+  catalogue. No polling or cursor state is used.
+- When an enabled GitHub workflow is created or saved, the backend creates a
+  repository webhook through the linked GitHub account and stores its token,
+  HMAC secret, repository and hook id in `workflow_github_webhooks`. Disabling a
+  workflow deactivates the hook, enabling reactivates it, and changing the
+  repository or deleting the workflow removes the old hook.
+- GitHub delivers events to `POST /github/webhooks/:token`. The raw request body
+  is verified with `X-Hub-Signature-256` using HMAC-SHA256 before parsing;
+  malformed payloads are rejected, and ignored events or duplicate deliveries are
+  acknowledged without creating runs.
+- Supported events and payloads:
+  - `issues` with action `opened` → `new_issue` fields, key
+    `github:issue:<repo>:<issue_id>`;
+  - `pull_request` with action `opened` → `new_pr` fields, key
+    `github:pr:<repo>:<pr_id>`;
+  - `push` to a matching `refs/heads/<branch>` → one event per commit, key
+    `github:push:<repo>:<branch>:<sha>`.
+- The payload repository and branch must match the trigger parameters.
+  Workflow event-key deduplication prevents a replay from creating a second run.
+- The GitHub API client uses bounded responses, request timeouts and the shared
+  guarded outbound HTTP client. Repository webhook failures surface to the
+  workflow mutation instead of leaving an enabled workflow unregistered.
+- Reactions return provider errors as reaction errors. The account token is
+  resolved server-side from the user's linked GitHub account and is never written
+  to run payloads, step outputs or errors. The webhook secret is stored
+  server-side and is never returned by the API or logs.
 
 ## Execution
 
@@ -182,6 +244,10 @@ The engine must not treat one occurrence as a new event indefinitely.
   the feed URL resets the baseline; disabling or deleting the workflow removes
   its RSS trigger state and enabling starts a new baseline. RSS states are
   tagged in the cursor and ignored by the timer scheduler.
+- **GitHub webhooks**: deliveries are verified with `X-Hub-Signature-256` and
+  normalized into stable event keys (`github:issue:<repo>:<id>`,
+  `github:pr:<repo>:<id>`, `github:push:<repo>:<branch>:<sha>`), so redelivered
+  events are acknowledged without creating a second run.
 
 ## API
 
@@ -197,7 +263,8 @@ The engine must not treat one occurrence as a new event indefinitely.
 | `POST` | `/workflows/:id/runs` | bearer | Run once with an optional body |
 | `GET` | `/workflows/:id/runs` | bearer | Run history |
 | `GET` | `/workflows/:id/runs/:runId` | bearer | One run and its steps |
-| `POST` | `/webhooks/:token` | none | Public webhook trigger |
+| `POST` | `/webhooks/:token` | none | Public generic webhook trigger |
+| `POST` | `/github/webhooks/:token` | HMAC signature | GitHub repository webhook trigger |
 
 All workflow routes check ownership and return `404` for another user's
 workflow.
@@ -396,20 +463,26 @@ Important rules:
 
 - `Trigger` must be one of `workflow.TriggerWebhook`, `workflow.TriggerTimer`
   or `workflow.TriggerRSS`.
-- Actions have no handler. The trigger type tells the service whether to create
-  a webhook token, timer state or RSS polling state. The RSS fetcher is injected
-  through `workflow.Options.FeedFetcher` from `routes.NewWorkflowService` so
-  `workflow` does not import `connectors`.
+- Actions have no execution handler. The trigger type tells the service whether
+  to create a webhook token, timer state or RSS polling state. The RSS fetcher
+  is injected through `workflow.Options.FeedFetcher` from
+  `routes.NewWorkflowService` so `workflow` does not import `connectors`.
+- Provider-specific webhook actions register an `ActionWebhookHandler` with
+  `Catalog.RegisterActionWebhookHandler` to normalize deliveries, and a
+  `WebhookProvisioner` with `Catalog.RegisterWebhookProvisioner` to manage the
+  external webhook lifecycle.
 - `Publishes` is the contract used by reference validation. Declare every key
   later nodes are allowed to read.
 - `RequiresAccount` makes workflow creation require a linked account for that
   node's service when the workflow is enabled. The node does not select an
   account: a user links at most one account per provider, and the backend
-  resolves that linked account when the reaction runs.
+  resolves that linked account when the reaction runs. Linked accounts must have
+  a stored access token, obtained by completing the OAuth link flow.
 - Reaction parameters are already rendered when the handler runs. References
   such as `{{ trigger.body.message }}` have been resolved.
 - Return provider failures as errors. A failed reaction records a failed step
-  and stops the selected branch.
+  and stops the selected branch. Never copy account tokens into outputs or
+  error messages.
 
 ### 3. Register the connector
 
