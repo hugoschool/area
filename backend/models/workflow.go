@@ -6,7 +6,7 @@ type Workflow struct {
 	ID        int64     `gorm:"primaryKey" json:"id"`
 	UserID    int64     `gorm:"not null;index" json:"user_id"`
 	Name      string    `gorm:"not null" json:"name"`
-	Enabled   bool      `gorm:"not null;default:true" json:"enabled"`
+	Enabled   bool      `gorm:"not null" json:"enabled"`
 	CreatedAt time.Time `json:"created_at"`
 	UpdatedAt time.Time `json:"updated_at"`
 }
