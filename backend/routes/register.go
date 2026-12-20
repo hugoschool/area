@@ -57,7 +57,7 @@ func RegisterRoutes(router gin.IRouter, options ...Option) {
 	router.GET("/providers/:provider/callback", oauthHandler.Callback)
 	router.GET("/users/me", AuthMiddleware(), MeHandler)
 	router.GET("/users/me/providers", AuthMiddleware(), UserProvidersHandler(registry))
-	router.DELETE("/users/me/providers/:provider", AuthMiddleware(), UserProviderUnlinkHandler)
+	router.DELETE("/users/me/providers/:provider", AuthMiddleware(), UserProviderUnlinkHandler(settings.workflows))
 	router.GET("/providers", ProvidersHandler(registry))
 
 	router.GET("/catalog", CatalogHandler(registry, settings.workflows.Catalog()))
@@ -72,6 +72,7 @@ func RegisterRoutes(router gin.IRouter, options ...Option) {
 	router.GET("/workflows/:id/runs", AuthMiddleware(), ListRunsHandler(settings.workflows))
 	router.GET("/workflows/:id/runs/:runId", AuthMiddleware(), GetRunHandler(settings.workflows))
 	router.POST("/webhooks/:token", WebhookHandler(settings.workflows))
+	router.POST("/github/webhooks/:token", GitHubWebhookHandler(settings.workflows))
 }
 
 func RegisterDocs(router gin.IRouter) {

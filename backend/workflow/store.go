@@ -5,6 +5,7 @@ import (
 	"crypto/rand"
 	"encoding/base64"
 	"errors"
+	"fmt"
 	"time"
 
 	"gorm.io/gorm"
@@ -36,9 +37,16 @@ func NewStore(db *gorm.DB) *Store {
 
 func (s *Store) CreateWorkflow(ctx context.Context, workflow *models.Workflow, nodes []models.WorkflowNode, edges []EdgeSpec) (*Graph, error) {
 	workflow.UpdatedAt = s.now()
+	enabled := workflow.Enabled
 	if err := s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		if err := tx.Create(workflow).Error; err != nil {
 			return err
+		}
+		if !enabled {
+			if err := tx.Model(workflow).UpdateColumn("enabled", false).Error; err != nil {
+				return err
+			}
+			workflow.Enabled = false
 		}
 		for index := range nodes {
 			nodes[index].WorkflowID = workflow.ID
@@ -338,6 +346,52 @@ func (s *Store) WorkflowByToken(ctx context.Context, token string) (*Graph, *mod
 	return graph, &record, nil
 }
 
+func (s *Store) GitHubWebhook(ctx context.Context, workflowID int64) (*models.WorkflowGitHubWebhook, error) {
+	var record models.WorkflowGitHubWebhook
+	if err := s.db.WithContext(ctx).Where("workflow_id = ?", workflowID).First(&record).Error; err != nil {
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			return nil, ErrNotFound
+		}
+		return nil, err
+	}
+	return &record, nil
+}
+
+func (s *Store) GitHubWebhookByToken(ctx context.Context, token string) (*models.WorkflowGitHubWebhook, error) {
+	var record models.WorkflowGitHubWebhook
+	if err := s.db.WithContext(ctx).Where("token = ?", token).First(&record).Error; err != nil {
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			return nil, ErrNotFound
+		}
+		return nil, err
+	}
+	return &record, nil
+}
+
+func (s *Store) GitHubWebhooksForUser(ctx context.Context, userID int64) ([]models.WorkflowGitHubWebhook, error) {
+	var records []models.WorkflowGitHubWebhook
+	err := s.db.WithContext(ctx).
+		Table("workflow_github_webhooks AS gh").
+		Select("gh.*").
+		Joins("JOIN workflows AS w ON w.id = gh.workflow_id").
+		Where("w.user_id = ?", userID).
+		Find(&records).Error
+	return records, err
+}
+
+func (s *Store) SaveGitHubWebhook(ctx context.Context, record *models.WorkflowGitHubWebhook) error {
+	if record.CreatedAt.IsZero() {
+		record.CreatedAt = s.now()
+	}
+	return s.db.WithContext(ctx).Save(record).Error
+}
+
+func (s *Store) DeleteGitHubWebhook(ctx context.Context, workflowID int64) error {
+	return s.db.WithContext(ctx).
+		Where("workflow_id = ?", workflowID).
+		Delete(&models.WorkflowGitHubWebhook{}).Error
+}
+
 func (s *Store) ReplaceTriggerStates(ctx context.Context, workflowID, nodeID int64, nextRun time.Time) error {
 	return s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		if err := tx.Where("workflow_id = ?", workflowID).Delete(&models.WorkflowTriggerState{}).Error; err != nil {
@@ -456,4 +510,27 @@ func (s *Store) AccountForService(ctx context.Context, userID int64, service str
 		Where("user_id = ? AND provider = ?", userID, service).
 		First(&account).Error
 	return account, err
+}
+
+// AccessToken resolves the usable access token of an account linked to the
+// given user and provider. The token must never be included in logs or errors.
+func (s *Store) AccessToken(ctx context.Context, userID, accountID int64, provider string) (string, error) {
+	var account models.OAuthAccount
+	err := s.db.WithContext(ctx).
+		Select("id", "access_token", "token_expiry").
+		Where("id = ? AND user_id = ? AND provider = ?", accountID, userID, provider).
+		First(&account).Error
+	if err != nil {
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			return "", fmt.Errorf("workflow: account %d is not linked to this user for service %q", accountID, provider)
+		}
+		return "", err
+	}
+	if account.AccessToken == "" {
+		return "", fmt.Errorf("workflow: account %d has no access token; relink the provider", accountID)
+	}
+	if account.TokenExpiry != nil && !account.TokenExpiry.After(s.now()) {
+		return "", fmt.Errorf("workflow: account %d access token has expired; relink the provider", accountID)
+	}
+	return account.AccessToken, nil
 }

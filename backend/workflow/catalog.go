@@ -38,7 +38,7 @@ type ActionDefinition struct {
 	Trigger         string    `json:"trigger"`
 	Params          []Param   `json:"params"`
 	Publishes       []Publish `json:"publishes"`
-	RequiresAccount bool      `json:"requires_account,omitempty"`
+	RequiresAccount bool      `json:"requires_account"`
 }
 
 type ReactionDefinition struct {
@@ -48,7 +48,7 @@ type ReactionDefinition struct {
 	Description     string    `json:"description,omitempty"`
 	Params          []Param   `json:"params"`
 	Publishes       []Publish `json:"publishes"`
-	RequiresAccount bool      `json:"requires_account,omitempty"`
+	RequiresAccount bool      `json:"requires_account"`
 }
 
 type ConditionDefinition struct {
@@ -61,20 +61,24 @@ type ConditionDefinition struct {
 }
 
 type Catalog struct {
-	actions      map[string]ActionDefinition
-	conditions   map[string]ConditionDefinition
-	reactions    map[string]ReactionDefinition
-	conditionFns map[string]ConditionHandler
-	reactionFns  map[string]ReactionHandler
+	actions             map[string]ActionDefinition
+	conditions          map[string]ConditionDefinition
+	reactions           map[string]ReactionDefinition
+	actionWebhooks      map[string]WebhookHandler
+	webhookProvisioners map[string]WebhookProvisioner
+	conditionFns        map[string]ConditionHandler
+	reactionFns         map[string]ReactionHandler
 }
 
 func NewCatalog() *Catalog {
 	return &Catalog{
-		actions:      make(map[string]ActionDefinition),
-		conditions:   make(map[string]ConditionDefinition),
-		reactions:    make(map[string]ReactionDefinition),
-		conditionFns: make(map[string]ConditionHandler),
-		reactionFns:  make(map[string]ReactionHandler),
+		actions:             make(map[string]ActionDefinition),
+		conditions:          make(map[string]ConditionDefinition),
+		reactions:           make(map[string]ReactionDefinition),
+		actionWebhooks:      make(map[string]WebhookHandler),
+		webhookProvisioners: make(map[string]WebhookProvisioner),
+		conditionFns:        make(map[string]ConditionHandler),
+		reactionFns:         make(map[string]ReactionHandler),
 	}
 }
 
@@ -161,6 +165,51 @@ func (c *Catalog) ConditionHandler(service, name string) (ConditionHandler, bool
 func (c *Catalog) ReactionHandler(service, name string) (ReactionHandler, bool) {
 	handler, ok := c.reactionFns[capabilityKey(service, name)]
 	return handler, ok
+}
+
+// RegisterActionWebhookHandler attaches provider-specific webhook handling to
+// an already registered TriggerWebhook action.
+func (c *Catalog) RegisterActionWebhookHandler(service, name string, handler WebhookHandler) error {
+	key := capabilityKey(service, name)
+	def, ok := c.actions[key]
+	if !ok {
+		return invalid("action %q is not registered", key)
+	}
+	if def.Trigger != TriggerWebhook {
+		return invalid("action %q is not a webhook trigger", key)
+	}
+	if handler == nil {
+		return invalid("webhook action %q has no handler", key)
+	}
+	if _, exists := c.actionWebhooks[key]; exists {
+		return invalid("webhook handler %q is already registered", key)
+	}
+	c.actionWebhooks[key] = handler
+	return nil
+}
+
+func (c *Catalog) ActionWebhookHandler(service, name string) (WebhookHandler, bool) {
+	handler, ok := c.actionWebhooks[capabilityKey(service, name)]
+	return handler, ok
+}
+
+func (c *Catalog) RegisterWebhookProvisioner(service string, provisioner WebhookProvisioner) error {
+	if service == "" {
+		return invalid("webhook provisioner has an empty service")
+	}
+	if provisioner == nil {
+		return invalid("webhook provisioner %q has no implementation", service)
+	}
+	if _, exists := c.webhookProvisioners[service]; exists {
+		return invalid("webhook provisioner %q is already registered", service)
+	}
+	c.webhookProvisioners[service] = provisioner
+	return nil
+}
+
+func (c *Catalog) WebhookProvisioner(service string) (WebhookProvisioner, bool) {
+	provisioner, ok := c.webhookProvisioners[service]
+	return provisioner, ok
 }
 
 func (c *Catalog) Actions() []ActionDefinition {

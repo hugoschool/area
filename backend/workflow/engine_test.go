@@ -175,3 +175,134 @@ func TestEngineStopsWhenReactionFails(t *testing.T) {
 		t.Fatalf("expected one failed step, got %+v", recorder.steps)
 	}
 }
+
+type fakeAccountResolver struct {
+	token     string
+	err       error
+	calls     int
+	userID    int64
+	accountID int64
+	provider  string
+}
+
+func (r *fakeAccountResolver) AccessToken(_ context.Context, userID, accountID int64, provider string) (string, error) {
+	r.calls++
+	r.userID = userID
+	r.accountID = accountID
+	r.provider = provider
+	if r.err != nil {
+		return "", r.err
+	}
+	return r.token, nil
+}
+
+func TestEngineInjectsResolvedAccountToken(t *testing.T) {
+	catalog := testCatalog(t)
+	var gotToken, gotProvider string
+	var gotAccountID int64
+	if err := catalog.RegisterReaction(workflow.ReactionDefinition{
+		Service:         "test",
+		Name:            "account",
+		DisplayName:     "Account",
+		RequiresAccount: true,
+		Publishes:       []workflow.Publish{{Key: "result", Type: workflow.PublishString}},
+	}, workflow.ReactionFunc(func(_ context.Context, node workflow.NodeContext) (map[string]any, error) {
+		if node.Account == nil {
+			return nil, errors.New("missing account credentials")
+		}
+		gotToken = node.Account.AccessToken
+		gotProvider = node.Account.Provider
+		gotAccountID = node.Account.ID
+		return map[string]any{"result": "ok"}, nil
+	})); err != nil {
+		t.Fatal(err)
+	}
+
+	accountID := int64(77)
+	node := nodeModel(2, "node_2", workflow.KindReaction, "account", nil)
+	node.AccountID = &accountID
+	graph := testGraph(t, []models.WorkflowNode{
+		nodeModel(1, "trigger", workflow.KindAction, "start", nil),
+		node,
+	}, []models.WorkflowEdge{
+		edgeModel(1, 1, 2, ""),
+	})
+
+	resolver := &fakeAccountResolver{token: "resolved-token"}
+	engine := workflow.NewEngine(catalog, workflow.WithAccountResolver(resolver))
+	recorder := &recordedSteps{}
+	err := engine.Execute(context.Background(), workflow.ExecutionInput{
+		WorkflowID:    1,
+		RunID:         1,
+		UserID:        9,
+		TriggerNodeID: 1,
+		Event:         workflow.Event{Payload: map[string]any{}},
+		Graph:         graph,
+	}, recorder)
+	if err != nil {
+		t.Fatalf("execute: %v", err)
+	}
+	if resolver.calls != 1 || resolver.userID != 9 || resolver.accountID != 77 || resolver.provider != "test" {
+		t.Fatalf("unexpected resolver call: %+v", resolver)
+	}
+	if gotToken != "resolved-token" || gotProvider != "test" || gotAccountID != 77 {
+		t.Fatalf("unexpected credentials: token=%q provider=%q account=%d", gotToken, gotProvider, gotAccountID)
+	}
+	if got := recorder.steps[0].Output["result"]; got != "ok" {
+		t.Fatalf("unexpected output: %v", got)
+	}
+}
+
+func TestEngineFailsWhenAccountResolutionFails(t *testing.T) {
+	catalog := testCatalog(t)
+	accountID := int64(77)
+	node := nodeModel(2, "node_2", workflow.KindReaction, "record", map[string]any{"value": "x"})
+	node.AccountID = &accountID
+	graph := testGraph(t, []models.WorkflowNode{
+		nodeModel(1, "trigger", workflow.KindAction, "start", nil),
+		node,
+	}, []models.WorkflowEdge{
+		edgeModel(1, 1, 2, ""),
+	})
+
+	resolver := &fakeAccountResolver{err: errors.New("workflow: account 77 has no access token")}
+	engine := workflow.NewEngine(catalog, workflow.WithAccountResolver(resolver))
+	recorder := &recordedSteps{}
+	err := engine.Execute(context.Background(), workflow.ExecutionInput{
+		WorkflowID:    1,
+		RunID:         1,
+		UserID:        9,
+		TriggerNodeID: 1,
+		Event:         workflow.Event{Payload: map[string]any{}},
+		Graph:         graph,
+	}, recorder)
+	if err == nil {
+		t.Fatal("expected account resolution failure")
+	}
+	if len(recorder.steps) != 1 || recorder.steps[0].Status != models.StepFailed {
+		t.Fatalf("expected one failed step, got %+v", recorder.steps)
+	}
+	if recorder.steps[0].Error == "" {
+		t.Fatal("failed step should include the resolution error")
+	}
+}
+
+func TestEngineRequiresResolverForAccountNodes(t *testing.T) {
+	accountID := int64(77)
+	node := nodeModel(2, "node_2", workflow.KindReaction, "record", map[string]any{"value": "x"})
+	node.AccountID = &accountID
+	graph := testGraph(t, []models.WorkflowNode{
+		nodeModel(1, "trigger", workflow.KindAction, "start", nil),
+		node,
+	}, []models.WorkflowEdge{
+		edgeModel(1, 1, 2, ""),
+	})
+
+	recorder, err := execute(t, graph, workflow.Event{Payload: map[string]any{}})
+	if err == nil {
+		t.Fatal("expected an error without an account resolver")
+	}
+	if len(recorder.steps) != 1 || recorder.steps[0].Status != models.StepFailed {
+		t.Fatalf("expected one failed step, got %+v", recorder.steps)
+	}
+}

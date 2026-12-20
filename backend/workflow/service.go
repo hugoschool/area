@@ -142,10 +142,11 @@ func NewService(db *gorm.DB, catalog *Catalog, opts Options) *Service {
 		opts.Workers = 4
 	}
 	opts.PublicBaseURL = strings.TrimRight(opts.PublicBaseURL, "/")
+	store := NewStore(db)
 	return &Service{
-		store:       NewStore(db),
+		store:       store,
 		catalog:     catalog,
-		engine:      NewEngine(catalog),
+		engine:      NewEngine(catalog, WithAccountResolver(store)),
 		opts:        opts,
 		queue:       make(chan int64, opts.QueueSize),
 		locks:       newKeyedLocks(),
@@ -358,6 +359,7 @@ func (s *Service) CreateWorkflow(ctx context.Context, userID int64, input Workfl
 		return WorkflowView{}, err
 	}
 	if err := s.syncTriggerResources(ctx, graph); err != nil {
+		_ = s.store.DeleteWorkflow(ctx, userID, graph.Workflow.ID)
 		return WorkflowView{}, err
 	}
 	graph, err = s.store.GetWorkflowByID(ctx, graph.Workflow.ID)
@@ -449,6 +451,13 @@ func (s *Service) DeleteWorkflow(ctx context.Context, userID, workflowID int64) 
 	}
 	defer release()
 
+	graph, err := s.store.GetWorkflow(ctx, userID, workflowID)
+	if err != nil {
+		return err
+	}
+	if err := s.removeProviderWebhook(ctx, graph); err != nil {
+		return err
+	}
 	return s.store.DeleteWorkflow(ctx, userID, workflowID)
 }
 
@@ -814,11 +823,14 @@ func (s *Service) syncTriggerResources(ctx context.Context, graph *Graph) error 
 	if !ok {
 		_ = s.store.DeleteWebhookToken(ctx, graph.Workflow.ID)
 		_ = s.store.DeleteTriggerStates(ctx, graph.Workflow.ID)
-		return nil
+		return s.removeProviderWebhook(ctx, graph)
 	}
 
 	def, known := s.catalog.Action(trigger.Service, trigger.Name)
-	if known && def.Trigger == TriggerWebhook {
+	_, hasWebhookHandler := s.catalog.ActionWebhookHandler(trigger.Service, trigger.Name)
+	providerWebhook := known && def.Trigger == TriggerWebhook && hasWebhookHandler
+
+	if known && def.Trigger == TriggerWebhook && !hasWebhookHandler {
 		if _, err := s.store.EnsureWebhookToken(ctx, graph.Workflow.ID, trigger.ID); err != nil {
 			return err
 		}
@@ -847,7 +859,11 @@ func (s *Service) syncTriggerResources(ctx context.Context, graph *Graph) error 
 			return err
 		}
 	}
-	return nil
+
+	if providerWebhook {
+		return s.syncProviderWebhook(ctx, graph, trigger)
+	}
+	return s.removeProviderWebhook(ctx, graph)
 }
 
 func graphInput(graph *Graph) WorkflowInput {

@@ -7,8 +7,9 @@ import (
 )
 
 var (
-	ErrNotFound = errors.New("workflow: not found")
-	ErrDisabled = errors.New("workflow: disabled")
+	ErrNotFound         = errors.New("workflow: not found")
+	ErrDisabled         = errors.New("workflow: disabled")
+	ErrInvalidSignature = errors.New("workflow: invalid webhook signature")
 )
 
 type ValidationError struct {
@@ -17,6 +18,10 @@ type ValidationError struct {
 
 func (e *ValidationError) Error() string {
 	return "workflow: invalid: " + strings.Join(e.Problems, "; ")
+}
+
+func (e *ValidationError) Problem() string {
+	return strings.Join(e.Problems, "; ")
 }
 
 func (e *ValidationError) add(format string, args ...any) {
