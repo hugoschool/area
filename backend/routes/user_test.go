@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 
@@ -118,7 +119,10 @@ func TestUserProvidersListsOnlyCurrentUserLinks(t *testing.T) {
 	userProviderID := testUsername(t)
 	otherProviderID := testUsername(t)
 	accounts := []models.OAuthAccount{
-		{UserID: userID, Provider: "github", ProviderUserID: userProviderID},
+		{
+			UserID: userID, Provider: "github", ProviderUserID: userProviderID,
+			AccessToken: "secret-access-token", RefreshToken: "secret-refresh-token", TokenType: "bearer",
+		},
 		{UserID: otherUserID, Provider: "github", ProviderUserID: otherProviderID},
 	}
 	if err := database.DB().Create(&accounts).Error; err != nil {
@@ -128,6 +132,9 @@ func TestUserProvidersListsOnlyCurrentUserLinks(t *testing.T) {
 	w := doRequest(r, http.MethodGet, "/users/me/providers", token, nil)
 	if w.Code != http.StatusOK {
 		t.Fatalf("expected %d, got %d: %s", http.StatusOK, w.Code, w.Body.String())
+	}
+	if body := w.Body.String(); strings.Contains(body, "secret-access-token") || strings.Contains(body, "secret-refresh-token") {
+		t.Errorf("linked providers response leaks tokens: %s", body)
 	}
 
 	var res struct {

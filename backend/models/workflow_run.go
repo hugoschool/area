@@ -1,6 +1,9 @@
 package models
 
-import "time"
+import (
+	"fmt"
+	"time"
+)
 
 const (
 	RunPending   = "pending"
@@ -82,4 +85,24 @@ type WorkflowWebhookToken struct {
 
 func (WorkflowWebhookToken) TableName() string {
 	return "workflow_webhook_tokens"
+}
+
+type WorkflowGitHubWebhook struct {
+	WorkflowID int64     `gorm:"primaryKey" json:"workflow_id"`
+	NodeID     int64     `gorm:"not null" json:"node_id"`
+	Token      string    `gorm:"not null;uniqueIndex" json:"-"`
+	Secret     string    `gorm:"not null" json:"-"`
+	Repo       string    `gorm:"not null" json:"repo"`
+	HookID     int64     `gorm:"not null;column:hook_id" json:"-"`
+	CreatedAt  time.Time `json:"created_at"`
+}
+
+func (WorkflowGitHubWebhook) TableName() string {
+	return "workflow_github_webhooks"
+}
+
+// String redacts webhook credentials when a registration is formatted in logs.
+func (w WorkflowGitHubWebhook) String() string {
+	return fmt.Sprintf("WorkflowGitHubWebhook{WorkflowID:%d NodeID:%d Repo:%s HookID:%d}",
+		w.WorkflowID, w.NodeID, w.Repo, w.HookID)
 }

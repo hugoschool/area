@@ -1,6 +1,9 @@
 package models
 
-import "time"
+import (
+	"fmt"
+	"time"
+)
 
 type OAuthAccount struct {
 	ID             int64      `gorm:"primaryKey" json:"id"`
@@ -9,6 +12,7 @@ type OAuthAccount struct {
 	ProviderUserID string     `gorm:"not null;uniqueIndex:idx_oauth_accounts_provider_user" json:"provider_user_id"`
 	AccessToken    string     `gorm:"not null;default:''" json:"-"`
 	RefreshToken   string     `gorm:"not null;default:''" json:"-"`
+	TokenType      string     `gorm:"not null;default:''" json:"-"`
 	TokenExpiry    *time.Time `json:"-"`
 	CreatedAt      time.Time  `json:"-"`
 	User           User       `gorm:"constraint:OnDelete:CASCADE" json:"-"`
@@ -16,4 +20,10 @@ type OAuthAccount struct {
 
 func (OAuthAccount) TableName() string {
 	return "oauth_accounts"
+}
+
+// String redacts provider credentials when an account is formatted in logs.
+func (a OAuthAccount) String() string {
+	return fmt.Sprintf("OAuthAccount{ID:%d UserID:%d Provider:%s ProviderUserID:%s}",
+		a.ID, a.UserID, a.Provider, a.ProviderUserID)
 }

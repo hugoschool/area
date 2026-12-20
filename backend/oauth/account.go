@@ -25,7 +25,7 @@ var (
 )
 
 // LinkAccount links a provider identity to an existing local user and stores
-// the provider token. It never creates a user.
+// the exchanged OAuth token when one is provided. It never creates a user.
 func LinkAccount(ctx context.Context, userID int64, providerID string, profile Profile, token *oauth2.Token) error {
 	if profile.ID == "" {
 		return ErrInvalidProfile
@@ -36,10 +36,10 @@ func LinkAccount(ctx context.Context, userID int64, providerID string, profile P
 	account, err := findAccount(db, providerID, profile.ID)
 	switch {
 	case err == nil:
-		if account.UserID == userID {
-			return SaveToken(ctx, account.ID, token)
+		if account.UserID != userID {
+			return ErrAccountLinked
 		}
-		return ErrAccountLinked
+		return SaveToken(ctx, account.ID, token)
 	case !errors.Is(err, gorm.ErrRecordNotFound):
 		return fmt.Errorf("oauth: looking up linked account: %w", err)
 	}
@@ -57,14 +57,13 @@ func LinkAccount(ctx context.Context, userID int64, providerID string, profile P
 		return fmt.Errorf("oauth: looking up linked provider: %w", err)
 	}
 
-	err = db.Create(&models.OAuthAccount{
+	newAccount := models.OAuthAccount{
 		UserID:         userID,
 		Provider:       providerID,
 		ProviderUserID: profile.ID,
-		AccessToken:    token.AccessToken,
-		RefreshToken:   token.RefreshToken,
-		TokenExpiry:    tokenExpiry(token),
-	}).Error
+	}
+	applyToken(&newAccount, token)
+	err = db.Create(&newAccount).Error
 	if err == nil {
 		return nil
 	}
@@ -74,10 +73,10 @@ func LinkAccount(ctx context.Context, userID int64, providerID string, profile P
 	// this safe.
 	account, findErr := findAccount(db, providerID, profile.ID)
 	if findErr == nil {
-		if account.UserID == userID {
-			return SaveToken(ctx, account.ID, token)
+		if account.UserID != userID {
+			return ErrAccountLinked
 		}
-		return ErrAccountLinked
+		return SaveToken(ctx, account.ID, token)
 	}
 	existing, providerErr := findAccountForProvider(db, userID, providerID)
 	if providerErr == nil {
@@ -93,10 +92,16 @@ func LinkAccount(ctx context.Context, userID int64, providerID string, profile P
 // SaveToken stores the provider token of an account. An empty refresh token
 // keeps the stored one: Google only sends it on the first consent.
 func SaveToken(ctx context.Context, accountID int64, token *oauth2.Token) error {
+	if token == nil {
+		return nil
+	}
 	// A map, not a struct: GORM skips zero struct fields, so a nil expiry would not be cleared.
 	updates := map[string]any{
 		"access_token": token.AccessToken,
 		"token_expiry": tokenExpiry(token),
+	}
+	if token.TokenType != "" {
+		updates["token_type"] = token.TokenType
 	}
 	if token.RefreshToken != "" {
 		updates["refresh_token"] = token.RefreshToken
@@ -113,11 +118,21 @@ func SaveToken(ctx context.Context, accountID int64, token *oauth2.Token) error 
 }
 
 func tokenExpiry(token *oauth2.Token) *time.Time {
-	if token.Expiry.IsZero() {
+	if token == nil || token.Expiry.IsZero() {
 		return nil
 	}
-	expiry := token.Expiry
+	expiry := token.Expiry.UTC()
 	return &expiry
+}
+
+func applyToken(account *models.OAuthAccount, token *oauth2.Token) {
+	if token == nil {
+		return
+	}
+	account.AccessToken = token.AccessToken
+	account.RefreshToken = token.RefreshToken
+	account.TokenType = token.TokenType
+	account.TokenExpiry = tokenExpiry(token)
 }
 
 func findAccount(db *gorm.DB, providerID, providerUserID string) (models.OAuthAccount, error) {
