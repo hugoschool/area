@@ -2,9 +2,9 @@
 
 The `k8s/` directory contains the Kubernetes manifests for a local deployment:
 
-- a `postgres` StatefulSet with a persistent volume,
-- a `backend` Deployment,
-- a `frontend` Deployment,
+- a `postgres` StatefulSet with a persistent volume (single replica),
+- two-replica `backend` and `frontend` Deployments,
+- PodDisruptionBudgets for the backend and frontend,
 - a single `area` Ingress exposing the web client and the API,
 - an `area-config` ConfigMap, a `frontend-config` ConfigMap, and an `area-secrets` Secret.
 
@@ -26,7 +26,8 @@ Non-secret settings live in `k8s/configmap.yaml`:
 - `FRONTEND_URL=http://area.local`
 - `CORS_ALLOWED_ORIGINS=http://area.local`
 - the PostgreSQL user and database names,
-- the optional OAuth client IDs.
+- the optional OAuth client IDs,
+- the per-process PostgreSQL pool limit (`DB_MAX_OPEN_CONNS`, default `20`).
 
 Secrets are never committed. Create the local secret file and fill in the values:
 
@@ -81,7 +82,11 @@ Check the cluster objects and pods:
 
 ```sh
 kubectl -n area get pods,services,ingress,configmap,secret
+kubectl -n area get endpoints backend frontend
 ```
+
+Both Services should list multiple pod IPs, and requests are distributed across
+ready replicas by the Services.
 
 Check the entry points:
 
@@ -99,6 +104,37 @@ curl -I http://area.local/
 Then open [http://area.local](http://area.local) in a browser and register an
 account to confirm that the web client reaches the API and the database through
 the cluster services.
+
+## Replicas and background work
+
+The backend and frontend Deployments run two replicas by default. Scale them by
+editing `replicas` in `k8s/backend.yaml` or `k8s/frontend.yaml`, or temporarily
+with:
+
+```sh
+kubectl -n area scale deployment/backend --replicas=3
+```
+
+Keep PostgreSQL at one replica: the StatefulSet uses a `ReadWriteOnce` volume
+and has no replication configured.
+
+The HTTP API is stateless: tokens and OAuth state cookies are signed with the
+shared `JWT_SECRET`, and all data lives in PostgreSQL. Background workflow work
+is coordinated through the database:
+
+- each run is atomically claimed by one worker and holds a lease renewed while
+  it executes; expired leases are failed after about 30 seconds,
+- timer scheduling and event purging run only on the replica holding a
+  PostgreSQL advisory lock, with another replica taking over if it stops,
+- workflow edits and runs are serialized across replicas with advisory locks.
+
+Total PostgreSQL connections are roughly `replicas × DB_MAX_OPEN_CONNS` (plus
+migration connections), so keep the product below PostgreSQL's
+`max_connections`.
+
+When upgrading from a single-replica backend without leases, stop workflow
+activity or scale `deployment/backend` to zero once before applying the new
+manifests, then scale it back up. Old pods do not renew leases.
 
 ## Update or redeploy
 
