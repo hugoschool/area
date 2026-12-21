@@ -62,6 +62,29 @@ The server listens on the port defined by the `PORT` environment variable, `8080
 
 The OpenAPI specification is served by Swagger UI at `/docs`.
 
+#### Tests
+
+Backend tests need the PostgreSQL database started above. From the `backend/`
+directory, run them with `TEST_DATABASE_URL` matching the credentials from your
+`.env`:
+
+```sh
+TEST_DATABASE_URL="postgres://user:password@localhost:5432/db?sslmode=disable" go test ./...
+```
+
+To generate a coverage report locally, use the same flags as CI:
+
+```sh
+TEST_DATABASE_URL="postgres://user:password@localhost:5432/db?sslmode=disable" \
+  go test -covermode=atomic -coverprofile=coverage.out \
+  -coverpkg=./connectors/...,./database/...,./models/...,./oauth/...,./providers/...,./routes/...,./workflow/... \
+  ./...
+go tool cover -func=coverage.out
+go tool cover -html=coverage.out -o coverage.html
+```
+
+The CI test job publishes the summary in the GitHub Actions job summary.
+
 ### Frontend
 
 From the `frontend/` directory:
