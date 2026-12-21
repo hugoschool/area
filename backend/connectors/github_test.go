@@ -78,8 +78,11 @@ func TestRegisterGitHubCapabilities(t *testing.T) {
 			t.Errorf("action %q has no webhook handler", name)
 		}
 	}
-	if _, ok := catalog.WebhookProvisioner("github"); !ok {
-		t.Error("github webhook provisioner is missing")
+	if _, ok := catalog.ProviderWebhookLifecycle("github"); !ok {
+		t.Error("github webhook lifecycle is missing")
+	}
+	if _, ok := catalog.ProviderWebhookReceiver("github"); !ok {
+		t.Error("github provider webhook receiver is missing")
 	}
 
 	reactions := map[string][]string{
@@ -469,7 +472,7 @@ func TestGitHubPushWebhook(t *testing.T) {
 	}
 }
 
-func TestGitHubWebhookProvisioner(t *testing.T) {
+func TestGitHubWebhookLifecycle(t *testing.T) {
 	var calls []string
 	setupGitHubServer(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		calls = append(calls, r.Method+" "+r.URL.Path)
@@ -490,7 +493,7 @@ func TestGitHubWebhookProvisioner(t *testing.T) {
 				t.Errorf("unexpected events: %+v", body["events"])
 			}
 			config, _ := body["config"].(map[string]any)
-			if config["url"] != "https://example.com/github/webhooks/token" ||
+			if config["url"] != "https://example.com/providers/github/webhooks/token" ||
 				config["content_type"] != "json" ||
 				config["secret"] != "hook-secret" ||
 				config["insecure_ssl"] != "0" {
@@ -521,38 +524,39 @@ func TestGitHubWebhookProvisioner(t *testing.T) {
 		}
 	}))
 
-	provisioner := githubWebhookProvisioner{}
-	hookID, err := provisioner.CreateWebhook(context.Background(), workflow.WebhookProvisionRequest{
+	lifecycle := githubProviderWebhookLifecycle{}
+	metadata, err := lifecycle.SyncWebhook(context.Background(), workflow.ProviderWebhookSyncRequest{
 		AccountToken:  "hook-token",
 		PublicBaseURL: "https://example.com",
-		Repo:          "octo/hello",
-		Trigger:       "new_issue",
-		URL:           "https://example.com/github/webhooks/token",
+		TriggerName:   "new_issue",
+		Params:        map[string]any{"repo": "octo/hello"},
+		URL:           "https://example.com/providers/github/webhooks/token",
 		Secret:        "hook-secret",
-		Active:        true,
+		Enabled:       true,
 	})
 	if err != nil {
 		t.Fatalf("create webhook: %v", err)
 	}
-	if hookID != 123 {
-		t.Fatalf("hook id = %d, want 123", hookID)
+	hookID, _ := valueInt64(metadata["hook_id"])
+	if metadata["repo"] != "octo/hello" || hookID != 123 {
+		t.Fatalf("unexpected webhook metadata: %+v", metadata)
 	}
-	if err := provisioner.UpdateWebhook(context.Background(), workflow.WebhookProvisionRequest{
-		AccountToken:  "hook-token",
-		PublicBaseURL: "https://example.com",
-		Repo:          "octo/hello",
-		Trigger:       "new_pr",
-		URL:           "https://example.com/github/webhooks/token",
-		Secret:        "hook-secret",
-		HookID:        123,
-		Active:        false,
-	}); err != nil {
+	metadata, err = lifecycle.SyncWebhook(context.Background(), workflow.ProviderWebhookSyncRequest{
+		AccountToken:     "hook-token",
+		PublicBaseURL:    "https://example.com",
+		TriggerName:      "new_pr",
+		Params:           map[string]any{"repo": "octo/hello"},
+		URL:              "https://example.com/providers/github/webhooks/token",
+		Secret:           "hook-secret",
+		Enabled:          false,
+		ExistingMetadata: metadata,
+	})
+	if err != nil {
 		t.Fatalf("update webhook: %v", err)
 	}
-	if err := provisioner.DeleteWebhook(context.Background(), workflow.WebhookProvisionRequest{
+	if err := lifecycle.DeleteWebhook(context.Background(), workflow.ProviderWebhookRemoveRequest{
 		AccountToken: "hook-token",
-		Repo:         "octo/hello",
-		HookID:       123,
+		Metadata:     metadata,
 	}); err != nil {
 		t.Fatalf("delete webhook: %v", err)
 	}
@@ -565,8 +569,9 @@ func TestGitHubWebhookProvisioner(t *testing.T) {
 			w.WriteHeader(http.StatusNotFound)
 			_, _ = fmt.Fprint(w, `{"message":"Not Found"}`)
 		}))
-		if err := provisioner.DeleteWebhook(context.Background(), workflow.WebhookProvisionRequest{
-			AccountToken: "hook-token", Repo: "octo/hello", HookID: 999,
+		if err := lifecycle.DeleteWebhook(context.Background(), workflow.ProviderWebhookRemoveRequest{
+			AccountToken: "hook-token",
+			Metadata:     encodeGitHubWebhookMetadata("octo/hello", 999),
 		}); err != nil {
 			t.Fatalf("missing hook should be ignored: %v", err)
 		}
@@ -578,9 +583,9 @@ func TestGitHubWebhookProvisioner(t *testing.T) {
 			w.WriteHeader(http.StatusForbidden)
 			_, _ = fmt.Fprint(w, `{"message":"API rate limit exceeded"}`)
 		}))
-		_, err := provisioner.CreateWebhook(context.Background(), workflow.WebhookProvisionRequest{
-			AccountToken: "hook-token", Repo: "octo/hello", Trigger: "new_issue",
-			URL: "https://example.com/github/webhooks/token", Secret: "secret", Active: true,
+		_, err := lifecycle.SyncWebhook(context.Background(), workflow.ProviderWebhookSyncRequest{
+			AccountToken: "hook-token", TriggerName: "new_issue", Params: map[string]any{"repo": "octo/hello"},
+			URL: "https://example.com/providers/github/webhooks/token", Secret: "secret", Enabled: true,
 		})
 		if err == nil || !strings.Contains(err.Error(), "rate limited") {
 			t.Fatalf("expected rate limit error, got %v", err)

@@ -72,7 +72,7 @@ func RegisterRoutes(router gin.IRouter, options ...Option) {
 	router.GET("/workflows/:id/runs", AuthMiddleware(), ListRunsHandler(settings.workflows))
 	router.GET("/workflows/:id/runs/:runId", AuthMiddleware(), GetRunHandler(settings.workflows))
 	router.POST("/webhooks/:token", WebhookHandler(settings.workflows))
-	router.POST("/github/webhooks/:token", GitHubWebhookHandler(settings.workflows))
+	router.POST("/providers/:provider/webhooks/:token", ProviderWebhookHandler(settings.workflows))
 }
 
 func RegisterDocs(router gin.IRouter) {

@@ -10,6 +10,7 @@ var (
 	ErrNotFound         = errors.New("workflow: not found")
 	ErrDisabled         = errors.New("workflow: disabled")
 	ErrInvalidSignature = errors.New("workflow: invalid webhook signature")
+	ErrInvalidPayload   = errors.New("workflow: invalid webhook payload")
 )
 
 type ValidationError struct {
@@ -30,4 +31,8 @@ func (e *ValidationError) add(format string, args ...any) {
 
 func invalid(format string, args ...any) *ValidationError {
 	return &ValidationError{Problems: []string{fmt.Sprintf(format, args...)}}
+}
+
+func ValidationErrorf(format string, args ...any) error {
+	return invalid(format, args...)
 }

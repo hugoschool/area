@@ -61,24 +61,26 @@ type ConditionDefinition struct {
 }
 
 type Catalog struct {
-	actions             map[string]ActionDefinition
-	conditions          map[string]ConditionDefinition
-	reactions           map[string]ReactionDefinition
-	actionWebhooks      map[string]WebhookHandler
-	webhookProvisioners map[string]WebhookProvisioner
-	conditionFns        map[string]ConditionHandler
-	reactionFns         map[string]ReactionHandler
+	actions           map[string]ActionDefinition
+	conditions        map[string]ConditionDefinition
+	reactions         map[string]ReactionDefinition
+	actionWebhooks    map[string]WebhookHandler
+	webhookLifecycles map[string]ProviderWebhookLifecycle
+	webhookReceivers  map[string]ProviderWebhookReceiver
+	conditionFns      map[string]ConditionHandler
+	reactionFns       map[string]ReactionHandler
 }
 
 func NewCatalog() *Catalog {
 	return &Catalog{
-		actions:             make(map[string]ActionDefinition),
-		conditions:          make(map[string]ConditionDefinition),
-		reactions:           make(map[string]ReactionDefinition),
-		actionWebhooks:      make(map[string]WebhookHandler),
-		webhookProvisioners: make(map[string]WebhookProvisioner),
-		conditionFns:        make(map[string]ConditionHandler),
-		reactionFns:         make(map[string]ReactionHandler),
+		actions:           make(map[string]ActionDefinition),
+		conditions:        make(map[string]ConditionDefinition),
+		reactions:         make(map[string]ReactionDefinition),
+		actionWebhooks:    make(map[string]WebhookHandler),
+		webhookLifecycles: make(map[string]ProviderWebhookLifecycle),
+		webhookReceivers:  make(map[string]ProviderWebhookReceiver),
+		conditionFns:      make(map[string]ConditionHandler),
+		reactionFns:       make(map[string]ReactionHandler),
 	}
 }
 
@@ -193,23 +195,42 @@ func (c *Catalog) ActionWebhookHandler(service, name string) (WebhookHandler, bo
 	return handler, ok
 }
 
-func (c *Catalog) RegisterWebhookProvisioner(service string, provisioner WebhookProvisioner) error {
+func (c *Catalog) RegisterProviderWebhookLifecycle(service string, lifecycle ProviderWebhookLifecycle) error {
 	if service == "" {
-		return invalid("webhook provisioner has an empty service")
+		return invalid("webhook lifecycle has an empty service")
 	}
-	if provisioner == nil {
-		return invalid("webhook provisioner %q has no implementation", service)
+	if lifecycle == nil {
+		return invalid("webhook lifecycle %q has no implementation", service)
 	}
-	if _, exists := c.webhookProvisioners[service]; exists {
-		return invalid("webhook provisioner %q is already registered", service)
+	if _, exists := c.webhookLifecycles[service]; exists {
+		return invalid("webhook lifecycle %q is already registered", service)
 	}
-	c.webhookProvisioners[service] = provisioner
+	c.webhookLifecycles[service] = lifecycle
 	return nil
 }
 
-func (c *Catalog) WebhookProvisioner(service string) (WebhookProvisioner, bool) {
-	provisioner, ok := c.webhookProvisioners[service]
-	return provisioner, ok
+func (c *Catalog) ProviderWebhookLifecycle(service string) (ProviderWebhookLifecycle, bool) {
+	lifecycle, ok := c.webhookLifecycles[service]
+	return lifecycle, ok
+}
+
+func (c *Catalog) RegisterProviderWebhookReceiver(service string, receiver ProviderWebhookReceiver) error {
+	if service == "" {
+		return invalid("webhook receiver has an empty service")
+	}
+	if receiver == nil {
+		return invalid("webhook receiver %q has no implementation", service)
+	}
+	if _, exists := c.webhookReceivers[service]; exists {
+		return invalid("webhook receiver %q is already registered", service)
+	}
+	c.webhookReceivers[service] = receiver
+	return nil
+}
+
+func (c *Catalog) ProviderWebhookReceiver(service string) (ProviderWebhookReceiver, bool) {
+	receiver, ok := c.webhookReceivers[service]
+	return receiver, ok
 }
 
 func (c *Catalog) Actions() []ActionDefinition {

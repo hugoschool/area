@@ -346,8 +346,8 @@ func (s *Store) WorkflowByToken(ctx context.Context, token string) (*Graph, *mod
 	return graph, &record, nil
 }
 
-func (s *Store) GitHubWebhook(ctx context.Context, workflowID int64) (*models.WorkflowGitHubWebhook, error) {
-	var record models.WorkflowGitHubWebhook
+func (s *Store) ProviderWebhook(ctx context.Context, workflowID int64) (*models.WorkflowProviderWebhook, error) {
+	var record models.WorkflowProviderWebhook
 	if err := s.db.WithContext(ctx).Where("workflow_id = ?", workflowID).First(&record).Error; err != nil {
 		if errors.Is(err, gorm.ErrRecordNotFound) {
 			return nil, ErrNotFound
@@ -357,9 +357,11 @@ func (s *Store) GitHubWebhook(ctx context.Context, workflowID int64) (*models.Wo
 	return &record, nil
 }
 
-func (s *Store) GitHubWebhookByToken(ctx context.Context, token string) (*models.WorkflowGitHubWebhook, error) {
-	var record models.WorkflowGitHubWebhook
-	if err := s.db.WithContext(ctx).Where("token = ?", token).First(&record).Error; err != nil {
+func (s *Store) ProviderWebhookByToken(ctx context.Context, provider, token string) (*models.WorkflowProviderWebhook, error) {
+	var record models.WorkflowProviderWebhook
+	if err := s.db.WithContext(ctx).
+		Where("provider = ? AND token = ?", provider, token).
+		First(&record).Error; err != nil {
 		if errors.Is(err, gorm.ErrRecordNotFound) {
 			return nil, ErrNotFound
 		}
@@ -368,28 +370,31 @@ func (s *Store) GitHubWebhookByToken(ctx context.Context, token string) (*models
 	return &record, nil
 }
 
-func (s *Store) GitHubWebhooksForUser(ctx context.Context, userID int64) ([]models.WorkflowGitHubWebhook, error) {
-	var records []models.WorkflowGitHubWebhook
+func (s *Store) ProviderWebhooksForUser(ctx context.Context, userID int64, provider string) ([]models.WorkflowProviderWebhook, error) {
+	var records []models.WorkflowProviderWebhook
 	err := s.db.WithContext(ctx).
-		Table("workflow_github_webhooks AS gh").
-		Select("gh.*").
-		Joins("JOIN workflows AS w ON w.id = gh.workflow_id").
-		Where("w.user_id = ?", userID).
+		Table("workflow_provider_webhooks AS pw").
+		Select("pw.*").
+		Joins("JOIN workflows AS w ON w.id = pw.workflow_id").
+		Where("w.user_id = ? AND pw.provider = ?", userID, provider).
 		Find(&records).Error
 	return records, err
 }
 
-func (s *Store) SaveGitHubWebhook(ctx context.Context, record *models.WorkflowGitHubWebhook) error {
+func (s *Store) SaveProviderWebhook(ctx context.Context, record *models.WorkflowProviderWebhook) error {
 	if record.CreatedAt.IsZero() {
 		record.CreatedAt = s.now()
+	}
+	if record.Metadata == nil {
+		record.Metadata = map[string]any{}
 	}
 	return s.db.WithContext(ctx).Save(record).Error
 }
 
-func (s *Store) DeleteGitHubWebhook(ctx context.Context, workflowID int64) error {
+func (s *Store) DeleteProviderWebhook(ctx context.Context, workflowID int64) error {
 	return s.db.WithContext(ctx).
 		Where("workflow_id = ?", workflowID).
-		Delete(&models.WorkflowGitHubWebhook{}).Error
+		Delete(&models.WorkflowProviderWebhook{}).Error
 }
 
 func (s *Store) ReplaceTriggerStates(ctx context.Context, workflowID, nodeID int64, nextRun time.Time) error {

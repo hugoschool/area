@@ -140,11 +140,12 @@ Webhook semantics:
   catalogue. No polling or cursor state is used.
 - When an enabled GitHub workflow is created or saved, the backend creates a
   repository webhook through the linked GitHub account and stores its token,
-  HMAC secret, repository and hook id in `workflow_github_webhooks`. Disabling a
+  HMAC secret, repository and hook id in `workflow_provider_webhooks`. Disabling a
   workflow deactivates the hook, enabling reactivates it, and changing the
   repository or deleting the workflow removes the old hook.
-- GitHub delivers events to `POST /github/webhooks/:token`. The raw request body
-  is verified with `X-Hub-Signature-256` using HMAC-SHA256 before parsing;
+- GitHub delivers events through the shared provider webhook endpoint at
+  `POST /providers/github/webhooks/:token`. The raw request body is verified
+  with `X-Hub-Signature-256` using HMAC-SHA256 before parsing;
   malformed payloads are rejected, and ignored events or duplicate deliveries are
   acknowledged without creating runs.
 - Supported events and payloads:
@@ -264,7 +265,13 @@ The engine must not treat one occurrence as a new event indefinitely.
 | `GET` | `/workflows/:id/runs` | bearer | Run history |
 | `GET` | `/workflows/:id/runs/:runId` | bearer | One run and its steps |
 | `POST` | `/webhooks/:token` | none | Public generic webhook trigger |
-| `POST` | `/github/webhooks/:token` | HMAC signature | GitHub repository webhook trigger |
+| `POST` | `/providers/:provider/webhooks/:token` | Provider-specific | Shared provider webhook ingress |
+
+`POST /providers/:provider/webhooks/:token` is the shared public ingress for
+provider-managed webhooks. The `:provider` segment selects the provider
+integration and its webhook token. Each provider defines its own registration
+lifecycle, authentication and signature verification, payload format, supported
+events and error responses.
 
 All workflow routes check ownership and return `404` for another user's
 workflow.
@@ -468,9 +475,11 @@ Important rules:
   is injected through `workflow.Options.FeedFetcher` from
   `routes.NewWorkflowService` so `workflow` does not import `connectors`.
 - Provider-specific webhook actions register an `ActionWebhookHandler` with
-  `Catalog.RegisterActionWebhookHandler` to normalize deliveries, and a
-  `WebhookProvisioner` with `Catalog.RegisterWebhookProvisioner` to manage the
-  external webhook lifecycle.
+  `Catalog.RegisterActionWebhookHandler` to normalize deliveries, a
+  `ProviderWebhookReceiver` with `Catalog.RegisterProviderWebhookReceiver` to
+  verify and decode raw provider deliveries, and a `ProviderWebhookLifecycle`
+  with `Catalog.RegisterProviderWebhookLifecycle` to manage external webhook
+  registration and metadata.
 - `Publishes` is the contract used by reference validation. Declare every key
   later nodes are allowed to read.
 - `RequiresAccount` makes workflow creation require a linked account for that
@@ -545,10 +554,13 @@ Because the action uses `TriggerWebhook`, the workflow response includes a
 `webhook_url`. Posting to it starts the workflow, and the reaction receives the
 rendered message.
 
-If the service needs a provider-specific webhook receiver, for example to verify
-a provider signature, add a dedicated route that authenticates the delivery and
-calls `Service.TriggerWebhook` or `Service.Trigger`. The generic
-`/webhooks/:token` receiver does not verify provider-specific signatures.
+The shared `POST /providers/:provider/webhooks/:token` ingress resolves the
+`ProviderWebhookReceiver` registered for that provider. The receiver verifies
+the delivery according to the provider protocol, decodes its event and payload,
+and may return a protocol-specific acknowledgement. The workflow service then
+runs the provider's action handler and triggers matching workflows. The generic
+`/webhooks/:token` receiver is unauthenticated and does not verify
+provider-specific signatures.
 
 ### 5. Test the connector
 

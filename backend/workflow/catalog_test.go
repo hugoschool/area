@@ -9,7 +9,7 @@ import (
 	"github.com/hugoschool/area/backend/workflow"
 )
 
-func TestRegisterWebhookActionHandlerAndProvisioner(t *testing.T) {
+func TestRegisterWebhookActionHandlerAndLifecycle(t *testing.T) {
 	catalog := workflow.NewCatalog()
 	if err := catalog.RegisterAction(workflow.ActionDefinition{
 		Service:     "test",
@@ -56,33 +56,59 @@ func TestRegisterWebhookActionHandlerAndProvisioner(t *testing.T) {
 		t.Fatal("nil webhook handlers should be rejected")
 	}
 
-	provisioner := &stubWebhookProvisioner{}
-	if err := catalog.RegisterWebhookProvisioner("test", provisioner); err != nil {
-		t.Fatalf("register provisioner: %v", err)
+	lifecycle := stubProviderWebhookLifecycle{}
+	if err := catalog.RegisterProviderWebhookLifecycle("test", lifecycle); err != nil {
+		t.Fatalf("register lifecycle: %v", err)
 	}
-	if _, ok := catalog.WebhookProvisioner("test"); !ok {
-		t.Fatal("provisioner is missing after registration")
+	if _, ok := catalog.ProviderWebhookLifecycle("test"); !ok {
+		t.Fatal("lifecycle is missing after registration")
 	}
-	if err := catalog.RegisterWebhookProvisioner("test", provisioner); err == nil {
-		t.Fatal("duplicate provisioner registration should fail")
+	if err := catalog.RegisterProviderWebhookLifecycle("test", lifecycle); err == nil {
+		t.Fatal("duplicate lifecycle registration should fail")
 	}
-	if err := catalog.RegisterWebhookProvisioner("test", nil); err == nil {
-		t.Fatal("nil provisioners should be rejected")
+	if err := catalog.RegisterProviderWebhookLifecycle("", lifecycle); err == nil {
+		t.Fatal("lifecycles with an empty service should be rejected")
+	}
+	if err := catalog.RegisterProviderWebhookLifecycle("other", nil); err == nil {
+		t.Fatal("nil lifecycles should be rejected")
+	}
+
+	receiver := stubProviderWebhookReceiver{}
+	if err := catalog.RegisterProviderWebhookReceiver("test", receiver); err != nil {
+		t.Fatalf("register receiver: %v", err)
+	}
+	if _, ok := catalog.ProviderWebhookReceiver("test"); !ok {
+		t.Fatal("receiver is missing after registration")
+	}
+	if err := catalog.RegisterProviderWebhookReceiver("test", receiver); err == nil {
+		t.Fatal("duplicate receiver registration should fail")
+	}
+	if err := catalog.RegisterProviderWebhookReceiver("", receiver); err == nil {
+		t.Fatal("receivers with an empty service should be rejected")
+	}
+	if err := catalog.RegisterProviderWebhookReceiver("other", nil); err == nil {
+		t.Fatal("nil receivers should be rejected")
 	}
 }
 
-type stubWebhookProvisioner struct{}
+type stubProviderWebhookLifecycle struct{}
 
-func (stubWebhookProvisioner) CreateWebhook(context.Context, workflow.WebhookProvisionRequest) (int64, error) {
-	return 1, nil
+func (stubProviderWebhookLifecycle) SyncWebhook(context.Context, workflow.ProviderWebhookSyncRequest) (map[string]any, error) {
+	return map[string]any{}, nil
 }
 
-func (stubWebhookProvisioner) UpdateWebhook(context.Context, workflow.WebhookProvisionRequest) error {
+func (stubProviderWebhookLifecycle) DeleteWebhook(context.Context, workflow.ProviderWebhookRemoveRequest) error {
 	return nil
 }
 
-func (stubWebhookProvisioner) DeleteWebhook(context.Context, workflow.WebhookProvisionRequest) error {
-	return nil
+type stubProviderWebhookReceiver struct{}
+
+func (stubProviderWebhookReceiver) MaxBodyBytes() int64 {
+	return 1024
+}
+
+func (stubProviderWebhookReceiver) Receive(context.Context, workflow.ProviderWebhookDelivery, workflow.ProviderWebhookRegistration) (workflow.ProviderWebhookResult, error) {
+	return workflow.ProviderWebhookResult{}, nil
 }
 
 func TestDefinitionsAlwaysExposeRequiresAccount(t *testing.T) {

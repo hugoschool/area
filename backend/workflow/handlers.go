@@ -48,23 +48,6 @@ type WebhookHandler interface {
 	Handle(ctx context.Context, request WebhookRequest) ([]WebhookEvent, error)
 }
 
-type WebhookProvisionRequest struct {
-	AccountToken  string
-	PublicBaseURL string
-	Repo          string
-	Trigger       string
-	URL           string
-	Secret        string
-	HookID        int64
-	Active        bool
-}
-
-type WebhookProvisioner interface {
-	CreateWebhook(ctx context.Context, request WebhookProvisionRequest) (int64, error)
-	UpdateWebhook(ctx context.Context, request WebhookProvisionRequest) error
-	DeleteWebhook(ctx context.Context, request WebhookProvisionRequest) error
-}
-
 type ConditionHandler interface {
 	Evaluate(ctx context.Context, node NodeContext) (bool, error)
 }

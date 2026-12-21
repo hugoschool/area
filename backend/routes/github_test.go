@@ -1,7 +1,6 @@
 package routes_test
 
 import (
-	"bytes"
 	"context"
 	"crypto/hmac"
 	"crypto/sha256"
@@ -39,13 +38,6 @@ func createGitHubAccount(t *testing.T, userID int64, accessToken string) models.
 	return account
 }
 
-func cleanupWorkflow(t *testing.T, workflowID int64) {
-	t.Helper()
-	t.Cleanup(func() {
-		database.DB().Where("id = ?", workflowID).Delete(&models.Workflow{})
-	})
-}
-
 func githubWorkflowInput(triggerName, repo string, enabled bool) workflow.WorkflowInput {
 	params := map[string]any{"repo": repo}
 	if triggerName == "push" {
@@ -74,13 +66,29 @@ func signGitHubWebhook(secret string, payload map[string]any) ([]byte, string) {
 }
 
 func doGitHubWebhook(router http.Handler, token, event, signature string, body []byte) *httptest.ResponseRecorder {
-	request := httptest.NewRequest(http.MethodPost, "/github/webhooks/"+token, bytes.NewReader(body))
-	request.Header.Set("Content-Type", "application/json")
-	request.Header.Set("X-GitHub-Event", event)
-	request.Header.Set("X-Hub-Signature-256", signature)
-	w := httptest.NewRecorder()
-	router.ServeHTTP(w, request)
-	return w
+	return doProviderWebhook(router, "github", token, map[string]string{
+		"Content-Type":        "application/json",
+		"X-GitHub-Event":      event,
+		"X-Hub-Signature-256": signature,
+	}, body)
+}
+
+func webhookRegistrationRepo(registration models.WorkflowProviderWebhook) string {
+	repo, _ := registration.Metadata["repo"].(string)
+	return repo
+}
+
+func webhookRegistrationHookID(registration models.WorkflowProviderWebhook) int64 {
+	switch value := registration.Metadata["hook_id"].(type) {
+	case float64:
+		return int64(value)
+	case int64:
+		return value
+	case int:
+		return int64(value)
+	default:
+		return 0
+	}
 }
 
 func issueOpenedPayload(repo string, id int64) map[string]any {
@@ -297,11 +305,12 @@ func TestGitHubWebhookTriggersWorkflowAndVerifiesSignature(t *testing.T) {
 	})
 	cleanupWorkflow(t, view.ID)
 
-	var registration models.WorkflowGitHubWebhook
+	var registration models.WorkflowProviderWebhook
 	if err := database.DB().Where("workflow_id = ?", view.ID).First(&registration).Error; err != nil {
 		t.Fatalf("loading GitHub webhook registration: %v", err)
 	}
-	if registration.Token == "" || registration.Secret == "" || registration.Repo != "octo/hello" || registration.HookID != 321 {
+	if registration.Token == "" || registration.Secret == "" || registration.Provider != "github" ||
+		webhookRegistrationRepo(registration) != "octo/hello" || webhookRegistrationHookID(registration) != 321 {
 		t.Fatalf("unexpected registration: %+v", registration)
 	}
 	if strings.Contains(fmt.Sprint(registration), registration.Secret) || strings.Contains(fmt.Sprint(registration), registration.Token) {
@@ -344,6 +353,13 @@ func TestGitHubWebhookTriggersWorkflowAndVerifiesSignature(t *testing.T) {
 	w = doGitHubWebhook(router, "missing-token", "issues", signature, body)
 	if w.Code != http.StatusNotFound {
 		t.Fatalf("unknown token: expected %d, got %d", http.StatusNotFound, w.Code)
+	}
+	w = doProviderWebhook(router, "gitlab", registration.Token, map[string]string{
+		"X-GitHub-Event":      "issues",
+		"X-Hub-Signature-256": signature,
+	}, body)
+	if w.Code != http.StatusNotFound {
+		t.Fatalf("unsupported provider: expected %d, got %d", http.StatusNotFound, w.Code)
 	}
 	w = doGitHubWebhook(router, registration.Token, "issues", signature, body)
 	if w.Code != http.StatusNoContent {
@@ -397,7 +413,7 @@ func TestGitHubWebhookLifecycleManagesRepositoryHooks(t *testing.T) {
 			}
 			config, _ := body["config"].(map[string]any)
 			url, _ := config["url"].(string)
-			if !strings.HasPrefix(url, "https://example.com/github/webhooks/") {
+			if !strings.HasPrefix(url, "https://example.com/providers/github/webhooks/") {
 				t.Errorf("unexpected hook URL: %q", url)
 			}
 			if config["content_type"] != "json" || config["secret"] == "" || config["insecure_ssl"] != "0" {
@@ -429,11 +445,11 @@ func TestGitHubWebhookLifecycleManagesRepositoryHooks(t *testing.T) {
 	t.Cleanup(func() {
 		database.DB().Where("id = ?", view.ID).Delete(&models.Workflow{})
 	})
-	var registration models.WorkflowGitHubWebhook
+	var registration models.WorkflowProviderWebhook
 	if err := database.DB().Where("workflow_id = ?", view.ID).First(&registration).Error; err != nil {
 		t.Fatalf("loading registration: %v", err)
 	}
-	if registration.HookID != 501 || registration.Repo != "octo/hello" {
+	if registration.Provider != "github" || webhookRegistrationHookID(registration) != 501 || webhookRegistrationRepo(registration) != "octo/hello" {
 		t.Fatalf("unexpected registration after create: %+v", registration)
 	}
 
@@ -451,7 +467,7 @@ func TestGitHubWebhookLifecycleManagesRepositoryHooks(t *testing.T) {
 	if err := database.DB().Where("workflow_id = ?", view.ID).First(&registration).Error; err != nil {
 		t.Fatalf("reloading registration: %v", err)
 	}
-	if registration.HookID != 502 || registration.Repo != "octo/other" {
+	if webhookRegistrationHookID(registration) != 502 || webhookRegistrationRepo(registration) != "octo/other" {
 		t.Fatalf("unexpected registration after repo change: %+v", registration)
 	}
 
@@ -468,7 +484,7 @@ func TestGitHubWebhookLifecycleManagesRepositoryHooks(t *testing.T) {
 		t.Fatalf("delete workflow: expected %d, got %d: %s", http.StatusNoContent, w.Code, w.Body.String())
 	}
 	var count int64
-	if err := database.DB().Model(&models.WorkflowGitHubWebhook{}).Where("workflow_id = ?", view.ID).Count(&count).Error; err != nil {
+	if err := database.DB().Model(&models.WorkflowProviderWebhook{}).Where("workflow_id = ?", view.ID).Count(&count).Error; err != nil {
 		t.Fatalf("counting registrations: %v", err)
 	}
 	if count != 0 {

@@ -87,22 +87,22 @@ func (WorkflowWebhookToken) TableName() string {
 	return "workflow_webhook_tokens"
 }
 
-type WorkflowGitHubWebhook struct {
-	WorkflowID int64     `gorm:"primaryKey" json:"workflow_id"`
-	NodeID     int64     `gorm:"not null" json:"node_id"`
-	Token      string    `gorm:"not null;uniqueIndex" json:"-"`
-	Secret     string    `gorm:"not null" json:"-"`
-	Repo       string    `gorm:"not null" json:"repo"`
-	HookID     int64     `gorm:"not null;column:hook_id" json:"-"`
-	CreatedAt  time.Time `json:"created_at"`
+type WorkflowProviderWebhook struct {
+	WorkflowID int64          `gorm:"primaryKey" json:"workflow_id"`
+	NodeID     int64          `gorm:"not null" json:"node_id"`
+	Provider   string         `gorm:"not null;index" json:"provider"`
+	Token      string         `gorm:"not null;uniqueIndex" json:"-"`
+	Secret     string         `gorm:"not null" json:"-"`
+	Metadata   map[string]any `gorm:"serializer:json;type:text;not null" json:"-"`
+	CreatedAt  time.Time      `json:"created_at"`
 }
 
-func (WorkflowGitHubWebhook) TableName() string {
-	return "workflow_github_webhooks"
+func (WorkflowProviderWebhook) TableName() string {
+	return "workflow_provider_webhooks"
 }
 
 // String redacts webhook credentials when a registration is formatted in logs.
-func (w WorkflowGitHubWebhook) String() string {
-	return fmt.Sprintf("WorkflowGitHubWebhook{WorkflowID:%d NodeID:%d Repo:%s HookID:%d}",
-		w.WorkflowID, w.NodeID, w.Repo, w.HookID)
+func (w WorkflowProviderWebhook) String() string {
+	return fmt.Sprintf("WorkflowProviderWebhook{WorkflowID:%d NodeID:%d Provider:%s}",
+		w.WorkflowID, w.NodeID, w.Provider)
 }

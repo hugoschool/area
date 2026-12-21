@@ -181,7 +181,10 @@ func registerGitHub(catalog *workflow.Catalog) error {
 			return err
 		}
 	}
-	return catalog.RegisterWebhookProvisioner("github", githubWebhookProvisioner{})
+	if err := catalog.RegisterProviderWebhookReceiver("github", githubProviderWebhookReceiver{}); err != nil {
+		return err
+	}
+	return catalog.RegisterProviderWebhookLifecycle("github", githubProviderWebhookLifecycle{})
 }
 
 type githubHTTPResponse struct {
@@ -694,117 +697,4 @@ func handleGitHubPushWebhook(request workflow.WebhookRequest) ([]workflow.Webhoo
 		})
 	}
 	return events, nil
-}
-
-func githubWebhookEventNames(trigger string) ([]string, error) {
-	switch trigger {
-	case "new_issue":
-		return []string{"issues"}, nil
-	case "new_pr":
-		return []string{"pull_request"}, nil
-	case "push":
-		return []string{"push"}, nil
-	default:
-		return nil, fmt.Errorf("github: unsupported webhook trigger %q", trigger)
-	}
-}
-
-func githubWebhookConfig(request workflow.WebhookProvisionRequest) map[string]any {
-	return map[string]any{
-		"url":          request.URL,
-		"content_type": "json",
-		"secret":       request.Secret,
-		"insecure_ssl": "0",
-	}
-}
-
-type githubWebhookProvisioner struct{}
-
-func (githubWebhookProvisioner) CreateWebhook(ctx context.Context, request workflow.WebhookProvisionRequest) (int64, error) {
-	owner, repo, _, err := parseGitHubRepo(request.Repo)
-	if err != nil {
-		return 0, err
-	}
-	if strings.TrimSpace(request.URL) == "" {
-		return 0, errors.New("github: webhook URL is required")
-	}
-	if strings.TrimSpace(request.Secret) == "" {
-		return 0, errors.New("github: webhook secret is required")
-	}
-	events, err := githubWebhookEventNames(request.Trigger)
-	if err != nil {
-		return 0, err
-	}
-	api, err := newGitHubAPI(request.AccountToken)
-	if err != nil {
-		return 0, err
-	}
-	response, err := api.do(ctx, http.MethodPost, repoPath(owner, repo)+"/hooks", nil, map[string]any{
-		"name":   "web",
-		"active": request.Active,
-		"events": events,
-		"config": githubWebhookConfig(request),
-	})
-	if err != nil {
-		return 0, err
-	}
-	var created struct {
-		ID int64 `json:"id"`
-	}
-	if err := json.Unmarshal(response.Body, &created); err != nil {
-		return 0, fmt.Errorf("github: decoding webhook response: %w", err)
-	}
-	if created.ID <= 0 {
-		return 0, errors.New("github: webhook response has no hook id")
-	}
-	return created.ID, nil
-}
-
-func (githubWebhookProvisioner) UpdateWebhook(ctx context.Context, request workflow.WebhookProvisionRequest) error {
-	if request.HookID <= 0 {
-		return errors.New("github: webhook hook id is required")
-	}
-	owner, repo, _, err := parseGitHubRepo(request.Repo)
-	if err != nil {
-		return err
-	}
-	events, err := githubWebhookEventNames(request.Trigger)
-	if err != nil {
-		return err
-	}
-	api, err := newGitHubAPI(request.AccountToken)
-	if err != nil {
-		return err
-	}
-	path := fmt.Sprintf("%s/hooks/%d", repoPath(owner, repo), request.HookID)
-	_, err = api.do(ctx, http.MethodPatch, path, nil, map[string]any{
-		"active": request.Active,
-		"events": events,
-		"config": githubWebhookConfig(request),
-	})
-	return err
-}
-
-func (githubWebhookProvisioner) DeleteWebhook(ctx context.Context, request workflow.WebhookProvisionRequest) error {
-	if request.HookID <= 0 {
-		return errors.New("github: webhook hook id is required")
-	}
-	owner, repo, _, err := parseGitHubRepo(request.Repo)
-	if err != nil {
-		return err
-	}
-	api, err := newGitHubAPI(request.AccountToken)
-	if err != nil {
-		return err
-	}
-	path := fmt.Sprintf("%s/hooks/%d", repoPath(owner, repo), request.HookID)
-	_, err = api.do(ctx, http.MethodDelete, path, nil, nil)
-	if err != nil {
-		var apiErr *githubAPIError
-		if errors.As(err, &apiErr) && apiErr.StatusCode == http.StatusNotFound {
-			return nil
-		}
-		return err
-	}
-	return nil
 }

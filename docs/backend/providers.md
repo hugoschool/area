@@ -23,6 +23,16 @@ parameters and the keys they publish live in `backend/connectors` and are
 exposed by `GET /catalog`. See [workflows](./workflows.md) for that catalogue,
 the workflow model and the execution engine.
 
+Provider-managed webhooks share the public endpoint
+`POST /providers/:provider/webhooks/:token`. The `:provider` segment identifies
+the integration, and the endpoint path stays the same as new providers are added.
+Each provider is responsible for its webhook registration lifecycle,
+delivery authentication, payload parsing and supported event types. Provider
+integrations register a `ProviderWebhookReceiver` in the workflow catalog for
+inbound verification and decoding. Registrations and credentials are stored
+per provider in `workflow_provider_webhooks`, scoped by provider and token, and
+are never returned by the API.
+
 ## The provider model
 
 A provider is a static declaration, defined in `backend/providers/providers.go`:
@@ -226,9 +236,9 @@ comments. Accounts linked before `admin:repo_hook` was requested must relink
 GitHub before saving GitHub trigger workflows. The GitHub REST API base URL can
 be overridden with `GITHUB_API_BASE_URL` for a GitHub Enterprise instance or
 tests; it defaults to `https://api.github.com`. Repository webhooks call back to
-`PUBLIC_BASE_URL` at `/github/webhooks/:token`; their per-workflow token and HMAC
-secret are stored in `workflow_github_webhooks` and are never returned by the
-API. Like OAuth tokens, these secrets are not encrypted at rest yet pending
+`PUBLIC_BASE_URL` at `/providers/github/webhooks/:token`; their per-workflow
+token and HMAC secret are stored in `workflow_provider_webhooks` and are never
+returned by the API. Like OAuth tokens, these secrets are not encrypted at rest yet pending
 `SEC-CRYPTO` (#48).
 
 ### State cookie
