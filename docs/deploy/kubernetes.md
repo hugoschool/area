@@ -86,6 +86,9 @@ kubectl -n area get pods,services,ingress,configmap,secret
 Check the entry points:
 
 ```sh
+curl http://api.area.local/health
+# {"status":"ok","database":"ok"}
+
 curl http://api.area.local/ping
 # pong
 
@@ -153,7 +156,7 @@ kubectl -n area get events --sort-by=.lastTimestamp
   You can also test the routing without changing `/etc/hosts`:
   ```sh
   curl --resolve area.local:80:$(minikube ip) http://area.local/
-  curl --resolve api.area.local:80:$(minikube ip) http://api.area.local/ping
+  curl --resolve api.area.local:80:$(minikube ip) http://api.area.local/health
   ```
 - **The web client talks to the wrong API URL**: check the runtime config served
   to the browser and make sure the ConfigMap was reapplied and the frontend was

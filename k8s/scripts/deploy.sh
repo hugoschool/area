@@ -59,4 +59,4 @@ echo "  echo '${MINIKUBE_IP} area.local api.area.local' | sudo tee -a /etc/hosts
 echo
 echo "Web client: http://area.local"
 echo "API:        http://api.area.local"
-echo "Health:     http://api.area.local/ping"
+echo "Health:     http://api.area.local/health"

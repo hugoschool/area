@@ -70,7 +70,7 @@ spec:
             failureThreshold: 30
           readinessProbe:
             httpGet:
-              path: /ping
+              path: /health
               port: http
             periodSeconds: 5
             timeoutSeconds: 2
