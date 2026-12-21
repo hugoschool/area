@@ -50,29 +50,42 @@ func RegisterRoutes(router gin.IRouter, options ...Option) {
 	registry := providers.Default()
 	oauthHandler := NewOAuthHandler(registry)
 
+	// System
 	router.GET("/ping", PingHandler)
-	router.POST("/register", RegisterHandler)
+
+	// Auth
 	router.POST("/login", LoginHandler)
-	router.POST("/providers/:provider/link", AuthMiddleware(), oauthHandler.Link)
-	router.GET("/providers/:provider/callback", oauthHandler.Callback)
+	router.POST("/register", RegisterHandler)
+
+	// Users
 	router.GET("/users/me", AuthMiddleware(), MeHandler)
 	router.GET("/users/me/providers", AuthMiddleware(), UserProvidersHandler(registry))
 	router.DELETE("/users/me/providers/:provider", AuthMiddleware(), UserProviderUnlinkHandler(settings.workflows))
-	router.GET("/providers", ProvidersHandler(registry))
 
+	// Providers
+	router.GET("/providers", ProvidersHandler(registry))
+	router.GET("/providers/:provider/callback", oauthHandler.Callback)
+	router.POST("/providers/:provider/link", AuthMiddleware(), oauthHandler.Link)
+
+	// Catalog
 	router.GET("/catalog", CatalogHandler(registry, settings.workflows.Catalog()))
 
+	// Workflows
 	router.GET("/workflows", AuthMiddleware(), ListWorkflowsHandler(settings.workflows))
 	router.POST("/workflows", AuthMiddleware(), CreateWorkflowHandler(settings.workflows))
-	router.GET("/workflows/:id", AuthMiddleware(), GetWorkflowHandler(settings.workflows))
-	router.PUT("/workflows/:id", AuthMiddleware(), ReplaceWorkflowHandler(settings.workflows))
-	router.PATCH("/workflows/:id", AuthMiddleware(), PatchWorkflowHandler(settings.workflows))
 	router.DELETE("/workflows/:id", AuthMiddleware(), DeleteWorkflowHandler(settings.workflows))
-	router.POST("/workflows/:id/runs", AuthMiddleware(), ManualRunHandler(settings.workflows))
+	router.GET("/workflows/:id", AuthMiddleware(), GetWorkflowHandler(settings.workflows))
+	router.PATCH("/workflows/:id", AuthMiddleware(), PatchWorkflowHandler(settings.workflows))
+	router.PUT("/workflows/:id", AuthMiddleware(), ReplaceWorkflowHandler(settings.workflows))
+
+	// Runs
 	router.GET("/workflows/:id/runs", AuthMiddleware(), ListRunsHandler(settings.workflows))
+	router.POST("/workflows/:id/runs", AuthMiddleware(), ManualRunHandler(settings.workflows))
 	router.GET("/workflows/:id/runs/:runId", AuthMiddleware(), GetRunHandler(settings.workflows))
-	router.POST("/webhooks/:token", WebhookHandler(settings.workflows))
+
+	// Webhooks
 	router.POST("/providers/:provider/webhooks/:token", ProviderWebhookHandler(settings.workflows))
+	router.POST("/webhooks/:token", WebhookHandler(settings.workflows))
 }
 
 func RegisterDocs(router gin.IRouter) {
