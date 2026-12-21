@@ -57,24 +57,51 @@ func (s *Store) CreateRunIfAbsent(ctx context.Context, run *models.WorkflowRun, 
 	return duplicate, err
 }
 
-func (s *Store) MarkRunRunning(ctx context.Context, runID int64) error {
+// ClaimRun atomically transitions a pending run to running for one worker.
+// Rows already running or finished are never claimed, so duplicate dispatches
+// across replicas have exactly one winner.
+func (s *Store) ClaimRun(ctx context.Context, runID int64, workerID string, lease time.Duration) (*models.WorkflowRun, bool, error) {
 	now := s.now()
-	return s.db.WithContext(ctx).Model(&models.WorkflowRun{}).
-		Where("id = ? AND status IN ?", runID, []string{models.RunPending, models.RunRunning}).
+	result := s.db.WithContext(ctx).Model(&models.WorkflowRun{}).
+		Where("id = ? AND status = ?", runID, models.RunPending).
 		Updates(map[string]any{
-			"status":     models.RunRunning,
-			"started_at": now,
-		}).Error
+			"status":           models.RunRunning,
+			"started_at":       now,
+			"worker_id":        workerID,
+			"lease_expires_at": now.Add(lease),
+		})
+	if result.Error != nil {
+		return nil, false, result.Error
+	}
+	if result.RowsAffected == 0 {
+		return nil, false, nil
+	}
+	run, err := s.GetRunByID(ctx, runID)
+	if err != nil {
+		return nil, true, err
+	}
+	return run, true, nil
 }
 
-func (s *Store) FinishRun(ctx context.Context, runID int64, status, message string) error {
+func (s *Store) RenewRunLease(ctx context.Context, runID int64, workerID string, lease time.Duration) (bool, error) {
+	result := s.db.WithContext(ctx).Model(&models.WorkflowRun{}).
+		Where("id = ? AND status = ? AND worker_id = ?", runID, models.RunRunning, workerID).
+		Update("lease_expires_at", s.now().Add(lease))
+	if result.Error != nil {
+		return false, result.Error
+	}
+	return result.RowsAffected > 0, nil
+}
+
+func (s *Store) FinishRun(ctx context.Context, runID int64, workerID, status, message string) error {
 	now := s.now()
 	return s.db.WithContext(ctx).Model(&models.WorkflowRun{}).
-		Where("id = ?", runID).
+		Where("id = ? AND status = ? AND worker_id = ?", runID, models.RunRunning, workerID).
 		Updates(map[string]any{
-			"status":      status,
-			"error":       message,
-			"finished_at": now,
+			"status":           status,
+			"error":            message,
+			"finished_at":      now,
+			"lease_expires_at": nil,
 		}).Error
 }
 
@@ -150,15 +177,19 @@ func (s *Store) PurgeRuns(ctx context.Context, before time.Time) error {
 		Delete(&models.WorkflowRun{}).Error
 }
 
-func (s *Store) RecoverRuns(ctx context.Context) error {
-	now := time.Now()
-	return s.db.WithContext(ctx).Model(&models.WorkflowRun{}).
-		Where("status = ?", models.RunRunning).
+// FailExpiredRuns fails running runs whose lease expired. Rows without a lease
+// from before the lease migration fall back to started_at so a rolling upgrade
+// gets one lease duration of grace.
+func (s *Store) FailExpiredRuns(ctx context.Context, now time.Time, lease time.Duration) (int64, error) {
+	cutoff := now.Add(-lease)
+	result := s.db.WithContext(ctx).Model(&models.WorkflowRun{}).
+		Where("status = ? AND COALESCE(lease_expires_at, started_at, created_at) < ?", models.RunRunning, cutoff).
 		Updates(map[string]any{
 			"status":      models.RunFailed,
-			"error":       "interrupted by server restart",
+			"error":       "interrupted by worker crash",
 			"finished_at": now,
-		}).Error
+		})
+	return result.RowsAffected, result.Error
 }
 
 // PendingRunIDs returns runs that were persisted but never started. Runs created

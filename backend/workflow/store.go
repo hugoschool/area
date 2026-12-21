@@ -529,9 +529,9 @@ func (s *Store) DueRSS(ctx context.Context, now time.Time, limit int) ([]models.
 	return states, err
 }
 
-func (s *Store) AdvanceTimer(ctx context.Context, workflowID, nodeID int64, lastRun, nextRun time.Time) error {
+func (s *Store) AdvanceTimer(ctx context.Context, workflowID, nodeID int64, expectedNextRun, lastRun, nextRun time.Time) error {
 	return s.db.WithContext(ctx).Model(&models.WorkflowTriggerState{}).
-		Where("workflow_id = ? AND node_id = ?", workflowID, nodeID).
+		Where("workflow_id = ? AND node_id = ? AND next_run_at = ?", workflowID, nodeID, expectedNextRun).
 		Updates(map[string]any{
 			"last_run_at": lastRun,
 			"next_run_at": nextRun,

@@ -17,17 +17,19 @@ const (
 )
 
 type WorkflowRun struct {
-	ID            int64          `gorm:"primaryKey" json:"id"`
-	WorkflowID    int64          `gorm:"not null;index" json:"workflow_id"`
-	TriggerNodeID *int64         `json:"trigger_node_id,omitempty"`
-	TriggerSource string         `gorm:"not null" json:"trigger_source"`
-	EventKey      string         `gorm:"not null;default:''" json:"event_key"`
-	Payload       map[string]any `gorm:"serializer:json;type:jsonb;not null" json:"payload"`
-	Status        string         `gorm:"not null;default:'pending'" json:"status"`
-	Error         string         `gorm:"not null;default:''" json:"error"`
-	StartedAt     *time.Time     `json:"started_at,omitempty"`
-	FinishedAt    *time.Time     `json:"finished_at,omitempty"`
-	CreatedAt     time.Time      `json:"created_at"`
+	ID             int64          `gorm:"primaryKey" json:"id"`
+	WorkflowID     int64          `gorm:"not null;index" json:"workflow_id"`
+	TriggerNodeID  *int64         `json:"trigger_node_id,omitempty"`
+	TriggerSource  string         `gorm:"not null" json:"trigger_source"`
+	EventKey       string         `gorm:"not null;default:''" json:"event_key"`
+	Payload        map[string]any `gorm:"serializer:json;type:jsonb;not null" json:"payload"`
+	Status         string         `gorm:"not null;default:'pending'" json:"status"`
+	Error          string         `gorm:"not null;default:''" json:"error"`
+	WorkerID       string         `gorm:"not null;default:''" json:"-"`
+	LeaseExpiresAt *time.Time     `json:"-"`
+	StartedAt      *time.Time     `json:"started_at,omitempty"`
+	FinishedAt     *time.Time     `json:"finished_at,omitempty"`
+	CreatedAt      time.Time      `json:"created_at"`
 }
 
 func (WorkflowRun) TableName() string {

@@ -2,12 +2,14 @@ package workflow
 
 import (
 	"context"
+	"crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"log"
+	"os"
 	"strings"
 	"sync"
 	"time"
@@ -18,18 +20,30 @@ import (
 )
 
 const (
-	runRetention            = 30 * 24 * time.Hour
-	eventRetention          = 7 * 24 * time.Hour
-	pendingRecoveryInterval = 30 * time.Second
-	pendingRecoveryBatch    = 100
+	runRetention                 = 30 * 24 * time.Hour
+	eventRetention               = 7 * 24 * time.Hour
+	pendingRecoveryInterval      = 30 * time.Second
+	pendingRecoveryBatch         = 100
+	defaultLeaseDuration         = 30 * time.Second
+	defaultStaleRecoveryInterval = 30 * time.Second
+	defaultSchedulerInterval     = 10 * time.Second
+	defaultPurgeInterval         = 6 * time.Hour
+	timerLeaderLockKey           = "area:leader:timers"
+	purgeLeaderLockKey           = "area:leader:purge"
 )
 
 type Options struct {
-	Sync          bool
-	PublicBaseURL string
-	QueueSize     int
-	Workers       int
-	FeedFetcher   FeedFetcher
+	Sync                  bool
+	PublicBaseURL         string
+	QueueSize             int
+	Workers               int
+	FeedFetcher           FeedFetcher
+	WorkerID              string
+	LeaseDuration         time.Duration
+	HeartbeatInterval     time.Duration
+	StaleRecoveryInterval time.Duration
+	SchedulerInterval     time.Duration
+	PurgeInterval         time.Duration
 }
 
 type TriggerRequest struct {
@@ -45,13 +59,13 @@ type Service struct {
 	store   *Store
 	catalog *Catalog
 	engine  *Engine
+	db      *gorm.DB
 	opts    Options
 
 	queue     chan int64
 	startOnce sync.Once
 	started   bool
 	mu        sync.Mutex
-	locks     *keyedLocks
 
 	stop     chan struct{}
 	stopOnce sync.Once
@@ -62,44 +76,6 @@ type Service struct {
 	active   map[int64]bool
 
 	feedFetcher FeedFetcher
-}
-
-// keyedLocks hands out one mutex per workflow and removes the entry once the
-// last waiter releases it, so the map cannot grow without bound.
-type keyedLocks struct {
-	mu    sync.Mutex
-	locks map[int64]*keyedLock
-}
-
-type keyedLock struct {
-	mu   sync.Mutex
-	refs int
-}
-
-func newKeyedLocks() *keyedLocks {
-	return &keyedLocks{locks: map[int64]*keyedLock{}}
-}
-
-func (k *keyedLocks) acquire(id int64) func() {
-	k.mu.Lock()
-	entry := k.locks[id]
-	if entry == nil {
-		entry = &keyedLock{}
-		k.locks[id] = entry
-	}
-	entry.refs++
-	k.mu.Unlock()
-
-	entry.mu.Lock()
-	return func() {
-		entry.mu.Unlock()
-		k.mu.Lock()
-		entry.refs--
-		if entry.refs == 0 {
-			delete(k.locks, id)
-		}
-		k.mu.Unlock()
-	}
 }
 
 func (s *Service) activateRun(id int64) bool {
@@ -141,19 +117,55 @@ func NewService(db *gorm.DB, catalog *Catalog, opts Options) *Service {
 	if opts.Workers <= 0 {
 		opts.Workers = 4
 	}
+	if opts.WorkerID == "" {
+		opts.WorkerID = defaultWorkerID()
+	}
+	if opts.LeaseDuration <= 0 {
+		opts.LeaseDuration = defaultLeaseDuration
+	}
+	if opts.HeartbeatInterval <= 0 {
+		opts.HeartbeatInterval = opts.LeaseDuration / 3
+		if opts.HeartbeatInterval <= 0 {
+			opts.HeartbeatInterval = opts.LeaseDuration
+		}
+	}
+	if opts.HeartbeatInterval > opts.LeaseDuration {
+		opts.HeartbeatInterval = opts.LeaseDuration
+	}
+	if opts.StaleRecoveryInterval <= 0 {
+		opts.StaleRecoveryInterval = defaultStaleRecoveryInterval
+	}
+	if opts.SchedulerInterval <= 0 {
+		opts.SchedulerInterval = defaultSchedulerInterval
+	}
+	if opts.PurgeInterval <= 0 {
+		opts.PurgeInterval = defaultPurgeInterval
+	}
 	opts.PublicBaseURL = strings.TrimRight(opts.PublicBaseURL, "/")
 	store := NewStore(db)
 	return &Service{
 		store:       store,
 		catalog:     catalog,
 		engine:      NewEngine(catalog, WithAccountResolver(store)),
+		db:          db,
 		opts:        opts,
 		queue:       make(chan int64, opts.QueueSize),
-		locks:       newKeyedLocks(),
 		stop:        make(chan struct{}),
 		active:      map[int64]bool{},
 		feedFetcher: opts.FeedFetcher,
 	}
+}
+
+func defaultWorkerID() string {
+	host, err := os.Hostname()
+	if err != nil || host == "" {
+		host = "worker"
+	}
+	var suffix [4]byte
+	if _, err := rand.Read(suffix[:]); err != nil {
+		return fmt.Sprintf("%s-%d", host, os.Getpid())
+	}
+	return fmt.Sprintf("%s-%s", host, hex.EncodeToString(suffix[:]))
 }
 
 func (s *Service) Catalog() *Catalog {
@@ -166,7 +178,6 @@ func (s *Service) Start(ctx context.Context) {
 		s.started = true
 		s.mu.Unlock()
 
-		_ = s.store.RecoverRuns(ctx)
 		if s.opts.Sync {
 			return
 		}
@@ -205,6 +216,11 @@ func (s *Service) Start(ctx context.Context) {
 		go func() {
 			defer s.wg.Done()
 			s.pendingLoop(runCtx)
+		}()
+		s.wg.Add(1)
+		go func() {
+			defer s.wg.Done()
+			s.leaseLoop(runCtx)
 		}()
 	})
 }
@@ -245,34 +261,76 @@ func (s *Service) worker(ctx context.Context) {
 }
 
 func (s *Service) scheduler(ctx context.Context) {
-	ticker := time.NewTicker(10 * time.Second)
-	defer ticker.Stop()
-	for {
-		select {
-		case <-ctx.Done():
+	s.leaderLoop(ctx, timerLeaderLockKey, s.opts.SchedulerInterval, func(ctx context.Context, now time.Time) {
+		if err := s.TickTimers(ctx, now); err != nil {
+			log.Printf("workflow: ticking timers: %v", err)
+		}
+		if err := s.TickRSS(ctx, now); err != nil {
+			log.Printf("workflow: polling rss triggers: %v", err)
+		}
+	})
+}
+
+func (s *Service) purgeLoop(ctx context.Context) {
+	s.leaderLoop(ctx, purgeLeaderLockKey, s.opts.PurgeInterval, func(ctx context.Context, now time.Time) {
+		_ = s.store.PurgeEvents(ctx, now.Add(-eventRetention))
+		_ = s.store.PurgeRuns(ctx, now.Add(-runRetention))
+	})
+}
+
+// leaderLoop runs task only while this replica holds the named PostgreSQL
+// advisory lock. If the lock connection drops, the task stops and acquisition
+// is retried so another replica can take over.
+func (s *Service) leaderLoop(ctx context.Context, key string, interval time.Duration, task func(context.Context, time.Time)) {
+	for ctx.Err() == nil {
+		lock, err := acquireAdvisoryLock(ctx, s.db, key)
+		if err != nil {
+			if ctx.Err() != nil {
+				return
+			}
+			log.Printf("workflow: acquiring leader lock %s: %v", key, err)
+			if !sleepContext(ctx, time.Second) {
+				return
+			}
+			continue
+		}
+
+		ticker := time.NewTicker(interval)
+		lost := false
+		for !lost {
+			select {
+			case <-ctx.Done():
+				ticker.Stop()
+				if err := lock.Release(context.Background()); err != nil {
+					log.Printf("workflow: releasing leader lock %s: %v", key, err)
+				}
+				return
+			case now := <-ticker.C:
+				if !lock.Healthy(ctx) {
+					lost = true
+					break
+				}
+				task(ctx, now)
+			}
+		}
+		ticker.Stop()
+		if err := lock.Release(context.Background()); err != nil {
+			log.Printf("workflow: releasing leader lock %s: %v", key, err)
+		}
+		if !sleepContext(ctx, time.Second) {
 			return
-		case now := <-ticker.C:
-			if err := s.TickTimers(ctx, now); err != nil {
-				log.Printf("workflow: ticking timers: %v", err)
-			}
-			if err := s.TickRSS(ctx, now); err != nil {
-				log.Printf("workflow: polling rss triggers: %v", err)
-			}
 		}
 	}
 }
 
-func (s *Service) purgeLoop(ctx context.Context) {
-	ticker := time.NewTicker(6 * time.Hour)
-	defer ticker.Stop()
-	for {
-		select {
-		case <-ctx.Done():
-			return
-		case now := <-ticker.C:
-			_ = s.store.PurgeEvents(ctx, now.Add(-eventRetention))
-			_ = s.store.PurgeRuns(ctx, now.Add(-runRetention))
-		}
+func sleepContext(ctx context.Context, duration time.Duration) bool {
+	timer := time.NewTimer(duration)
+	defer timer.Stop()
+	select {
+	case <-ctx.Done():
+		return false
+	case <-timer.C:
+		return true
 	}
 }
 
@@ -310,6 +368,26 @@ func (s *Service) recoverPending(ctx context.Context, createdBefore time.Time) {
 			continue
 		}
 		s.dispatch(ctx, id)
+	}
+}
+
+func (s *Service) leaseLoop(ctx context.Context) {
+	s.expireStaleRuns(ctx, time.Now())
+	ticker := time.NewTicker(s.opts.StaleRecoveryInterval)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case now := <-ticker.C:
+			s.expireStaleRuns(ctx, now)
+		}
+	}
+}
+
+func (s *Service) expireStaleRuns(ctx context.Context, now time.Time) {
+	if _, err := s.store.FailExpiredRuns(ctx, now, s.opts.LeaseDuration); err != nil && ctx.Err() == nil {
+		log.Printf("workflow: expiring stale runs: %v", err)
 	}
 }
 
@@ -501,13 +579,26 @@ func (s *Service) DeleteWorkflow(ctx context.Context, userID, workflowID int64) 
 	return s.store.DeleteWorkflow(ctx, userID, workflowID)
 }
 
-// lockOwnedWorkflow checks ownership before taking the in-process lock so an
+// lockOwnedWorkflow checks ownership before taking the advisory lock so an
 // authenticated caller cannot briefly block a workflow owned by someone else.
 func (s *Service) lockOwnedWorkflow(ctx context.Context, userID, workflowID int64) (func(), error) {
 	if _, err := s.store.GetWorkflow(ctx, userID, workflowID); err != nil {
 		return nil, err
 	}
-	return s.locks.acquire(workflowID), nil
+	return s.lockWorkflow(ctx, workflowID)
+}
+
+func (s *Service) lockWorkflow(ctx context.Context, workflowID int64) (func(), error) {
+	key := fmt.Sprintf("area:workflow:%d", workflowID)
+	lock, err := acquireAdvisoryLock(ctx, s.db, key)
+	if err != nil {
+		return nil, err
+	}
+	return func() {
+		if err := lock.Release(context.Background()); err != nil {
+			log.Printf("workflow: releasing advisory lock %s: %v", key, err)
+		}
+	}, nil
 }
 
 func (s *Service) ManualRun(ctx context.Context, userID, workflowID int64, payload map[string]any) (*models.WorkflowRun, error) {
@@ -652,40 +743,85 @@ func (s *Service) dispatch(ctx context.Context, runID int64) {
 }
 
 func (s *Service) ProcessRun(ctx context.Context, runID int64) error {
-	run, err := s.store.GetRunByID(ctx, runID)
+	run, claimed, err := s.store.ClaimRun(ctx, runID, s.opts.WorkerID, s.opts.LeaseDuration)
 	if err != nil {
 		return err
 	}
-	if run.Status == models.RunSucceeded || run.Status == models.RunFailed {
+	if !claimed {
 		return nil
 	}
 
-	release := s.locks.acquire(run.WorkflowID)
+	runCtx, cancelRun := context.WithCancel(ctx)
+	heartbeatDone := make(chan struct{})
+	go func() {
+		defer close(heartbeatDone)
+		s.heartbeatRun(runCtx, cancelRun, run.ID)
+	}()
+
+	err = s.processClaimedRun(runCtx, run)
+	cancelRun()
+	<-heartbeatDone
+	return err
+}
+
+func (s *Service) heartbeatRun(ctx context.Context, cancel context.CancelFunc, runID int64) {
+	ticker := time.NewTicker(s.opts.HeartbeatInterval)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+			owned, err := s.store.RenewRunLease(ctx, runID, s.opts.WorkerID, s.opts.LeaseDuration)
+			if err != nil {
+				if ctx.Err() == nil {
+					log.Printf("workflow: renewing lease for run %d: %v", runID, err)
+				}
+				cancel()
+				return
+			}
+			if !owned {
+				cancel()
+				return
+			}
+		}
+	}
+}
+
+func (s *Service) processClaimedRun(ctx context.Context, claimed *models.WorkflowRun) error {
+	release, err := s.lockWorkflow(ctx, claimed.WorkflowID)
+	if err != nil {
+		_ = s.store.FinishRun(context.WithoutCancel(ctx), claimed.ID, s.opts.WorkerID, models.RunFailed, err.Error())
+		return err
+	}
 	defer release()
 
 	// Recording the final status must still happen when shutdown cancels the
 	// run context, otherwise the row is left in "running".
 	finalCtx := context.WithoutCancel(ctx)
 
-	run, err = s.store.GetRunByID(ctx, runID)
+	run, err := s.store.GetRunByID(ctx, claimed.ID)
 	if err != nil {
+		if errors.Is(err, ErrNotFound) {
+			return nil
+		}
 		return err
 	}
-	if run.Status == models.RunSucceeded || run.Status == models.RunFailed {
+	if run.Status != models.RunRunning || run.WorkerID != s.opts.WorkerID {
 		return nil
 	}
 
 	graph, err := s.store.GetWorkflowByID(ctx, run.WorkflowID)
 	if err != nil {
-		_ = s.store.FinishRun(finalCtx, run.ID, models.RunFailed, "workflow no longer exists")
+		_ = s.store.FinishRun(finalCtx, run.ID, s.opts.WorkerID, models.RunFailed, "workflow no longer exists")
 		return nil
 	}
 	if !graph.Workflow.Enabled {
-		_ = s.store.FinishRun(finalCtx, run.ID, models.RunFailed, "workflow is disabled")
+		_ = s.store.FinishRun(finalCtx, run.ID, s.opts.WorkerID, models.RunFailed, "workflow is disabled")
 		return nil
 	}
 	if err := s.validateGraph(graph, true); err != nil {
-		_ = s.store.FinishRun(finalCtx, run.ID, models.RunFailed, err.Error())
+		_ = s.store.FinishRun(finalCtx, run.ID, s.opts.WorkerID, models.RunFailed, err.Error())
 		return nil
 	}
 
@@ -696,13 +832,10 @@ func (s *Service) ProcessRun(ctx context.Context, runID int64) error {
 		triggerID = trigger.ID
 	}
 	if triggerID == 0 {
-		_ = s.store.FinishRun(finalCtx, run.ID, models.RunFailed, "workflow has no trigger")
+		_ = s.store.FinishRun(finalCtx, run.ID, s.opts.WorkerID, models.RunFailed, "workflow has no trigger")
 		return nil
 	}
 
-	if err := s.store.MarkRunRunning(ctx, run.ID); err != nil {
-		return err
-	}
 	err = s.engine.Execute(ctx, ExecutionInput{
 		WorkflowID:    graph.Workflow.ID,
 		RunID:         run.ID,
@@ -717,10 +850,10 @@ func (s *Service) ProcessRun(ctx context.Context, runID int64) error {
 		Graph: graph,
 	}, s.store)
 	if err != nil {
-		_ = s.store.FinishRun(finalCtx, run.ID, models.RunFailed, err.Error())
+		_ = s.store.FinishRun(finalCtx, run.ID, s.opts.WorkerID, models.RunFailed, err.Error())
 		return err
 	}
-	_ = s.store.FinishRun(finalCtx, run.ID, models.RunSucceeded, "")
+	_ = s.store.FinishRun(finalCtx, run.ID, s.opts.WorkerID, models.RunSucceeded, "")
 	return nil
 }
 
@@ -748,7 +881,7 @@ func (s *Service) TickTimers(ctx context.Context, now time.Time) error {
 			_ = s.store.DeleteTriggerStates(ctx, timer.WorkflowID)
 			continue
 		}
-		_ = s.store.AdvanceTimer(ctx, timer.WorkflowID, timer.NodeID, now, next)
+		_ = s.store.AdvanceTimer(ctx, timer.WorkflowID, timer.NodeID, timer.NextRunAt, now, next)
 	}
 	return nil
 }
