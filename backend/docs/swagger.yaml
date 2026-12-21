@@ -103,6 +103,13 @@ definitions:
       error:
         type: string
     type: object
+  routes.healthResponse:
+    properties:
+      database:
+        type: string
+      status:
+        type: string
+    type: object
   routes.meResponse:
     properties:
       created_at:
@@ -459,6 +466,23 @@ paths:
       summary: Service catalog
       tags:
       - Catalog
+  /health:
+    get:
+      description: Checks that the API can reach the database.
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/routes.healthResponse'
+        "503":
+          description: Service Unavailable
+          schema:
+            $ref: '#/definitions/routes.healthResponse'
+      summary: Health check
+      tags:
+      - System
   /login:
     post:
       consumes:

@@ -52,6 +52,7 @@ func RegisterRoutes(router gin.IRouter, options ...Option) {
 
 	// System
 	router.GET("/ping", PingHandler)
+	router.GET("/health", HealthHandler)
 
 	// Auth
 	router.POST("/login", LoginHandler)

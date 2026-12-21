@@ -1,6 +1,8 @@
 package database
 
 import (
+	"context"
+	"errors"
 	"fmt"
 
 	"gorm.io/driver/postgres"
@@ -27,4 +29,16 @@ func Connect(databaseURL string) error {
 
 func DB() *gorm.DB {
 	return db
+}
+
+func Ping(ctx context.Context) error {
+	if db == nil {
+		return errors.New("database not connected")
+	}
+
+	sqlDB, err := db.DB()
+	if err != nil {
+		return err
+	}
+	return sqlDB.PingContext(ctx)
 }
