@@ -588,6 +588,64 @@ func TestTimerWorkflow(t *testing.T) {
 	}
 }
 
+func TestCronTimerWorkflow(t *testing.T) {
+	router, service := newWorkflowRouter(t)
+	token := register(t, router, testUsername(t))
+
+	var count int
+	var mu sync.Mutex
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		mu.Lock()
+		count++
+		mu.Unlock()
+		w.WriteHeader(http.StatusNoContent)
+	}))
+	defer server.Close()
+
+	createWorkflow(t, router, token, workflow.WorkflowInput{
+		Name:    "Cron demo",
+		Enabled: true,
+		Nodes: []workflow.NodeInput{
+			actionNode("trigger", "timer", "cron", map[string]any{"cron_expression": "*/5 * * * *"}),
+			reactionNode("node_2", "webhook", "request", map[string]any{
+				"method": "POST",
+				"url":    server.URL,
+			}),
+		},
+		Edges: []workflow.EdgeInput{{Source: "trigger", Target: "node_2"}},
+	})
+
+	now := time.Now().UTC().Add(24 * time.Hour)
+	if err := service.TickTimers(context.Background(), now); err != nil {
+		t.Fatalf("tick timers: %v", err)
+	}
+	mu.Lock()
+	if count != 1 {
+		mu.Unlock()
+		t.Fatalf("expected one cron reaction, got %d", count)
+	}
+	mu.Unlock()
+
+	if err := service.TickTimers(context.Background(), now); err != nil {
+		t.Fatalf("tick timers again: %v", err)
+	}
+	mu.Lock()
+	if count != 1 {
+		mu.Unlock()
+		t.Fatalf("expected no duplicate cron reaction, got %d", count)
+	}
+	mu.Unlock()
+
+	if err := service.TickTimers(context.Background(), now.Add(48*time.Hour)); err != nil {
+		t.Fatalf("tick timers later: %v", err)
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if count != 2 {
+		t.Fatalf("expected missed slots to collapse into one more cron reaction, got %d", count)
+	}
+}
+
 func TestWorkflowValidationRejectsTwoConditions(t *testing.T) {
 	router, _ := newWorkflowRouter(t)
 	token := register(t, router, testUsername(t))

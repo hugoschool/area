@@ -27,6 +27,8 @@ const (
 	ParamURL     = "url"
 	ParamJSON    = "json"
 
+	ParamFormatCron = "cron"
+
 	PublishString  = "string"
 	PublishNumber  = "number"
 	PublishBoolean = "boolean"

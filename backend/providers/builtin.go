@@ -80,7 +80,7 @@ func builtins() []Provider {
 		{
 			ID:          "timer",
 			Name:        "Timer",
-			Description: "Time-based triggers.",
+			Description: "Time-based triggers and delays.",
 			Auth:        AuthNone,
 		},
 		{

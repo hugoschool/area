@@ -35,6 +35,11 @@ func ValidateParams(defs []Param, params map[string]any) []string {
 			if def.Required && strings.TrimSpace(text) == "" {
 				problems = append(problems, fmt.Sprintf("parameter %q is required", def.Key))
 			}
+			if def.Format == ParamFormatCron && strings.TrimSpace(text) != "" {
+				if _, err := ParseCron(text); err != nil {
+					problems = append(problems, fmt.Sprintf("parameter %q: %v", def.Key, err))
+				}
+			}
 			if def.Type == ParamURL && text != "" {
 				if strings.Contains(text, "{{") {
 					problems = append(problems, fmt.Sprintf("parameter %q must be a static URL without references", def.Key))
