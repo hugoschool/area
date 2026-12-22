@@ -3,6 +3,7 @@ package connectors
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -530,6 +531,71 @@ func TestGitHubWebhookLifecycleMatchesRepositoryCaseInsensitively(t *testing.T) 
 	}
 	if len(calls) != 1 || calls[0] != "PATCH /repos/octo/hello/hooks/123" {
 		t.Fatalf("expected in-place update, got calls: %v", calls)
+	}
+}
+
+func TestGitHubWebhookLifecycleRecreatesMissingHook(t *testing.T) {
+	var calls []string
+	setupGitHubServer(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		calls = append(calls, r.Method+" "+r.URL.Path)
+		w.Header().Set("Content-Type", "application/json")
+		switch {
+		case r.Method == http.MethodPatch && r.URL.Path == "/repos/octo/hello/hooks/123":
+			w.WriteHeader(http.StatusNotFound)
+			_, _ = fmt.Fprint(w, `{"message":"Not Found"}`)
+		case r.Method == http.MethodPost && r.URL.Path == "/repos/octo/hello/hooks":
+			w.WriteHeader(http.StatusCreated)
+			_, _ = fmt.Fprint(w, `{"id":456}`)
+		default:
+			t.Errorf("unexpected request %s %s", r.Method, r.URL.Path)
+			w.WriteHeader(http.StatusInternalServerError)
+		}
+	}))
+
+	metadata, err := githubProviderWebhookLifecycle{}.SyncWebhook(context.Background(), workflow.ProviderWebhookSyncRequest{
+		AccountToken:     "hook-token",
+		TriggerName:      "new_issue",
+		Params:           map[string]any{"repo": "octo/hello"},
+		URL:              "https://example.com/providers/github/webhooks/token",
+		Secret:           "hook-secret",
+		Enabled:          true,
+		ExistingMetadata: encodeGitHubWebhookMetadata("octo/hello", 123),
+	})
+	if err != nil {
+		t.Fatalf("sync webhook: %v", err)
+	}
+	hookID, _ := valueInt64(metadata["hook_id"])
+	if hookID != 456 {
+		t.Fatalf("unexpected webhook metadata: %+v", metadata)
+	}
+	wantCalls := []string{
+		"PATCH /repos/octo/hello/hooks/123",
+		"POST /repos/octo/hello/hooks",
+	}
+	if len(calls) != len(wantCalls) {
+		t.Fatalf("hook calls = %v, want %v", calls, wantCalls)
+	}
+	for index := range wantCalls {
+		if calls[index] != wantCalls[index] {
+			t.Errorf("hook call %d = %q, want %q", index, calls[index], wantCalls[index])
+		}
+	}
+}
+
+func TestGitHubWebhookDeleteSignalsAuthorizationFailure(t *testing.T) {
+	setupGitHubServer(t, http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusUnauthorized)
+		_, _ = fmt.Fprint(w, `{"message":"Bad credentials"}`)
+	}))
+
+	err := githubWebhookProvisioner{}.DeleteWebhook(context.Background(), githubWebhookRequest{
+		AccountToken: "revoked-token",
+		Repo:         "octo/hello",
+		HookID:       123,
+	})
+	if !errors.Is(err, workflow.ErrProviderAuth) {
+		t.Fatalf("expected ErrProviderAuth, got %v", err)
 	}
 }
 

@@ -157,8 +157,15 @@ func (githubWebhookProvisioner) DeleteWebhook(ctx context.Context, request githu
 	_, err = api.do(ctx, http.MethodDelete, path, nil, nil)
 	if err != nil {
 		var apiErr *githubAPIError
-		if errors.As(err, &apiErr) && apiErr.StatusCode == http.StatusNotFound {
-			return nil
+		if errors.As(err, &apiErr) {
+			switch {
+			case apiErr.StatusCode == http.StatusNotFound:
+				return nil
+			case apiErr.StatusCode == http.StatusUnauthorized:
+				return fmt.Errorf("%w: %v", workflow.ErrProviderAuth, err)
+			case apiErr.StatusCode == http.StatusForbidden && !strings.Contains(apiErr.Error(), "rate limited"):
+				return fmt.Errorf("%w: %v", workflow.ErrProviderAuth, err)
+			}
 		}
 		return err
 	}
@@ -218,6 +225,14 @@ func (githubProviderWebhookLifecycle) SyncWebhook(ctx context.Context, request w
 		action = "deactivating"
 	}
 	if err := provisioner.UpdateWebhook(ctx, hookRequest); err != nil {
+		var apiErr *githubAPIError
+		if errors.As(err, &apiErr) && apiErr.StatusCode == http.StatusNotFound {
+			hookID, createErr := provisioner.CreateWebhook(ctx, hookRequest)
+			if createErr != nil {
+				return nil, githubWebhookSyncError("recreating", createErr)
+			}
+			return encodeGitHubWebhookMetadata(full, hookID), nil
+		}
 		return nil, githubWebhookSyncError(action, err)
 	}
 	return encodeGitHubWebhookMetadata(full, metadata.HookID), nil
