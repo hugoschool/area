@@ -585,6 +585,57 @@ func TestGitHubWebhookSyncFailureRollsBackWorkflowReplace(t *testing.T) {
 	}
 }
 
+func TestFailedReplacePreservesGenericWebhookURL(t *testing.T) {
+	hookServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusInternalServerError)
+		_, _ = fmt.Fprint(w, `{"message":"boom"}`)
+	}))
+	defer hookServer.Close()
+	t.Setenv("GITHUB_API_BASE_URL", hookServer.URL)
+	t.Setenv("PUBLIC_BASE_URL", "https://example.com")
+	router, _ := newWorkflowRouter(t)
+	token, userID := registerLocalUser(t)
+	createGitHubAccount(t, userID, "failed-replace-token")
+
+	view := createWorkflow(t, router, token, workflow.WorkflowInput{
+		Name:    "Generic webhook workflow",
+		Enabled: true,
+		Nodes: []workflow.NodeInput{
+			actionNode("trigger", "webhook", "received", nil),
+			reactionNode("node_2", "webhook", "request", map[string]any{
+				"method": "POST",
+				"url":    "http://127.0.0.1:1/never",
+			}),
+		},
+		Edges: []workflow.EdgeInput{{Source: "trigger", Target: "node_2"}},
+	})
+	t.Cleanup(func() {
+		database.DB().Where("id = ?", view.ID).Delete(&models.Workflow{})
+	})
+	if view.WebhookURL == "" {
+		t.Fatal("expected a generic webhook URL")
+	}
+
+	w := doJSON(router, http.MethodPut, "/workflows/"+itoa(view.ID), token, githubWorkflowInput("new_issue", "octo/hello", true))
+	if w.Code != http.StatusBadRequest {
+		t.Fatalf("replace with failing GitHub API: expected %d, got %d: %s", http.StatusBadRequest, w.Code, w.Body.String())
+	}
+	w = doRequest(router, http.MethodGet, "/workflows/"+itoa(view.ID), token, nil)
+	if w.Code != http.StatusOK {
+		t.Fatalf("get workflow: expected %d, got %d: %s", http.StatusOK, w.Code, w.Body.String())
+	}
+	var response struct {
+		Workflow workflow.WorkflowView `json:"workflow"`
+	}
+	if err := json.Unmarshal(w.Body.Bytes(), &response); err != nil {
+		t.Fatalf("invalid workflow response: %v", err)
+	}
+	if response.Workflow.WebhookURL != view.WebhookURL {
+		t.Fatalf("webhook URL changed after failed replace: got %q, want %q", response.Workflow.WebhookURL, view.WebhookURL)
+	}
+}
+
 func TestGitHubWebhookSyncFailureRollsBackEnable(t *testing.T) {
 	hookServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
