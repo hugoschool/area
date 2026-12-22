@@ -197,7 +197,7 @@ func (githubProviderWebhookLifecycle) SyncWebhook(ctx context.Context, request w
 	if err != nil {
 		return nil, err
 	}
-	if metadata.Repo != full {
+	if !strings.EqualFold(metadata.Repo, full) {
 		if err := provisioner.DeleteWebhook(ctx, githubWebhookRequest{
 			AccountToken: request.AccountToken,
 			Repo:         metadata.Repo,

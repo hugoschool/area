@@ -371,6 +371,32 @@ func TestGitHubIssueWebhook(t *testing.T) {
 	}
 }
 
+func TestGitHubWebhookRepositoryMatchingIsCaseInsensitive(t *testing.T) {
+	request := workflow.WebhookRequest{
+		Node:  models.WorkflowNode{Name: "new_issue", Params: map[string]any{"repo": "Octo/Hello"}},
+		Event: "issues",
+		Payload: map[string]any{
+			"action":     "opened",
+			"repository": map[string]any{"full_name": "octo/hello"},
+			"issue": map[string]any{
+				"id":     float64(106),
+				"number": float64(6),
+				"title":  "new issue",
+			},
+		},
+	}
+	events, err := handleGitHubWebhook(context.Background(), request)
+	if err != nil {
+		t.Fatalf("handle issue webhook: %v", err)
+	}
+	if len(events) != 1 {
+		t.Fatalf("expected one event for differently cased repository, got %+v", events)
+	}
+	if events[0].Payload["repo"] != "Octo/Hello" {
+		t.Errorf("payload repo = %v, want configured repository", events[0].Payload["repo"])
+	}
+}
+
 func TestGitHubPullRequestWebhook(t *testing.T) {
 	request := workflow.WebhookRequest{
 		Node:  models.WorkflowNode{Name: "new_pr", Params: map[string]any{"repo": "octo/hello"}},
@@ -469,6 +495,41 @@ func TestGitHubPushWebhook(t *testing.T) {
 	request.Node.Params = map[string]any{"repo": "octo/hello"}
 	if _, err := handleGitHubWebhook(context.Background(), request); err == nil || !strings.Contains(err.Error(), "branch is required") {
 		t.Fatalf("expected branch error, got %v", err)
+	}
+}
+
+func TestGitHubWebhookLifecycleMatchesRepositoryCaseInsensitively(t *testing.T) {
+	var calls []string
+	setupGitHubServer(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		calls = append(calls, r.Method+" "+r.URL.Path)
+		if r.Method != http.MethodPatch || r.URL.Path != "/repos/octo/hello/hooks/123" {
+			t.Errorf("unexpected request %s %s", r.Method, r.URL.Path)
+			w.WriteHeader(http.StatusNotFound)
+			return
+		}
+		w.WriteHeader(http.StatusOK)
+		_, _ = fmt.Fprint(w, `{}`)
+	}))
+
+	lifecycle := githubProviderWebhookLifecycle{}
+	metadata, err := lifecycle.SyncWebhook(context.Background(), workflow.ProviderWebhookSyncRequest{
+		AccountToken:     "hook-token",
+		TriggerName:      "new_issue",
+		Params:           map[string]any{"repo": "octo/hello"},
+		URL:              "https://example.com/providers/github/webhooks/token",
+		Secret:           "hook-secret",
+		Enabled:          true,
+		ExistingMetadata: encodeGitHubWebhookMetadata("Octo/Hello", 123),
+	})
+	if err != nil {
+		t.Fatalf("sync webhook: %v", err)
+	}
+	hookID, _ := valueInt64(metadata["hook_id"])
+	if hookID != 123 || metadata["repo"] != "octo/hello" {
+		t.Fatalf("unexpected webhook metadata: %+v", metadata)
+	}
+	if len(calls) != 1 || calls[0] != "PATCH /repos/octo/hello/hooks/123" {
+		t.Fatalf("expected in-place update, got calls: %v", calls)
 	}
 }
 

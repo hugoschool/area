@@ -587,7 +587,7 @@ func expectedGitHubWebhookRepo(request workflow.WebhookRequest) (string, error) 
 		return "", err
 	}
 	actualFull := strings.TrimSpace(nestedString(request.Payload, "repository", "full_name"))
-	if actualFull != expectedFull {
+	if !strings.EqualFold(actualFull, expectedFull) {
 		return "", nil
 	}
 	return expectedFull, nil
