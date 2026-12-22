@@ -310,16 +310,18 @@ func (s *Service) removeProviderWebhook(ctx context.Context, graph *Graph) error
 	}
 	lifecycle, ok := s.catalog.ProviderWebhookLifecycle(existing.Provider)
 	if ok {
-		account, accountErr := s.store.AccountForService(ctx, graph.Workflow.UserID, existing.Provider)
-		if accountErr == nil && strings.TrimSpace(account.AccessToken) != "" {
-			if err := lifecycle.DeleteWebhook(ctx, ProviderWebhookRemoveRequest{
-				AccountToken: account.AccessToken,
-				Metadata:     existing.Metadata,
-			}); err != nil {
+		token, tokenErr := s.providerAccessToken(ctx, graph.Workflow.UserID, existing.Provider)
+		if tokenErr != nil {
+			log.Printf("workflow: cannot delete %s webhook for workflow %d: %v", existing.Provider, graph.Workflow.ID, tokenErr)
+		} else if err := lifecycle.DeleteWebhook(ctx, ProviderWebhookRemoveRequest{
+			AccountToken: token,
+			Metadata:     existing.Metadata,
+		}); err != nil {
+			if errors.Is(err, ErrProviderAuth) {
+				log.Printf("workflow: cannot delete %s webhook for workflow %d: %v", existing.Provider, graph.Workflow.ID, err)
+			} else {
 				return err
 			}
-		} else {
-			log.Printf("workflow: cannot delete %s webhook for workflow %d: linked account token unavailable", existing.Provider, graph.Workflow.ID)
 		}
 	}
 	return s.store.DeleteProviderWebhook(ctx, graph.Workflow.ID)
