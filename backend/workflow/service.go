@@ -29,6 +29,7 @@ type Options struct {
 	PublicBaseURL string
 	QueueSize     int
 	Workers       int
+	FeedFetcher   FeedFetcher
 }
 
 type TriggerRequest struct {
@@ -59,6 +60,8 @@ type Service struct {
 
 	activeMu sync.Mutex
 	active   map[int64]bool
+
+	feedFetcher FeedFetcher
 }
 
 // keyedLocks hands out one mutex per workflow and removes the entry once the
@@ -140,14 +143,15 @@ func NewService(db *gorm.DB, catalog *Catalog, opts Options) *Service {
 	}
 	opts.PublicBaseURL = strings.TrimRight(opts.PublicBaseURL, "/")
 	return &Service{
-		store:   NewStore(db),
-		catalog: catalog,
-		engine:  NewEngine(catalog),
-		opts:    opts,
-		queue:   make(chan int64, opts.QueueSize),
-		locks:   newKeyedLocks(),
-		stop:    make(chan struct{}),
-		active:  map[int64]bool{},
+		store:       NewStore(db),
+		catalog:     catalog,
+		engine:      NewEngine(catalog),
+		opts:        opts,
+		queue:       make(chan int64, opts.QueueSize),
+		locks:       newKeyedLocks(),
+		stop:        make(chan struct{}),
+		active:      map[int64]bool{},
+		feedFetcher: opts.FeedFetcher,
 	}
 }
 
@@ -247,7 +251,12 @@ func (s *Service) scheduler(ctx context.Context) {
 		case <-ctx.Done():
 			return
 		case now := <-ticker.C:
-			_ = s.TickTimers(ctx, now)
+			if err := s.TickTimers(ctx, now); err != nil {
+				log.Printf("workflow: ticking timers: %v", err)
+			}
+			if err := s.TickRSS(ctx, now); err != nil {
+				log.Printf("workflow: polling rss triggers: %v", err)
+			}
 		}
 	}
 }
@@ -817,7 +826,8 @@ func (s *Service) syncTriggerResources(ctx context.Context, graph *Graph) error 
 		return err
 	}
 
-	if known && def.Trigger == TriggerTimer {
+	switch {
+	case known && def.Trigger == TriggerTimer:
 		next, err := nextTimerRun(trigger, time.Now())
 		if err != nil {
 			return invalid("timer trigger %q: %v", trigger.NodeRef, err)
@@ -825,8 +835,17 @@ func (s *Service) syncTriggerResources(ctx context.Context, graph *Graph) error 
 		if err := s.store.ReplaceTriggerStates(ctx, graph.Workflow.ID, trigger.ID, next); err != nil {
 			return err
 		}
-	} else if err := s.store.DeleteTriggerStates(ctx, graph.Workflow.ID); err != nil {
-		return err
+	case known && def.Trigger == TriggerRSS:
+		if !graph.Workflow.Enabled {
+			return s.store.DeleteTriggerStates(ctx, graph.Workflow.ID)
+		}
+		if err := s.syncRSSState(ctx, graph, trigger); err != nil {
+			return err
+		}
+	default:
+		if err := s.store.DeleteTriggerStates(ctx, graph.Workflow.ID); err != nil {
+			return err
+		}
 	}
 	return nil
 }

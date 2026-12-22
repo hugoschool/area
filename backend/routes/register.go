@@ -34,6 +34,7 @@ func NewWorkflowService(sync bool) *workflow.Service {
 	return workflow.NewService(database.DB(), catalog, workflow.Options{
 		Sync:          sync,
 		PublicBaseURL: os.Getenv("PUBLIC_BASE_URL"),
+		FeedFetcher:   connectors.FetchFeed,
 	})
 }
 

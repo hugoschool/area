@@ -18,6 +18,7 @@ const (
 
 	TriggerWebhook = "webhook"
 	TriggerTimer   = "timer"
+	TriggerRSS     = "rss"
 
 	ParamString  = "string"
 	ParamText    = "text"

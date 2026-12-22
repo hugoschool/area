@@ -346,7 +346,7 @@ func (s *Store) ReplaceTriggerStates(ctx context.Context, workflowID, nodeID int
 		state := models.WorkflowTriggerState{
 			WorkflowID: workflowID,
 			NodeID:     nodeID,
-			Cursor:     map[string]any{},
+			Cursor:     map[string]any{cursorTriggerKey: TriggerTimer},
 			NextRunAt:  &nextRun,
 		}
 		return tx.Create(&state).Error
@@ -359,6 +359,37 @@ func (s *Store) DeleteTriggerStates(ctx context.Context, workflowID int64) error
 		Delete(&models.WorkflowTriggerState{}).Error
 }
 
+func (s *Store) TriggerState(ctx context.Context, workflowID int64) (*models.WorkflowTriggerState, error) {
+	var state models.WorkflowTriggerState
+	err := s.db.WithContext(ctx).
+		Where("workflow_id = ?", workflowID).
+		Order("node_id").
+		First(&state).Error
+	if err != nil {
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			return nil, nil
+		}
+		return nil, err
+	}
+	return &state, nil
+}
+
+func (s *Store) SaveRSSTriggerState(ctx context.Context, state *models.WorkflowTriggerState) error {
+	if state.Cursor == nil {
+		state.Cursor = map[string]any{}
+	}
+	return s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		if err := tx.Where("workflow_id = ? AND node_id <> ?", state.WorkflowID, state.NodeID).
+			Delete(&models.WorkflowTriggerState{}).Error; err != nil {
+			return err
+		}
+		return tx.Clauses(clause.OnConflict{
+			Columns:   []clause.Column{{Name: "workflow_id"}, {Name: "node_id"}},
+			DoUpdates: clause.AssignmentColumns([]string{"cursor", "next_run_at", "last_run_at"}),
+		}).Create(state).Error
+	})
+}
+
 func (s *Store) DueTimers(ctx context.Context, now time.Time, limit int) ([]DueTimer, error) {
 	var due []DueTimer
 	err := s.db.WithContext(ctx).
@@ -366,10 +397,26 @@ func (s *Store) DueTimers(ctx context.Context, now time.Time, limit int) ([]DueT
 		Select("ts.workflow_id, ts.node_id, ts.next_run_at").
 		Joins("JOIN workflows AS w ON w.id = ts.workflow_id").
 		Where("w.enabled = ? AND ts.next_run_at IS NOT NULL AND ts.next_run_at <= ?", true, now).
+		Where("COALESCE(ts.cursor->>'trigger', '') <> ?", TriggerRSS).
 		Order("ts.next_run_at, ts.workflow_id, ts.node_id").
 		Limit(limit).
 		Scan(&due).Error
 	return due, err
+}
+
+func (s *Store) DueRSS(ctx context.Context, now time.Time, limit int) ([]models.WorkflowTriggerState, error) {
+	var states []models.WorkflowTriggerState
+	err := s.db.WithContext(ctx).
+		Model(&models.WorkflowTriggerState{}).
+		Select("workflow_trigger_states.*").
+		Joins("JOIN workflows AS w ON w.id = workflow_trigger_states.workflow_id").
+		Where("w.enabled = ?", true).
+		Where("workflow_trigger_states.next_run_at IS NOT NULL AND workflow_trigger_states.next_run_at <= ?", now).
+		Where("workflow_trigger_states.cursor->>'trigger' = ?", TriggerRSS).
+		Order("workflow_trigger_states.next_run_at, workflow_trigger_states.workflow_id, workflow_trigger_states.node_id").
+		Limit(limit).
+		Find(&states).Error
+	return states, err
 }
 
 func (s *Store) AdvanceTimer(ctx context.Context, workflowID, nodeID int64, lastRun, nextRun time.Time) error {
