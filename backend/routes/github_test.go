@@ -512,3 +512,196 @@ func TestGitHubWebhookLifecycleManagesRepositoryHooks(t *testing.T) {
 		}
 	}
 }
+
+func TestGitHubWebhookSyncFailureRollsBackWorkflowReplace(t *testing.T) {
+	var mu sync.Mutex
+	failRequests := false
+	hookServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		shouldFail := failRequests
+		mu.Unlock()
+		w.Header().Set("Content-Type", "application/json")
+		if shouldFail {
+			w.WriteHeader(http.StatusInternalServerError)
+			_, _ = fmt.Fprint(w, `{"message":"boom"}`)
+			return
+		}
+		switch r.Method {
+		case http.MethodPost:
+			w.WriteHeader(http.StatusCreated)
+			_, _ = fmt.Fprint(w, `{"id":501}`)
+		case http.MethodPatch:
+			w.WriteHeader(http.StatusOK)
+			_, _ = fmt.Fprint(w, `{}`)
+		default:
+			w.WriteHeader(http.StatusNoContent)
+		}
+	}))
+	defer hookServer.Close()
+	t.Setenv("GITHUB_API_BASE_URL", hookServer.URL)
+	t.Setenv("PUBLIC_BASE_URL", "https://example.com")
+	router, _ := newWorkflowRouter(t)
+	token, userID := registerLocalUser(t)
+	createGitHubAccount(t, userID, "rollback-replace-token")
+
+	view := createWorkflow(t, router, token, githubWorkflowInput("new_issue", "octo/hello", true))
+	t.Cleanup(func() {
+		database.DB().Where("id = ?", view.ID).Delete(&models.Workflow{})
+	})
+
+	mu.Lock()
+	failRequests = true
+	mu.Unlock()
+
+	replacement := githubWorkflowInput("new_pr", "octo/hello", true)
+	replacement.Name = "Changed GitHub workflow"
+	w := doJSON(router, http.MethodPut, "/workflows/"+itoa(view.ID), token, replacement)
+	if w.Code != http.StatusBadRequest {
+		t.Fatalf("replace with failing GitHub API: expected %d, got %d: %s", http.StatusBadRequest, w.Code, w.Body.String())
+	}
+
+	w = doRequest(router, http.MethodGet, "/workflows/"+itoa(view.ID), token, nil)
+	if w.Code != http.StatusOK {
+		t.Fatalf("get workflow: expected %d, got %d: %s", http.StatusOK, w.Code, w.Body.String())
+	}
+	var response struct {
+		Workflow workflow.WorkflowView `json:"workflow"`
+	}
+	if err := json.Unmarshal(w.Body.Bytes(), &response); err != nil {
+		t.Fatalf("invalid workflow response: %v", err)
+	}
+	if response.Workflow.Name != view.Name {
+		t.Errorf("workflow name = %q, want original %q", response.Workflow.Name, view.Name)
+	}
+	var trigger *workflow.NodeView
+	for index := range response.Workflow.Nodes {
+		if response.Workflow.Nodes[index].Ref == "trigger" {
+			trigger = &response.Workflow.Nodes[index]
+			break
+		}
+	}
+	if trigger == nil || trigger.Name != "new_issue" || trigger.Params["repo"] != "octo/hello" {
+		t.Fatalf("workflow trigger was not restored: %+v", trigger)
+	}
+}
+
+func TestGitHubWebhookSyncFailureRollsBackEnable(t *testing.T) {
+	hookServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		if r.Method == http.MethodPost {
+			w.WriteHeader(http.StatusInternalServerError)
+			_, _ = fmt.Fprint(w, `{"message":"boom"}`)
+			return
+		}
+		w.WriteHeader(http.StatusNoContent)
+	}))
+	defer hookServer.Close()
+	t.Setenv("GITHUB_API_BASE_URL", hookServer.URL)
+	t.Setenv("PUBLIC_BASE_URL", "https://example.com")
+	router, _ := newWorkflowRouter(t)
+	token, userID := registerLocalUser(t)
+	createGitHubAccount(t, userID, "rollback-enable-token")
+
+	view := createWorkflow(t, router, token, githubWorkflowInput("new_issue", "octo/hello", false))
+	t.Cleanup(func() {
+		database.DB().Where("id = ?", view.ID).Delete(&models.Workflow{})
+	})
+
+	w := doJSON(router, http.MethodPatch, "/workflows/"+itoa(view.ID), token, map[string]any{"enabled": true})
+	if w.Code != http.StatusBadRequest {
+		t.Fatalf("enable with failing GitHub API: expected %d, got %d: %s", http.StatusBadRequest, w.Code, w.Body.String())
+	}
+
+	w = doRequest(router, http.MethodGet, "/workflows/"+itoa(view.ID), token, nil)
+	if w.Code != http.StatusOK {
+		t.Fatalf("get workflow: expected %d, got %d: %s", http.StatusOK, w.Code, w.Body.String())
+	}
+	var response struct {
+		Workflow workflow.WorkflowView `json:"workflow"`
+	}
+	if err := json.Unmarshal(w.Body.Bytes(), &response); err != nil {
+		t.Fatalf("invalid workflow response: %v", err)
+	}
+	if response.Workflow.Enabled {
+		t.Fatal("workflow should remain disabled after failed webhook registration")
+	}
+	var count int64
+	if err := database.DB().Model(&models.WorkflowProviderWebhook{}).Where("workflow_id = ?", view.ID).Count(&count).Error; err != nil {
+		t.Fatalf("counting webhook registrations: %v", err)
+	}
+	if count != 0 {
+		t.Fatalf("failed enable should not leave a webhook registration")
+	}
+}
+
+func TestDisableWorkflowKeepsProviderWebhookWhenTokenUnavailable(t *testing.T) {
+	var mu sync.Mutex
+	patchCalls := 0
+	hookServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch r.Method {
+		case http.MethodPost:
+			w.WriteHeader(http.StatusCreated)
+			_, _ = fmt.Fprint(w, `{"id":601}`)
+		case http.MethodPatch:
+			mu.Lock()
+			patchCalls++
+			mu.Unlock()
+			w.WriteHeader(http.StatusOK)
+			_, _ = fmt.Fprint(w, `{}`)
+		default:
+			w.WriteHeader(http.StatusNoContent)
+		}
+	}))
+	defer hookServer.Close()
+	t.Setenv("GITHUB_API_BASE_URL", hookServer.URL)
+	t.Setenv("PUBLIC_BASE_URL", "https://example.com")
+	router, _ := newWorkflowRouter(t)
+	token, userID := registerLocalUser(t)
+	account := createGitHubAccount(t, userID, "disable-token")
+
+	view := createWorkflow(t, router, token, githubWorkflowInput("new_issue", "octo/hello", true))
+	t.Cleanup(func() {
+		database.DB().Where("id = ?", view.ID).Delete(&models.Workflow{})
+	})
+	if err := database.DB().Model(&models.OAuthAccount{}).
+		Where("id = ?", account.ID).
+		Updates(map[string]any{"token_expiry": time.Now().Add(-time.Hour)}).Error; err != nil {
+		t.Fatalf("expiring account token: %v", err)
+	}
+
+	w := doJSON(router, http.MethodPatch, "/workflows/"+itoa(view.ID), token, map[string]any{"enabled": false})
+	if w.Code != http.StatusOK {
+		t.Fatalf("disable with expired token: expected %d, got %d: %s", http.StatusOK, w.Code, w.Body.String())
+	}
+	var registration models.WorkflowProviderWebhook
+	if err := database.DB().Where("workflow_id = ?", view.ID).First(&registration).Error; err != nil {
+		t.Fatalf("webhook registration should be retained while disabled: %v", err)
+	}
+	if webhookRegistrationHookID(registration) != 601 {
+		t.Fatalf("unexpected registration after disable: %+v", registration)
+	}
+
+	if err := database.DB().Model(&models.OAuthAccount{}).
+		Where("id = ?", account.ID).
+		Updates(map[string]any{"token_expiry": nil}).Error; err != nil {
+		t.Fatalf("clearing account token expiry: %v", err)
+	}
+	w = doJSON(router, http.MethodPatch, "/workflows/"+itoa(view.ID), token, map[string]any{"enabled": true})
+	if w.Code != http.StatusOK {
+		t.Fatalf("enable after relink: expected %d, got %d: %s", http.StatusOK, w.Code, w.Body.String())
+	}
+	mu.Lock()
+	gotPatchCalls := patchCalls
+	mu.Unlock()
+	if gotPatchCalls != 1 {
+		t.Fatalf("expected one hook reactivation call, got %d", gotPatchCalls)
+	}
+	var count int64
+	if err := database.DB().Model(&models.WorkflowProviderWebhook{}).Where("workflow_id = ?", view.ID).Count(&count).Error; err != nil {
+		t.Fatalf("counting webhook registrations: %v", err)
+	}
+	if count != 1 {
+		t.Fatalf("expected the existing registration to be reused, got %d registrations", count)
+	}
+}

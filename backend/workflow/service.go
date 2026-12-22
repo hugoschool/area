@@ -386,12 +386,26 @@ func (s *Service) ReplaceWorkflow(ctx context.Context, userID, workflowID int64,
 		return WorkflowView{}, err
 	}
 
+	previous, err := s.store.GetWorkflow(ctx, userID, workflowID)
+	if err != nil {
+		return WorkflowView{}, err
+	}
+
 	nodes, edges := buildModels(input)
 	graph, err := s.store.ReplaceWorkflow(ctx, userID, workflowID, strings.TrimSpace(input.Name), input.Enabled, nodes, edges)
 	if err != nil {
 		return WorkflowView{}, err
 	}
 	if err := s.syncTriggerResources(ctx, graph); err != nil {
+		restoreInput := graphInput(previous)
+		restoreNodes, restoreEdges := buildModels(restoreInput)
+		if _, restoreErr := s.store.ReplaceWorkflow(ctx, userID, workflowID, previous.Workflow.Name, previous.Workflow.Enabled, restoreNodes, restoreEdges); restoreErr != nil {
+			log.Printf("workflow: restoring workflow %d after trigger sync failure: %v", workflowID, restoreErr)
+		} else if restored, getErr := s.store.GetWorkflowByID(ctx, workflowID); getErr != nil {
+			log.Printf("workflow: reloading restored workflow %d after trigger sync failure: %v", workflowID, getErr)
+		} else if syncErr := s.syncTriggerResources(ctx, restored); syncErr != nil {
+			log.Printf("workflow: reconciling triggers for restored workflow %d after trigger sync failure: %v", workflowID, syncErr)
+		}
 		return WorkflowView{}, err
 	}
 	graph, err = s.store.GetWorkflowByID(ctx, graph.Workflow.ID)
@@ -420,11 +434,21 @@ func (s *Service) SetEnabled(ctx context.Context, userID, workflowID int64, enab
 			return WorkflowView{}, err
 		}
 	}
+	previousEnabled := graph.Workflow.Enabled
 	graph, err = s.store.SetEnabled(ctx, userID, workflowID, enabled)
 	if err != nil {
 		return WorkflowView{}, err
 	}
 	if err := s.syncTriggerResources(ctx, graph); err != nil {
+		if previousEnabled != enabled {
+			if _, restoreErr := s.store.SetEnabled(ctx, userID, workflowID, previousEnabled); restoreErr != nil {
+				log.Printf("workflow: restoring enabled state of workflow %d after trigger sync failure: %v", workflowID, restoreErr)
+			} else if restored, getErr := s.store.GetWorkflowByID(ctx, workflowID); getErr != nil {
+				log.Printf("workflow: reloading workflow %d after restoring enabled state: %v", workflowID, getErr)
+			} else if syncErr := s.syncTriggerResources(ctx, restored); syncErr != nil {
+				log.Printf("workflow: reconciling triggers for workflow %d after restoring enabled state: %v", workflowID, syncErr)
+			}
+		}
 		return WorkflowView{}, err
 	}
 	return s.view(ctx, graph)

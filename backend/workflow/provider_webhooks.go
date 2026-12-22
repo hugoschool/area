@@ -203,9 +203,10 @@ func (s *Service) syncProviderWebhook(ctx context.Context, graph *Graph, trigger
 		}
 		token, err := s.providerAccessToken(ctx, graph.Workflow.UserID, trigger.Service)
 		if err != nil {
-			if deleteErr := s.store.DeleteProviderWebhook(ctx, graph.Workflow.ID); deleteErr != nil {
-				return deleteErr
-			}
+			// Keep the local registration so the hook can be deactivated or
+			// deleted once the linked account token is usable again. Disabled
+			// workflows already ignore deliveries.
+			log.Printf("workflow: cannot deactivate %s webhook for workflow %d: %v", existing.Provider, graph.Workflow.ID, err)
 			return nil
 		}
 		metadata, err := lifecycle.SyncWebhook(ctx, ProviderWebhookSyncRequest{
