@@ -9,13 +9,7 @@ export type JsonValue =
     | { [key: string]: JsonValue };
 
 export type ParamType =
-    | "string"
-    | "text"
-    | "number"
-    | "boolean"
-    | "select"
-    | "url"
-    | "json";
+    "string" | "text" | "number" | "boolean" | "select" | "url" | "json";
 
 export interface CatalogParamOption {
     value: string;
