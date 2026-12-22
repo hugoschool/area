@@ -325,6 +325,31 @@ func (s *Store) WebhookToken(ctx context.Context, workflowID int64) (string, boo
 	return token.Token, true, nil
 }
 
+func (s *Store) WebhookTokenRecord(ctx context.Context, workflowID int64) (*models.WorkflowWebhookToken, error) {
+	var token models.WorkflowWebhookToken
+	if err := s.db.WithContext(ctx).Where("workflow_id = ?", workflowID).First(&token).Error; err != nil {
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			return nil, nil
+		}
+		return nil, err
+	}
+	return &token, nil
+}
+
+func (s *Store) RestoreWebhookToken(ctx context.Context, workflowID int64, token *models.WorkflowWebhookToken) error {
+	return s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		if err := tx.Where("workflow_id = ?", workflowID).Delete(&models.WorkflowWebhookToken{}).Error; err != nil {
+			return err
+		}
+		if token == nil {
+			return nil
+		}
+		restored := *token
+		restored.WorkflowID = workflowID
+		return tx.Create(&restored).Error
+	})
+}
+
 func (s *Store) DeleteWebhookToken(ctx context.Context, workflowID int64) error {
 	return s.db.WithContext(ctx).
 		Where("workflow_id = ?", workflowID).
@@ -416,6 +441,32 @@ func (s *Store) DeleteTriggerStates(ctx context.Context, workflowID int64) error
 	return s.db.WithContext(ctx).
 		Where("workflow_id = ?", workflowID).
 		Delete(&models.WorkflowTriggerState{}).Error
+}
+
+func (s *Store) TriggerStates(ctx context.Context, workflowID int64) ([]models.WorkflowTriggerState, error) {
+	var states []models.WorkflowTriggerState
+	err := s.db.WithContext(ctx).
+		Where("workflow_id = ?", workflowID).
+		Order("node_id").
+		Find(&states).Error
+	return states, err
+}
+
+func (s *Store) RestoreTriggerStates(ctx context.Context, workflowID int64, states []models.WorkflowTriggerState) error {
+	return s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		if err := tx.Where("workflow_id = ?", workflowID).Delete(&models.WorkflowTriggerState{}).Error; err != nil {
+			return err
+		}
+		if len(states) == 0 {
+			return nil
+		}
+		restored := make([]models.WorkflowTriggerState, len(states))
+		for index := range states {
+			restored[index] = states[index]
+			restored[index].WorkflowID = workflowID
+		}
+		return tx.Create(&restored).Error
+	})
 }
 
 func (s *Store) TriggerState(ctx context.Context, workflowID int64) (*models.WorkflowTriggerState, error) {

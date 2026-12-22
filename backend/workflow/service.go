@@ -390,6 +390,14 @@ func (s *Service) ReplaceWorkflow(ctx context.Context, userID, workflowID int64,
 	if err != nil {
 		return WorkflowView{}, err
 	}
+	previousToken, err := s.store.WebhookTokenRecord(ctx, workflowID)
+	if err != nil {
+		return WorkflowView{}, err
+	}
+	previousStates, err := s.store.TriggerStates(ctx, workflowID)
+	if err != nil {
+		return WorkflowView{}, err
+	}
 
 	nodes, edges := buildModels(input)
 	graph, err := s.store.ReplaceWorkflow(ctx, userID, workflowID, strings.TrimSpace(input.Name), input.Enabled, nodes, edges)
@@ -401,10 +409,18 @@ func (s *Service) ReplaceWorkflow(ctx context.Context, userID, workflowID int64,
 		restoreNodes, restoreEdges := buildModels(restoreInput)
 		if _, restoreErr := s.store.ReplaceWorkflow(ctx, userID, workflowID, previous.Workflow.Name, previous.Workflow.Enabled, restoreNodes, restoreEdges); restoreErr != nil {
 			log.Printf("workflow: restoring workflow %d after trigger sync failure: %v", workflowID, restoreErr)
-		} else if restored, getErr := s.store.GetWorkflowByID(ctx, workflowID); getErr != nil {
-			log.Printf("workflow: reloading restored workflow %d after trigger sync failure: %v", workflowID, getErr)
-		} else if syncErr := s.syncTriggerResources(ctx, restored); syncErr != nil {
-			log.Printf("workflow: reconciling triggers for restored workflow %d after trigger sync failure: %v", workflowID, syncErr)
+		} else {
+			if restoreErr := s.store.RestoreWebhookToken(ctx, workflowID, previousToken); restoreErr != nil {
+				log.Printf("workflow: restoring webhook token for workflow %d: %v", workflowID, restoreErr)
+			}
+			if restoreErr := s.store.RestoreTriggerStates(ctx, workflowID, previousStates); restoreErr != nil {
+				log.Printf("workflow: restoring trigger states for workflow %d: %v", workflowID, restoreErr)
+			}
+			if restored, getErr := s.store.GetWorkflowByID(ctx, workflowID); getErr != nil {
+				log.Printf("workflow: reloading restored workflow %d after trigger sync failure: %v", workflowID, getErr)
+			} else if syncErr := s.reconcileProviderWebhook(ctx, restored); syncErr != nil {
+				log.Printf("workflow: reconciling provider webhook for restored workflow %d: %v", workflowID, syncErr)
+			}
 		}
 		return WorkflowView{}, err
 	}
@@ -885,6 +901,19 @@ func (s *Service) syncTriggerResources(ctx context.Context, graph *Graph) error 
 	}
 
 	if providerWebhook {
+		return s.syncProviderWebhook(ctx, graph, trigger)
+	}
+	return s.removeProviderWebhook(ctx, graph)
+}
+
+func (s *Service) reconcileProviderWebhook(ctx context.Context, graph *Graph) error {
+	trigger, ok := graph.TriggerNode()
+	if !ok {
+		return s.removeProviderWebhook(ctx, graph)
+	}
+	def, known := s.catalog.Action(trigger.Service, trigger.Name)
+	_, hasWebhookHandler := s.catalog.ActionWebhookHandler(trigger.Service, trigger.Name)
+	if known && def.Trigger == TriggerWebhook && hasWebhookHandler {
 		return s.syncProviderWebhook(ctx, graph, trigger)
 	}
 	return s.removeProviderWebhook(ctx, graph)
