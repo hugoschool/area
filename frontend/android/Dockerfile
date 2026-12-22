@@ -1,5 +1,5 @@
 # Builds the web app and syncs it into the native Android project
-FROM ghcr.io/pnpm/pnpm:12.29.0@sha256:c1e1c5314d3d41c540c138073b33094f482ebbff3e8b6f80e3ad62157664377c AS web
+FROM ghcr.io/pnpm/pnpm:12.30.1@sha256:3124aecab7198bf53e203bad0cb9bb21e07840bffaad6482737bc7ec28c4a448 AS web
 
 WORKDIR /app
 COPY package.json pnpm-lock.yaml ./
@@ -38,7 +38,7 @@ WORKDIR /app/android
 RUN --mount=type=cache,target=/root/.gradle ./gradlew --no-daemon assembleDebug
 
 # Serves the APK so it can be downloaded straight from a device
-FROM nginx:1.29-alpine@sha256:5616878291a2eed594aee8db4dade5878cf7edcb475e59193904b198d9b830de
+FROM nginx:1.31-alpine@sha256:25a0ee122bb000ec1286aa01f6dd34c8e01fb1a2c730e723398c513093cdc2c8
 
 COPY android/nginx.conf /etc/nginx/conf.d/default.conf
 COPY --from=android /app/android/app/build/outputs/apk/debug/app-debug.apk /var/www/
