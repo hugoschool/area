@@ -101,6 +101,12 @@ pnpm build
 
 # Run the production build
 pnpm start
+
+# Check TypeScript types (includes React Router type generation)
+pnpm typecheck
+
+# Check formatting and lint rules
+pnpm biome ci
 ```
 
 The development server runs on [http://localhost:5173](http://localhost:5173) by default.

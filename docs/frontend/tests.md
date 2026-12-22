@@ -23,18 +23,13 @@ pnpm vitest run app/lib/workflow.test.ts
 
 # Run tests whose name matches a string
 pnpm vitest run -t "validateDraft"
-
-# Check TypeScript types (includes React Router type generation)
-pnpm typecheck
-
-# Check formatting and lint rules
-pnpm biome ci
 ```
 
 CI runs `pnpm test:coverage` in the frontend test job and writes the coverage
-summary to the GitHub Actions job summary. The local report is written to
-`frontend/coverage/`; open `frontend/coverage/index.html` to inspect uncovered
-lines.
+summary to the GitHub Actions job summary.
+
+The local report is written to `frontend/coverage/`;
+open `frontend/coverage/index.html` to inspect uncovered lines.
 
 ## Configuration
 
