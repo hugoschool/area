@@ -263,10 +263,14 @@ func (e *Engine) resolveAccount(ctx context.Context, input ExecutionInput, node 
 		if err != nil {
 			return nil, fmt.Errorf("workflow: resolving account for %s/%s: %w", node.Service, node.Name, err)
 		}
+		token, err := e.accounts.AccessToken(ctx, input.UserID, account.ID, node.Service)
+		if err != nil {
+			return nil, fmt.Errorf("workflow: resolving account for %s/%s: %w", node.Service, node.Name, err)
+		}
 		return &AccountCredentials{
 			ID:          account.ID,
 			Provider:    node.Service,
-			AccessToken: account.AccessToken,
+			AccessToken: token,
 		}, nil
 	}
 	if e.accounts == nil {

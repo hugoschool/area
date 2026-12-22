@@ -287,6 +287,123 @@ func TestEngineFailsWhenAccountResolutionFails(t *testing.T) {
 	}
 }
 
+type fakeAutoAccountResolver struct {
+	account      models.OAuthAccount
+	accountCalls int
+	tokenCalls   int
+	token        string
+	err          error
+}
+
+func (r *fakeAutoAccountResolver) AccountForService(_ context.Context, userID int64, service string) (models.OAuthAccount, error) {
+	r.accountCalls++
+	account := r.account
+	account.UserID = userID
+	account.Provider = service
+	return account, nil
+}
+
+func (r *fakeAutoAccountResolver) AccessToken(_ context.Context, userID, accountID int64, provider string) (string, error) {
+	r.tokenCalls++
+	if r.err != nil {
+		return "", r.err
+	}
+	return r.token, nil
+}
+
+func TestEngineAutoResolvedAccountValidatesAccessToken(t *testing.T) {
+	catalog := testCatalog(t)
+	var got *workflow.AccountCredentials
+	if err := catalog.RegisterReaction(workflow.ReactionDefinition{
+		Service:         "test",
+		Name:            "auto_account",
+		DisplayName:     "Auto account",
+		RequiresAccount: true,
+		Publishes:       []workflow.Publish{{Key: "result", Type: workflow.PublishString}},
+	}, workflow.ReactionFunc(func(_ context.Context, node workflow.NodeContext) (map[string]any, error) {
+		got = node.Account
+		return map[string]any{"result": "ok"}, nil
+	})); err != nil {
+		t.Fatal(err)
+	}
+
+	graph := testGraph(t, []models.WorkflowNode{
+		nodeModel(1, "trigger", workflow.KindAction, "start", nil),
+		nodeModel(2, "node_2", workflow.KindReaction, "auto_account", nil),
+	}, []models.WorkflowEdge{
+		edgeModel(1, 1, 2, ""),
+	})
+	resolver := &fakeAutoAccountResolver{
+		account: models.OAuthAccount{ID: 88},
+		token:   "validated-token",
+	}
+	engine := workflow.NewEngine(catalog, workflow.WithAccountResolver(resolver))
+	recorder := &recordedSteps{}
+	err := engine.Execute(context.Background(), workflow.ExecutionInput{
+		WorkflowID:    1,
+		RunID:         1,
+		UserID:        9,
+		TriggerNodeID: 1,
+		Event:         workflow.Event{Payload: map[string]any{}},
+		Graph:         graph,
+	}, recorder)
+	if err != nil {
+		t.Fatalf("execute: %v", err)
+	}
+	if resolver.accountCalls != 1 || resolver.tokenCalls != 1 {
+		t.Fatalf("unexpected resolver calls: accounts=%d tokens=%d", resolver.accountCalls, resolver.tokenCalls)
+	}
+	if got == nil || got.ID != 88 || got.AccessToken != "validated-token" {
+		t.Fatalf("unexpected credentials: %+v", got)
+	}
+}
+
+func TestEngineAutoResolvedAccountRejectsUnusableToken(t *testing.T) {
+	catalog := testCatalog(t)
+	if err := catalog.RegisterReaction(workflow.ReactionDefinition{
+		Service:         "test",
+		Name:            "auto_account",
+		DisplayName:     "Auto account",
+		RequiresAccount: true,
+		Publishes:       []workflow.Publish{{Key: "result", Type: workflow.PublishString}},
+	}, workflow.ReactionFunc(func(context.Context, workflow.NodeContext) (map[string]any, error) {
+		t.Fatal("reaction should not run when the account token is unusable")
+		return nil, nil
+	})); err != nil {
+		t.Fatal(err)
+	}
+
+	graph := testGraph(t, []models.WorkflowNode{
+		nodeModel(1, "trigger", workflow.KindAction, "start", nil),
+		nodeModel(2, "node_2", workflow.KindReaction, "auto_account", nil),
+	}, []models.WorkflowEdge{
+		edgeModel(1, 1, 2, ""),
+	})
+	resolver := &fakeAutoAccountResolver{
+		account: models.OAuthAccount{ID: 88},
+		err:     errors.New("workflow: account 88 access token has expired; relink the provider"),
+	}
+	engine := workflow.NewEngine(catalog, workflow.WithAccountResolver(resolver))
+	recorder := &recordedSteps{}
+	err := engine.Execute(context.Background(), workflow.ExecutionInput{
+		WorkflowID:    1,
+		RunID:         1,
+		UserID:        9,
+		TriggerNodeID: 1,
+		Event:         workflow.Event{Payload: map[string]any{}},
+		Graph:         graph,
+	}, recorder)
+	if err == nil {
+		t.Fatal("expected account token validation failure")
+	}
+	if resolver.tokenCalls != 1 {
+		t.Fatalf("expected one token validation call, got %d", resolver.tokenCalls)
+	}
+	if len(recorder.steps) != 1 || recorder.steps[0].Status != models.StepFailed {
+		t.Fatalf("expected one failed step, got %+v", recorder.steps)
+	}
+}
+
 func TestEngineRequiresResolverForAccountNodes(t *testing.T) {
 	accountID := int64(77)
 	node := nodeModel(2, "node_2", workflow.KindReaction, "record", map[string]any{"value": "x"})
