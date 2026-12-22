@@ -177,23 +177,39 @@ func TestEngineStopsWhenReactionFails(t *testing.T) {
 }
 
 type fakeAccountResolver struct {
+	accountID *int64
 	token     string
 	err       error
 	calls     int
 	userID    int64
-	accountID int64
+	requested *int64
 	provider  string
 }
 
-func (r *fakeAccountResolver) AccessToken(_ context.Context, userID, accountID int64, provider string) (string, error) {
+func (r *fakeAccountResolver) ResolveAccount(_ context.Context, userID int64, accountID *int64, provider string) (*workflow.AccountCredentials, error) {
 	r.calls++
 	r.userID = userID
-	r.accountID = accountID
 	r.provider = provider
-	if r.err != nil {
-		return "", r.err
+	if accountID != nil {
+		requested := *accountID
+		r.requested = &requested
+	} else {
+		r.requested = nil
 	}
-	return r.token, nil
+	if r.err != nil {
+		return nil, r.err
+	}
+	id := int64(0)
+	if accountID != nil {
+		id = *accountID
+	} else if r.accountID != nil {
+		id = *r.accountID
+	}
+	return &workflow.AccountCredentials{
+		ID:          id,
+		Provider:    provider,
+		AccessToken: r.token,
+	}, nil
 }
 
 func TestEngineInjectsResolvedAccountToken(t *testing.T) {
@@ -242,7 +258,7 @@ func TestEngineInjectsResolvedAccountToken(t *testing.T) {
 	if err != nil {
 		t.Fatalf("execute: %v", err)
 	}
-	if resolver.calls != 1 || resolver.userID != 9 || resolver.accountID != 77 || resolver.provider != "test" {
+	if resolver.calls != 1 || resolver.userID != 9 || resolver.requested == nil || *resolver.requested != 77 || resolver.provider != "test" {
 		t.Fatalf("unexpected resolver call: %+v", resolver)
 	}
 	if gotToken != "resolved-token" || gotProvider != "test" || gotAccountID != 77 {
@@ -287,30 +303,6 @@ func TestEngineFailsWhenAccountResolutionFails(t *testing.T) {
 	}
 }
 
-type fakeAutoAccountResolver struct {
-	account      models.OAuthAccount
-	accountCalls int
-	tokenCalls   int
-	token        string
-	err          error
-}
-
-func (r *fakeAutoAccountResolver) AccountForService(_ context.Context, userID int64, service string) (models.OAuthAccount, error) {
-	r.accountCalls++
-	account := r.account
-	account.UserID = userID
-	account.Provider = service
-	return account, nil
-}
-
-func (r *fakeAutoAccountResolver) AccessToken(_ context.Context, userID, accountID int64, provider string) (string, error) {
-	r.tokenCalls++
-	if r.err != nil {
-		return "", r.err
-	}
-	return r.token, nil
-}
-
 func TestEngineAutoResolvedAccountValidatesAccessToken(t *testing.T) {
 	catalog := testCatalog(t)
 	var got *workflow.AccountCredentials
@@ -333,9 +325,10 @@ func TestEngineAutoResolvedAccountValidatesAccessToken(t *testing.T) {
 	}, []models.WorkflowEdge{
 		edgeModel(1, 1, 2, ""),
 	})
-	resolver := &fakeAutoAccountResolver{
-		account: models.OAuthAccount{ID: 88},
-		token:   "validated-token",
+	autoID := int64(88)
+	resolver := &fakeAccountResolver{
+		accountID: &autoID,
+		token:     "validated-token",
 	}
 	engine := workflow.NewEngine(catalog, workflow.WithAccountResolver(resolver))
 	recorder := &recordedSteps{}
@@ -350,8 +343,8 @@ func TestEngineAutoResolvedAccountValidatesAccessToken(t *testing.T) {
 	if err != nil {
 		t.Fatalf("execute: %v", err)
 	}
-	if resolver.accountCalls != 1 || resolver.tokenCalls != 1 {
-		t.Fatalf("unexpected resolver calls: accounts=%d tokens=%d", resolver.accountCalls, resolver.tokenCalls)
+	if resolver.calls != 1 || resolver.requested != nil || resolver.userID != 9 || resolver.provider != "test" {
+		t.Fatalf("unexpected resolver call: %+v", resolver)
 	}
 	if got == nil || got.ID != 88 || got.AccessToken != "validated-token" {
 		t.Fatalf("unexpected credentials: %+v", got)
@@ -379,9 +372,8 @@ func TestEngineAutoResolvedAccountRejectsUnusableToken(t *testing.T) {
 	}, []models.WorkflowEdge{
 		edgeModel(1, 1, 2, ""),
 	})
-	resolver := &fakeAutoAccountResolver{
-		account: models.OAuthAccount{ID: 88},
-		err:     errors.New("workflow: account 88 access token has expired; relink the provider"),
+	resolver := &fakeAccountResolver{
+		err: errors.New("workflow: account 88 access token has expired; relink the provider"),
 	}
 	engine := workflow.NewEngine(catalog, workflow.WithAccountResolver(resolver))
 	recorder := &recordedSteps{}
@@ -396,8 +388,8 @@ func TestEngineAutoResolvedAccountRejectsUnusableToken(t *testing.T) {
 	if err == nil {
 		t.Fatal("expected account token validation failure")
 	}
-	if resolver.tokenCalls != 1 {
-		t.Fatalf("expected one token validation call, got %d", resolver.tokenCalls)
+	if resolver.calls != 1 || resolver.requested != nil {
+		t.Fatalf("unexpected resolver call: %+v", resolver)
 	}
 	if len(recorder.steps) != 1 || recorder.steps[0].Status != models.StepFailed {
 		t.Fatalf("expected one failed step, got %+v", recorder.steps)

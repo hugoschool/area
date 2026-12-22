@@ -29,7 +29,7 @@ type ExecutionInput struct {
 }
 
 type AccountResolver interface {
-	AccessToken(ctx context.Context, userID, accountID int64, provider string) (string, error)
+	ResolveAccount(ctx context.Context, userID int64, accountID *int64, provider string) (*AccountCredentials, error)
 }
 
 type EngineOption func(*Engine)
@@ -246,45 +246,17 @@ func (e *Engine) requiresAccount(node models.WorkflowNode) bool {
 }
 
 func (e *Engine) resolveAccount(ctx context.Context, input ExecutionInput, node models.WorkflowNode) (*AccountCredentials, error) {
-	if node.AccountID == nil {
-		if !e.requiresAccount(node) {
-			return nil, nil
-		}
-		if e.accounts == nil {
-			return nil, errors.New("workflow: account resolver is not configured")
-		}
-		resolver, ok := e.accounts.(interface {
-			AccountForService(ctx context.Context, userID int64, service string) (models.OAuthAccount, error)
-		})
-		if !ok {
-			return nil, errors.New("workflow: account resolver cannot resolve linked accounts")
-		}
-		account, err := resolver.AccountForService(ctx, input.UserID, node.Service)
-		if err != nil {
-			return nil, fmt.Errorf("workflow: resolving account for %s/%s: %w", node.Service, node.Name, err)
-		}
-		token, err := e.accounts.AccessToken(ctx, input.UserID, account.ID, node.Service)
-		if err != nil {
-			return nil, fmt.Errorf("workflow: resolving account for %s/%s: %w", node.Service, node.Name, err)
-		}
-		return &AccountCredentials{
-			ID:          account.ID,
-			Provider:    node.Service,
-			AccessToken: token,
-		}, nil
+	if node.AccountID == nil && !e.requiresAccount(node) {
+		return nil, nil
 	}
 	if e.accounts == nil {
 		return nil, errors.New("workflow: account resolver is not configured")
 	}
-	token, err := e.accounts.AccessToken(ctx, input.UserID, *node.AccountID, node.Service)
+	account, err := e.accounts.ResolveAccount(ctx, input.UserID, node.AccountID, node.Service)
 	if err != nil {
 		return nil, fmt.Errorf("workflow: resolving account for %s/%s: %w", node.Service, node.Name, err)
 	}
-	return &AccountCredentials{
-		ID:          *node.AccountID,
-		Provider:    node.Service,
-		AccessToken: token,
-	}, nil
+	return account, nil
 }
 
 func safeCondition(ctx context.Context, handler ConditionHandler, node NodeContext) (result bool, err error) {

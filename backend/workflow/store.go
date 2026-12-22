@@ -568,6 +568,28 @@ func (s *Store) AccountForService(ctx context.Context, userID int64, service str
 	return account, err
 }
 
+// ResolveAccount resolves the credentials for an explicit account or, when
+// accountID is nil, for the user's linked account for the provider.
+func (s *Store) ResolveAccount(ctx context.Context, userID int64, accountID *int64, provider string) (*AccountCredentials, error) {
+	id := accountID
+	if id == nil {
+		account, err := s.AccountForService(ctx, userID, provider)
+		if err != nil {
+			return nil, err
+		}
+		id = &account.ID
+	}
+	token, err := s.AccessToken(ctx, userID, *id, provider)
+	if err != nil {
+		return nil, err
+	}
+	return &AccountCredentials{
+		ID:          *id,
+		Provider:    provider,
+		AccessToken: token,
+	}, nil
+}
+
 // AccessToken resolves the usable access token of an account linked to the
 // given user and provider. The token must never be included in logs or errors.
 func (s *Store) AccessToken(ctx context.Context, userID, accountID int64, provider string) (string, error) {
