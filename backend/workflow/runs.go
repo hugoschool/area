@@ -177,17 +177,24 @@ func (s *Store) PurgeRuns(ctx context.Context, before time.Time) error {
 		Delete(&models.WorkflowRun{}).Error
 }
 
-// FailExpiredRuns fails running runs whose lease expired. Rows without a lease
-// from before the lease migration fall back to started_at so a rolling upgrade
-// gets one lease duration of grace.
+// FailExpiredRuns fails running runs whose lease expired. Running rows without
+// a lease (created before the lease migration) are adopted with a full lease the
+// first time they are seen so a rolling upgrade gets one lease duration of
+// grace before they can be failed.
 func (s *Store) FailExpiredRuns(ctx context.Context, now time.Time, lease time.Duration) (int64, error) {
+	if err := s.db.WithContext(ctx).Model(&models.WorkflowRun{}).
+		Where("status = ? AND lease_expires_at IS NULL", models.RunRunning).
+		Update("lease_expires_at", now.Add(lease)).Error; err != nil {
+		return 0, err
+	}
 	cutoff := now.Add(-lease)
 	result := s.db.WithContext(ctx).Model(&models.WorkflowRun{}).
-		Where("status = ? AND COALESCE(lease_expires_at, started_at, created_at) < ?", models.RunRunning, cutoff).
+		Where("status = ? AND lease_expires_at < ?", models.RunRunning, cutoff).
 		Updates(map[string]any{
-			"status":      models.RunFailed,
-			"error":       "interrupted by worker crash",
-			"finished_at": now,
+			"status":           models.RunFailed,
+			"error":            "interrupted by worker crash",
+			"finished_at":      now,
+			"lease_expires_at": nil,
 		})
 	return result.RowsAffected, result.Error
 }
