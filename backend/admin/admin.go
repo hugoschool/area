@@ -44,7 +44,7 @@ func ConfiguredAdminUsernames() map[string]bool {
 
 // IsConfiguredAdmin reports whether username is listed in ADMIN_USERNAMES.
 func IsConfiguredAdmin(username string) bool {
-	return ConfiguredAdminUsernames()[strings.TrimSpace(username)]
+	return ConfiguredAdminUsernames()[username]
 }
 
 // PromoteConfiguredAdmins grants the administrator role to existing users named

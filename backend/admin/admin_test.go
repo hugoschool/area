@@ -15,6 +15,9 @@ func TestConfiguredAdminUsernames(t *testing.T) {
 	if !admin.IsConfiguredAdmin("alice") || admin.IsConfiguredAdmin("charlie") {
 		t.Fatal("unexpected IsConfiguredAdmin result")
 	}
+	if admin.IsConfiguredAdmin(" alice ") || admin.IsConfiguredAdmin(" alice") {
+		t.Fatal("configured admin match must not accept a different padded username")
+	}
 }
 
 func TestConfiguredAdminUsernamesEmpty(t *testing.T) {
