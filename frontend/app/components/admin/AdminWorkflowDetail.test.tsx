@@ -130,4 +130,52 @@ describe("AdminWorkflowDetail", () => {
         expect(await screen.findByText("Login page")).toBeInTheDocument();
         expect(localStorage.getItem("token")).toBeNull();
     });
+
+    it("shows a logs error when refreshing execution records fails", async () => {
+        let runsCalls = 0;
+        server.use(
+            http.get(`${base}/admin/users/2/workflows/7`, () =>
+                HttpResponse.json({ workflow: rawWorkflow }),
+            ),
+            http.get(`${base}/admin/users/2/workflows/7/runs`, () => {
+                runsCalls += 1;
+                return runsCalls === 1
+                    ? HttpResponse.json({ runs: [rawRun] })
+                    : HttpResponse.json({}, { status: 500 });
+            }),
+        );
+        const user = userEvent.setup();
+        renderWorkflow();
+
+        await screen.findByRole("link", { name: /#12/ });
+        await user.click(screen.getByRole("button", { name: "Refresh" }));
+
+        expect(await screen.findByRole("alert")).toHaveTextContent(
+            "Could not load the logs, try again.",
+        );
+    });
+
+    it("shows forbidden when refreshing execution records is rejected", async () => {
+        let runsCalls = 0;
+        server.use(
+            http.get(`${base}/admin/users/2/workflows/7`, () =>
+                HttpResponse.json({ workflow: rawWorkflow }),
+            ),
+            http.get(`${base}/admin/users/2/workflows/7/runs`, () => {
+                runsCalls += 1;
+                return runsCalls === 1
+                    ? HttpResponse.json({ runs: [rawRun] })
+                    : HttpResponse.json({}, { status: 403 });
+            }),
+        );
+        const user = userEvent.setup();
+        renderWorkflow();
+
+        await screen.findByRole("link", { name: /#12/ });
+        await user.click(screen.getByRole("button", { name: "Refresh" }));
+
+        expect(await screen.findByRole("alert")).toHaveTextContent(
+            "Administrator access required.",
+        );
+    });
 });

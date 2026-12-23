@@ -86,7 +86,11 @@ export default function AdminWorkflowDetail() {
                 handleUnauthorized();
                 return;
             }
-            setLogsError("admin.workflowNotFound");
+            if (err instanceof ApiError && err.status === 403) {
+                setLogsError("admin.forbidden");
+                return;
+            }
+            setLogsError("workflows.detail.logsError");
         }
     }
 

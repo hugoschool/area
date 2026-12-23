@@ -96,7 +96,11 @@ export default function AdminRunDetail() {
                 handleUnauthorized();
                 return;
             }
-            setLogsError("admin.runNotFound");
+            if (err instanceof ApiError && err.status === 403) {
+                setLogsError("admin.forbidden");
+                return;
+            }
+            setLogsError("workflows.detail.logsError");
         }
     }
 

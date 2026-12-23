@@ -1,4 +1,5 @@
 import { render, screen } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import { HttpResponse, http } from "msw";
 import { MemoryRouter, Route, Routes } from "react-router";
 import { server } from "~/test/server";
@@ -131,5 +132,32 @@ describe("AdminRunDetail", () => {
         renderRun();
         expect(await screen.findByText("Login page")).toBeInTheDocument();
         expect(localStorage.getItem("token")).toBeNull();
+    });
+
+    it("shows a logs error when refreshing execution records fails", async () => {
+        let runsCalls = 0;
+        server.use(
+            http.get(`${base}/admin/users/2/workflows/7`, () =>
+                HttpResponse.json({ workflow: rawWorkflow }),
+            ),
+            http.get(`${base}/admin/users/2/workflows/7/runs`, () => {
+                runsCalls += 1;
+                return runsCalls === 1
+                    ? HttpResponse.json({ runs: [rawRun] })
+                    : HttpResponse.json({}, { status: 500 });
+            }),
+            http.get(`${base}/admin/users/2/workflows/7/runs/12`, () =>
+                HttpResponse.json({ run: rawRun, steps: [] }),
+            ),
+        );
+        const user = userEvent.setup();
+        renderRun();
+
+        await screen.findByRole("heading", { name: "Execution record #12" });
+        await user.click(screen.getByRole("button", { name: "Refresh" }));
+
+        expect(await screen.findByRole("alert")).toHaveTextContent(
+            "Could not load the logs, try again.",
+        );
     });
 });
