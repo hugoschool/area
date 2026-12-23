@@ -37,6 +37,13 @@ export default function AdminRunDetail() {
             navigate("/login", { replace: true });
             return;
         }
+
+        setWorkflow(null);
+        setRuns(null);
+        setDetail(null);
+        setError("");
+        setLogsError("");
+
         if (
             !Number.isInteger(userId) ||
             userId <= 0 ||

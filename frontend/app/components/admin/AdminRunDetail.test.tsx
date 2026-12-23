@@ -160,4 +160,89 @@ describe("AdminRunDetail", () => {
             "Could not load the logs, try again.",
         );
     });
+
+    it("shows a loading state instead of the previous record when switching runs", async () => {
+        let releaseRun13: (() => void) | undefined;
+        const run13Pending = new Promise<void>((resolve) => {
+            releaseRun13 = resolve;
+        });
+        const secondRun = {
+            ...rawRun,
+            id: 13,
+            status: "succeeded",
+            error: "",
+        };
+        server.use(
+            http.get(`${base}/admin/users/2/workflows/7`, () =>
+                HttpResponse.json({ workflow: rawWorkflow }),
+            ),
+            http.get(`${base}/admin/users/2/workflows/7/runs`, () =>
+                HttpResponse.json({ runs: [rawRun, secondRun] }),
+            ),
+            http.get(`${base}/admin/users/2/workflows/7/runs/12`, () =>
+                HttpResponse.json({
+                    run: rawRun,
+                    steps: [
+                        {
+                            id: 1,
+                            run_id: 12,
+                            node_ref: "node_2",
+                            kind: "reaction",
+                            service: "github",
+                            name: "create_issue",
+                            status: "failed",
+                            output: {},
+                            error: "Old API error",
+                            started_at: "2025-01-03T00:00:01Z",
+                        },
+                    ],
+                }),
+            ),
+            http.get(`${base}/admin/users/2/workflows/7/runs/13`, async () => {
+                await run13Pending;
+                return HttpResponse.json({
+                    run: secondRun,
+                    steps: [
+                        {
+                            id: 2,
+                            run_id: 13,
+                            node_ref: "node_2",
+                            kind: "reaction",
+                            service: "github",
+                            name: "create_issue",
+                            status: "succeeded",
+                            output: { ok: true },
+                            error: "",
+                            started_at: "2025-01-04T00:00:01Z",
+                        },
+                    ],
+                });
+            }),
+        );
+        const user = userEvent.setup();
+        renderRun();
+
+        expect(
+            await screen.findByRole("heading", {
+                name: "Execution record #12",
+            }),
+        ).toBeInTheDocument();
+        expect(await screen.findByText("Old API error")).toBeInTheDocument();
+
+        await user.click(screen.getByRole("link", { name: /#13/ }));
+
+        expect(
+            await screen.findByText("Loading administration area…"),
+        ).toBeInTheDocument();
+        expect(screen.queryByText("Old API error")).not.toBeInTheDocument();
+        expect(screen.queryByText("Reaction failed")).not.toBeInTheDocument();
+
+        releaseRun13?.();
+        expect(
+            await screen.findByRole("heading", {
+                name: "Execution record #13",
+            }),
+        ).toBeInTheDocument();
+        expect(await screen.findByText(/"ok": true/)).toBeInTheDocument();
+    });
 });
