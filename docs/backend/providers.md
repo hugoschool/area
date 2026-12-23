@@ -181,9 +181,12 @@ provider deletes its row and therefore its token.
 
 ### Account linking
 
-Providers are **not** used to log in. A user authenticates first (`/register` or
-`/login`) and then links provider identities to that existing account. The link
-flow never creates a user.
+Providers are **not** used for delegated account actions on an existing user
+from the provider flow. A user can authenticate through an external identity
+provider first (`/auth/providers/:provider/login`, with GitHub, Google or a generic OIDC
+issuer — see [auth](./auth.md)) and then link provider access to that account
+using `POST /providers/:provider/link`. The provider link flow never creates a
+user and is deliberately separate from external login.
 
 `OAuthHandler` (in `backend/routes/oauth.go`) is built by `NewOAuthHandler`,
 which reads `PUBLIC_BASE_URL`, `OAUTH_COOKIE_SECURE`, and holds a
@@ -397,8 +400,10 @@ the fetched profile.
   `configured: false`; secrets are never returned by the API.
 - `AuthAPIKey` is declared but unimplemented: such providers always report
   `configured: false`.
-- Linking requires an existing local user: there is no provider login route, and
-  the callback never issues a JWT or creates a user.
+- The link flow never issues a JWT or creates a user.
+- For external login/registration and OIDC identity linking, see
+  [auth](./auth.md). Login identities are stored separately from delegated
+  provider tokens.
 - OAuth tokens are stored server-side in `oauth_accounts` and are never returned
   by the API or written to logs. They are not encrypted at rest yet; do not use
   real credentials in shared databases until `SEC-CRYPTO` (#48) lands.
