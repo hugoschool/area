@@ -28,7 +28,7 @@ All routes below are protected by the administrator role.
 | --- | --- | --- |
 | `GET` | `/admin/users` | List users with role, disabled state and timestamps |
 | `GET` | `/admin/users/:id` | Inspect one user and their linked provider identities |
-| `PATCH` | `/admin/users/:id` | Disable or re-enable a user (`{"disabled": true\|false}`) |
+| `PATCH` | `/admin/users/:id` | Disable or re-enable a user (`{"disabled": true\|false}`); cannot disable yourself or the last active administrator |
 | `GET` | `/admin/users/:id/workflows` | List the user's AREA workflows |
 | `GET` | `/admin/users/:id/workflows/:workflowId` | Inspect the user's workflow graph |
 | `GET` | `/admin/users/:id/workflows/:workflowId/runs` | List the workflow's execution records |
@@ -72,7 +72,9 @@ Disabling a service (a provider such as `github`, `google`, `rss`, `timer` or
 - blocks every workflow that contains a node depending on that service from
   triggering, including triggers, conditions and reactions;
 - blocks manual runs, timer scheduling and RSS polling for those workflows;
+- rejects creating, replacing or enabling workflows that use the service;
 - refuses new OAuth account-linking flows for that service;
+- skips provider webhook lifecycle calls while the service is disabled;
 - rejects runs that were already persisted as pending when they are picked up.
 
 Re-enabling the service lets the workflows trigger again. The service state is
@@ -89,7 +91,11 @@ details and creation time:
 | --- | --- |
 | `user.disable` | `user` with the user ID |
 | `user.enable` | `user` with the user ID |
+| `user.role_grant` | `user` with the user ID; actor is `system`, details carry the source |
 | `service.disable` | `service` with the service ID |
 | `service.enable` | `service` with the service ID |
 
 Repeated requests that do not change state do not append an audit entry.
+Administrator role grants performed from `ADMIN_USERNAMES` at startup or
+registration append a `user.role_grant` entry with actor user ID `0` and
+username `system`.
