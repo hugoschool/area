@@ -1,0 +1,12 @@
+# Runtime frontend configuration served as /config.js.
+# This overrides the empty default file built into the frontend image.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: frontend-config
+  namespace: area
+data:
+  config.js: |
+    window.__AREA_CONFIG__ = {
+        apiUrl: "http://api.area.local",
+    };

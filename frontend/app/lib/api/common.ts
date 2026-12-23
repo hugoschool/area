@@ -1,5 +1,26 @@
+interface RuntimeConfig {
+    apiUrl?: string;
+}
+
+declare global {
+    interface Window {
+        __AREA_CONFIG__?: RuntimeConfig;
+    }
+}
+
 const DEFAULT_API_URL = import.meta.env.VITE_API_URL ?? "http://localhost:8080";
 const API_URL_STORAGE_KEY = "api-url";
+
+function getRuntimeApiUrl(): string | undefined {
+    if (typeof window === "undefined") {
+        return undefined;
+    }
+    const configured = window.__AREA_CONFIG__?.apiUrl;
+    if (typeof configured !== "string" || configured.trim() === "") {
+        return undefined;
+    }
+    return configured;
+}
 
 function normalizeApiUrl(value: string): string {
     const trimmed = value.trim();
@@ -19,7 +40,7 @@ function normalizeApiUrl(value: string): string {
 }
 
 export function getDefaultApiUrl(): string {
-    return normalizeApiUrl(DEFAULT_API_URL);
+    return normalizeApiUrl(getRuntimeApiUrl() ?? DEFAULT_API_URL);
 }
 
 export function getApiUrl(): string {
