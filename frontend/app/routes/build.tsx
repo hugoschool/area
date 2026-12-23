@@ -296,7 +296,9 @@ function BuildWorkspace({
     const triggerCapability = trigger
         ? findCapability(index, trigger.kind, trigger.service, trigger.name)
         : undefined;
-    const hasWebhookTrigger = triggerCapability?.trigger === "webhook";
+    const hasWebhookTrigger =
+        triggerCapability?.trigger === "webhook" &&
+        trigger?.service === "webhook";
 
     return (
         <div className="flex h-screen flex-col bg-white dark:bg-neutral-900">

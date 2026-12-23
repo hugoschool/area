@@ -9,6 +9,7 @@ import (
 	"github.com/hugoschool/area/backend/database"
 	"github.com/hugoschool/area/backend/models"
 	"github.com/hugoschool/area/backend/providers"
+	"github.com/hugoschool/area/backend/workflow"
 )
 
 type meResponse struct {
@@ -94,21 +95,30 @@ func UserProvidersHandler(registry *providers.Registry) gin.HandlerFunc {
 // @Failure 404 {object} errorResponse
 // @Failure 500 {object} errorResponse
 // @Router /users/me/providers/{provider} [delete]
-func UserProviderUnlinkHandler(c *gin.Context) {
-	user := c.MustGet("user").(models.User)
-	providerID := c.Param("provider")
+func UserProviderUnlinkHandler(service *workflow.Service) gin.HandlerFunc {
+	return func(c *gin.Context) {
+		user := c.MustGet("user").(models.User)
+		providerID := c.Param("provider")
 
-	result := database.DB().WithContext(c.Request.Context()).
-		Where("user_id = ? AND provider = ?", user.ID, providerID).
-		Delete(&models.OAuthAccount{})
-	if result.Error != nil {
-		c.JSON(http.StatusInternalServerError, errorResponse{Error: "internal error"})
-		return
-	}
-	if result.RowsAffected == 0 {
-		c.JSON(http.StatusNotFound, errorResponse{Error: "provider is not linked"})
-		return
-	}
+		if service != nil {
+			if err := service.CleanupProviderWebhooks(c.Request.Context(), user.ID, providerID); err != nil {
+				c.JSON(http.StatusInternalServerError, errorResponse{Error: "internal error"})
+				return
+			}
+		}
 
-	c.Status(http.StatusNoContent)
+		result := database.DB().WithContext(c.Request.Context()).
+			Where("user_id = ? AND provider = ?", user.ID, providerID).
+			Delete(&models.OAuthAccount{})
+		if result.Error != nil {
+			c.JSON(http.StatusInternalServerError, errorResponse{Error: "internal error"})
+			return
+		}
+		if result.RowsAffected == 0 {
+			c.JSON(http.StatusNotFound, errorResponse{Error: "provider is not linked"})
+			return
+		}
+
+		c.Status(http.StatusNoContent)
+	}
 }

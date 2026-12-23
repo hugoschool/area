@@ -112,6 +112,12 @@ func TestOAuth2Config(t *testing.T) {
 	if !strings.Contains(query.Get("scope"), "read:user") {
 		t.Errorf("scope = %q", query.Get("scope"))
 	}
+	if !strings.Contains(query.Get("scope"), "repo") {
+		t.Errorf("scope should include repo for GitHub workflow capabilities: %q", query.Get("scope"))
+	}
+	if !strings.Contains(query.Get("scope"), "admin:repo_hook") {
+		t.Errorf("scope should include admin:repo_hook for GitHub webhook management: %q", query.Get("scope"))
+	}
 
 	unconfigured := providers.Provider{
 		ID:   "unconfigured",

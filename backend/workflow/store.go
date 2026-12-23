@@ -5,6 +5,7 @@ import (
 	"crypto/rand"
 	"encoding/base64"
 	"errors"
+	"fmt"
 	"time"
 
 	"gorm.io/gorm"
@@ -36,9 +37,16 @@ func NewStore(db *gorm.DB) *Store {
 
 func (s *Store) CreateWorkflow(ctx context.Context, workflow *models.Workflow, nodes []models.WorkflowNode, edges []EdgeSpec) (*Graph, error) {
 	workflow.UpdatedAt = s.now()
+	enabled := workflow.Enabled
 	if err := s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		if err := tx.Create(workflow).Error; err != nil {
 			return err
+		}
+		if !enabled {
+			if err := tx.Model(workflow).UpdateColumn("enabled", false).Error; err != nil {
+				return err
+			}
+			workflow.Enabled = false
 		}
 		for index := range nodes {
 			nodes[index].WorkflowID = workflow.ID
@@ -317,6 +325,31 @@ func (s *Store) WebhookToken(ctx context.Context, workflowID int64) (string, boo
 	return token.Token, true, nil
 }
 
+func (s *Store) WebhookTokenRecord(ctx context.Context, workflowID int64) (*models.WorkflowWebhookToken, error) {
+	var token models.WorkflowWebhookToken
+	if err := s.db.WithContext(ctx).Where("workflow_id = ?", workflowID).First(&token).Error; err != nil {
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			return nil, nil
+		}
+		return nil, err
+	}
+	return &token, nil
+}
+
+func (s *Store) RestoreWebhookToken(ctx context.Context, workflowID int64, token *models.WorkflowWebhookToken) error {
+	return s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		if err := tx.Where("workflow_id = ?", workflowID).Delete(&models.WorkflowWebhookToken{}).Error; err != nil {
+			return err
+		}
+		if token == nil {
+			return nil
+		}
+		restored := *token
+		restored.WorkflowID = workflowID
+		return tx.Create(&restored).Error
+	})
+}
+
 func (s *Store) DeleteWebhookToken(ctx context.Context, workflowID int64) error {
 	return s.db.WithContext(ctx).
 		Where("workflow_id = ?", workflowID).
@@ -338,6 +371,57 @@ func (s *Store) WorkflowByToken(ctx context.Context, token string) (*Graph, *mod
 	return graph, &record, nil
 }
 
+func (s *Store) ProviderWebhook(ctx context.Context, workflowID int64) (*models.WorkflowProviderWebhook, error) {
+	var record models.WorkflowProviderWebhook
+	if err := s.db.WithContext(ctx).Where("workflow_id = ?", workflowID).First(&record).Error; err != nil {
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			return nil, ErrNotFound
+		}
+		return nil, err
+	}
+	return &record, nil
+}
+
+func (s *Store) ProviderWebhookByToken(ctx context.Context, provider, token string) (*models.WorkflowProviderWebhook, error) {
+	var record models.WorkflowProviderWebhook
+	if err := s.db.WithContext(ctx).
+		Where("provider = ? AND token = ?", provider, token).
+		First(&record).Error; err != nil {
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			return nil, ErrNotFound
+		}
+		return nil, err
+	}
+	return &record, nil
+}
+
+func (s *Store) ProviderWebhooksForUser(ctx context.Context, userID int64, provider string) ([]models.WorkflowProviderWebhook, error) {
+	var records []models.WorkflowProviderWebhook
+	err := s.db.WithContext(ctx).
+		Table("workflow_provider_webhooks AS pw").
+		Select("pw.*").
+		Joins("JOIN workflows AS w ON w.id = pw.workflow_id").
+		Where("w.user_id = ? AND pw.provider = ?", userID, provider).
+		Find(&records).Error
+	return records, err
+}
+
+func (s *Store) SaveProviderWebhook(ctx context.Context, record *models.WorkflowProviderWebhook) error {
+	if record.CreatedAt.IsZero() {
+		record.CreatedAt = s.now()
+	}
+	if record.Metadata == nil {
+		record.Metadata = map[string]any{}
+	}
+	return s.db.WithContext(ctx).Save(record).Error
+}
+
+func (s *Store) DeleteProviderWebhook(ctx context.Context, workflowID int64) error {
+	return s.db.WithContext(ctx).
+		Where("workflow_id = ?", workflowID).
+		Delete(&models.WorkflowProviderWebhook{}).Error
+}
+
 func (s *Store) ReplaceTriggerStates(ctx context.Context, workflowID, nodeID int64, nextRun time.Time) error {
 	return s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		if err := tx.Where("workflow_id = ?", workflowID).Delete(&models.WorkflowTriggerState{}).Error; err != nil {
@@ -357,6 +441,32 @@ func (s *Store) DeleteTriggerStates(ctx context.Context, workflowID int64) error
 	return s.db.WithContext(ctx).
 		Where("workflow_id = ?", workflowID).
 		Delete(&models.WorkflowTriggerState{}).Error
+}
+
+func (s *Store) TriggerStates(ctx context.Context, workflowID int64) ([]models.WorkflowTriggerState, error) {
+	var states []models.WorkflowTriggerState
+	err := s.db.WithContext(ctx).
+		Where("workflow_id = ?", workflowID).
+		Order("node_id").
+		Find(&states).Error
+	return states, err
+}
+
+func (s *Store) RestoreTriggerStates(ctx context.Context, workflowID int64, states []models.WorkflowTriggerState) error {
+	return s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		if err := tx.Where("workflow_id = ?", workflowID).Delete(&models.WorkflowTriggerState{}).Error; err != nil {
+			return err
+		}
+		if len(states) == 0 {
+			return nil
+		}
+		restored := make([]models.WorkflowTriggerState, len(states))
+		for index := range states {
+			restored[index] = states[index]
+			restored[index].WorkflowID = workflowID
+		}
+		return tx.Create(&restored).Error
+	})
 }
 
 func (s *Store) TriggerState(ctx context.Context, workflowID int64) (*models.WorkflowTriggerState, error) {
@@ -456,4 +566,49 @@ func (s *Store) AccountForService(ctx context.Context, userID int64, service str
 		Where("user_id = ? AND provider = ?", userID, service).
 		First(&account).Error
 	return account, err
+}
+
+// ResolveAccount resolves the credentials for an explicit account or, when
+// accountID is nil, for the user's linked account for the provider.
+func (s *Store) ResolveAccount(ctx context.Context, userID int64, accountID *int64, provider string) (*AccountCredentials, error) {
+	id := accountID
+	if id == nil {
+		account, err := s.AccountForService(ctx, userID, provider)
+		if err != nil {
+			return nil, err
+		}
+		id = &account.ID
+	}
+	token, err := s.AccessToken(ctx, userID, *id, provider)
+	if err != nil {
+		return nil, err
+	}
+	return &AccountCredentials{
+		ID:          *id,
+		Provider:    provider,
+		AccessToken: token,
+	}, nil
+}
+
+// AccessToken resolves the usable access token of an account linked to the
+// given user and provider. The token must never be included in logs or errors.
+func (s *Store) AccessToken(ctx context.Context, userID, accountID int64, provider string) (string, error) {
+	var account models.OAuthAccount
+	err := s.db.WithContext(ctx).
+		Select("id", "access_token", "token_expiry").
+		Where("id = ? AND user_id = ? AND provider = ?", accountID, userID, provider).
+		First(&account).Error
+	if err != nil {
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			return "", fmt.Errorf("workflow: account %d is not linked to this user for service %q", accountID, provider)
+		}
+		return "", err
+	}
+	if account.AccessToken == "" {
+		return "", fmt.Errorf("workflow: account %d has no access token; relink the provider", accountID)
+	}
+	if account.TokenExpiry != nil && !account.TokenExpiry.After(s.now()) {
+		return "", fmt.Errorf("workflow: account %d access token has expired; relink the provider", accountID)
+	}
+	return account.AccessToken, nil
 }

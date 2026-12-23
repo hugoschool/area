@@ -612,6 +612,50 @@ paths:
       summary: Start OAuth account link
       tags:
       - Providers
+  /providers/{provider}/webhooks/{token}:
+    post:
+      description: Receives a webhook delivery for the provider identified in the
+        path. Authentication, signature verification, payload parsing and supported
+        events are provider-specific.
+      parameters:
+      - description: Webhook provider identifier
+        in: path
+        name: provider
+        required: true
+        type: string
+      - description: Provider webhook token
+        in: path
+        name: token
+        required: true
+        type: string
+      produces:
+      - application/json
+      responses:
+        "204":
+          description: No Content
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/routes.errorResponse'
+        "401":
+          description: Unauthorized
+          schema:
+            $ref: '#/definitions/routes.errorResponse'
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/routes.errorResponse'
+        "413":
+          description: Request Entity Too Large
+          schema:
+            $ref: '#/definitions/routes.errorResponse'
+        "500":
+          description: Internal Server Error
+          schema:
+            $ref: '#/definitions/routes.errorResponse'
+      summary: Receive a provider webhook
+      tags:
+      - Webhooks
   /register:
     post:
       consumes:

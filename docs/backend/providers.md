@@ -8,20 +8,30 @@ and how to add a new one.
 
 Provider code lives in three packages:
 
-| Package             | Responsibility                                                                  |
-| ------------------- | ------------------------------------------------------------------------------- |
-| `backend/providers` | Declares what a provider is, loads the built-in list, stores them in a registry  |
-| `backend/oauth`     | Turns an OAuth 2.0 access token into a user `Profile` and links it to a user     |
-| `backend/routes`    | Exposes the registry, the account-link flow and the linked-providers endpoint    |
+| Package             | Responsibility                                                                               |
+| ------------------- | -------------------------------------------------------------------------------------------- |
+| `backend/providers` | Declares what a provider is, loads the built-in list, stores them in a registry              |
+| `backend/oauth`     | Turns an OAuth 2.0 access token into a user `Profile` and links it with its token to a user  |
+| `backend/routes`    | Exposes the registry, the account-link flow and the linked-providers endpoint                 |
 
 The flow is: **declaration** (`providers.Provider`) → **registry**
 (`providers.Registry`) → **HTTP** (`routes`) → **identity** (`oauth.Fetcher`) →
-**link** (`oauth.LinkAccount`).
+**link and token storage** (`oauth.LinkAccount`).
 
 Executable workflow capabilities (actions, conditions, reactions), their
 parameters and the keys they publish live in `backend/connectors` and are
 exposed by `GET /catalog`. See [workflows](./workflows.md) for that catalogue,
 the workflow model and the execution engine.
+
+Provider-managed webhooks share the public endpoint
+`POST /providers/:provider/webhooks/:token`. The `:provider` segment identifies
+the integration, and the endpoint path stays the same as new providers are added.
+Each provider is responsible for its webhook registration lifecycle,
+delivery authentication, payload parsing and supported event types. Provider
+integrations register a `ProviderWebhookReceiver` in the workflow catalog for
+inbound verification and decoding. Registrations and credentials are stored
+per provider in `workflow_provider_webhooks`, scoped by provider and token, and
+are never returned by the API.
 
 ## The provider model
 
@@ -142,10 +152,32 @@ for OAuth 2.0 providers, `scopes`. It **never** exposes client IDs or secrets.
 ### Linked providers
 
 `UserProvidersHandler` (in `backend/routes/user.go`) reads the `oauth_accounts`
-rows of the authenticated user and returns `id`, `name` and `provider_user_id`
-for each link. The `name` falls back to the provider ID when the provider is no
-longer in the registry. A user has at most one linked account per provider;
-this is enforced by a unique index on `(user_id, provider)`.
+rows of the authenticated user and returns only `id`, `name` and
+`provider_user_id` for each link. The `name` falls back to the provider ID when
+the provider is no longer in the registry. A user has at most one linked account
+per provider; this is enforced by a unique index on `(user_id, provider)`.
+Access and refresh tokens are stored on the same rows and are never exposed by
+this or any other API response.
+
+### Token storage
+
+OAuth tokens are persisted in `oauth_accounts`: migration `000007_oauth_tokens`
+adds `access_token`, `refresh_token` and `token_expiry`, and migration
+`000009_provider_webhooks` adds `token_type`:
+
+| Column          | Purpose                                      |
+| --------------- | -------------------------------------------- |
+| `access_token`  | Bearer token used for provider API calls     |
+| `refresh_token` | Optional refresh token returned by the IdP    |
+| `token_type`    | Token type reported by the provider          |
+| `token_expiry`  | Optional absolute expiry timestamp           |
+
+The `OAuthAccount` model hides these columns from JSON with `json:"-"` and
+redacts them when formatted. They are never logged or returned by routes. Tokens
+are currently stored without encryption at rest; authenticated encryption is
+tracked separately by `SEC-CRYPTO` (#48). Accounts linked before this migration
+have an empty token until the user links the provider again. Unlinking a
+provider deletes its row and therefore its token.
 
 ### Account linking
 
@@ -185,17 +217,29 @@ Callback (`GET /providers/:provider/callback`):
      linked for this provider),
    - `ErrInvalidProfile` → `502` (profile has no stable ID),
    - any other error → `500`,
-6. return `200 {"provider": "<id>", "linked": true}`. No token is issued.
+6. store the exchanged token on the linked account, then redirect `303` to the
+   frontend profile page. No token is sent to the client.
 
-`oauth.LinkAccount` (in `backend/oauth/account.go`) looks up an `oauth_accounts`
-row by `(provider, provider_user_id)`:
+`oauth.LinkAccount` (in `backend/oauth/account.go`) looks up an
+`oauth_accounts` row by `(provider, provider_user_id)`:
 
 - same user → tokens refreshed with `oauth.SaveToken`, success,
-- other user → `ErrAccountLinked`,
+- other user → `ErrAccountLinked` (existing link is not modified),
 - same user already has another identity for this provider →
   `ErrProviderAlreadyLinked`,
-- no row → create the link, relying on the unique constraints for concurrent
-  callbacks.
+- no row → create the link with the token, relying on the unique constraints for
+  concurrent callbacks.
+
+GitHub requests the `read:user`, `repo` and `admin:repo_hook` scopes so workflow
+triggers can register repository webhooks and reactions can create issues and
+comments. Accounts linked before `admin:repo_hook` was requested must relink
+GitHub before saving GitHub trigger workflows. The GitHub REST API base URL can
+be overridden with `GITHUB_API_BASE_URL` for a GitHub Enterprise instance or
+tests; it defaults to `https://api.github.com`. Repository webhooks call back to
+`PUBLIC_BASE_URL` at `/providers/github/webhooks/:token`; their per-workflow
+token and HMAC secret are stored in `workflow_provider_webhooks` and are never
+returned by the API. Like OAuth tokens, these secrets are not encrypted at rest yet pending
+`SEC-CRYPTO` (#48).
 
 ### State cookie
 
@@ -226,7 +270,8 @@ type Fetcher interface {
 `backend/oauth/github.go` is the reference implementation. `GitHubFetcher.Fetch`
 builds an authenticated client, calls `GET /user`, applies a timeout and a
 response size limit, and maps the JSON into a `Profile`. `ID` and `Username`
-must be non-empty.
+must be non-empty. Pass `GITHUB_API_BASE_URL` to `oauth.NewGitHubFetcher` to use
+a different API base URL.
 
 ## Adding a new provider
 
@@ -354,6 +399,11 @@ the fetched profile.
   `configured: false`.
 - Linking requires an existing local user: there is no provider login route, and
   the callback never issues a JWT or creates a user.
+- OAuth tokens are stored server-side in `oauth_accounts` and are never returned
+  by the API or written to logs. They are not encrypted at rest yet; do not use
+  real credentials in shared databases until `SEC-CRYPTO` (#48) lands.
+- Accounts linked before token persistence was added have no stored token and
+  must be relinked before provider actions or reactions can use them.
 - The state cookie is signed with `JWT_SECRET`; rotating that secret invalidates
   in-flight link flows.
 - The state cookie path follows `PUBLIC_BASE_URL`'s path prefix so subpath

@@ -11,6 +11,7 @@ import (
 	"net/url"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/gin-gonic/gin"
 	"golang.org/x/oauth2"
@@ -57,7 +58,28 @@ func oauthTokenServer(t *testing.T) *httptest.Server {
 		}
 
 		w.Header().Set("Content-Type", "application/json")
-		_, _ = io.WriteString(w, `{"access_token":"test-access-token","token_type":"bearer"}`)
+		_, _ = io.WriteString(w, `{"access_token":"test-access-token","token_type":"bearer","refresh_token":"test-refresh-token","expires_in":3600}`)
+	}))
+	t.Cleanup(server.Close)
+	return server
+}
+
+func oauthTokenSequenceServer(t *testing.T, tokens ...string) *httptest.Server {
+	t.Helper()
+
+	var calls int
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/token" {
+			http.NotFound(w, r)
+			return
+		}
+		token := tokens[len(tokens)-1]
+		if calls < len(tokens) {
+			token = tokens[calls]
+		}
+		calls++
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = fmt.Fprintf(w, `{"access_token":%q,"token_type":"bearer"}`, token)
 	}))
 	t.Cleanup(server.Close)
 	return server
@@ -424,6 +446,15 @@ func TestOAuthCallbackLinksExistingUser(t *testing.T) {
 	if account.UserID != user.ID {
 		t.Errorf("oauth account user id = %d, want %d", account.UserID, user.ID)
 	}
+	if account.AccessToken != "test-access-token" || account.TokenType != "bearer" {
+		t.Errorf("oauth token was not persisted: access=%q type=%q", account.AccessToken, account.TokenType)
+	}
+	if account.RefreshToken != "test-refresh-token" {
+		t.Errorf("refresh token = %q, want %q", account.RefreshToken, "test-refresh-token")
+	}
+	if account.TokenExpiry == nil || !account.TokenExpiry.After(time.Now()) {
+		t.Errorf("token expiry was not persisted: %v", account.TokenExpiry)
+	}
 
 	var after int64
 	if err := database.DB().Model(&models.User{}).Count(&after).Error; err != nil {
@@ -476,6 +507,71 @@ func TestOAuthCallbackIsIdempotentForSameUser(t *testing.T) {
 	if count != 1 {
 		t.Errorf("expected 1 oauth account, got %d", count)
 	}
+}
+
+func TestOAuthCallbackUpdatesTokenOnRelink(t *testing.T) {
+	setup(t)
+	gin.SetMode(gin.TestMode)
+
+	token, _ := registerLocalUser(t)
+	tokenServer := oauthTokenSequenceServer(t, "first-token", "second-token")
+	providerUserID := testUsername(t)
+	handler := newOAuthTestHandler(t, tokenServer.URL+"/token", &sequenceFetcher{
+		profile: oauth.Profile{ID: providerUserID},
+		tokens:  []string{"first-token", "second-token"},
+	})
+	router := newOAuthTestRouter(handler)
+
+	_, state, cookie := oauthLink(t, router, token)
+	assertProfileRedirect(t, oauthCallbackRequest(router, "test-code", state, cookie.Value))
+
+	var account models.OAuthAccount
+	if err := database.DB().Where("provider = ? AND provider_user_id = ?", "github", providerUserID).
+		First(&account).Error; err != nil {
+		t.Fatalf("loading oauth account: %v", err)
+	}
+	if account.AccessToken != "first-token" {
+		t.Fatalf("first access token = %q, want %q", account.AccessToken, "first-token")
+	}
+
+	_, state, cookie = oauthLink(t, router, token)
+	assertProfileRedirect(t, oauthCallbackRequest(router, "test-code", state, cookie.Value))
+
+	if err := database.DB().Where("provider = ? AND provider_user_id = ?", "github", providerUserID).
+		First(&account).Error; err != nil {
+		t.Fatalf("reloading oauth account: %v", err)
+	}
+	if account.AccessToken != "second-token" {
+		t.Errorf("relinked access token = %q, want %q", account.AccessToken, "second-token")
+	}
+
+	var count int64
+	if err := database.DB().Model(&models.OAuthAccount{}).
+		Where("provider = ? AND provider_user_id = ?", "github", providerUserID).
+		Count(&count).Error; err != nil {
+		t.Fatalf("counting oauth accounts: %v", err)
+	}
+	if count != 1 {
+		t.Errorf("expected 1 oauth account after relink, got %d", count)
+	}
+}
+
+type sequenceFetcher struct {
+	profile oauth.Profile
+	tokens  []string
+	calls   int
+}
+
+func (f *sequenceFetcher) Fetch(_ context.Context, token *oauth2.Token) (oauth.Profile, error) {
+	tokenValue := f.tokens[len(f.tokens)-1]
+	if f.calls < len(f.tokens) {
+		tokenValue = f.tokens[f.calls]
+	}
+	f.calls++
+	if token == nil || token.AccessToken != tokenValue {
+		return oauth.Profile{}, fmt.Errorf("unexpected token")
+	}
+	return f.profile, nil
 }
 
 func TestOAuthCallbackRejectsIdentityLinkedToAnotherUser(t *testing.T) {

@@ -52,7 +52,7 @@ func NewOAuthHandler(registry *providers.Registry) *OAuthHandler {
 		FrontendURL:   strings.TrimRight(os.Getenv("FRONTEND_URL"), "/"),
 		CookieSecure:  oauthCookieSecure(),
 		Fetchers: map[string]oauth.Fetcher{
-			"github": oauth.NewGitHubFetcher(""),
+			"github": oauth.NewGitHubFetcher(os.Getenv("GITHUB_API_BASE_URL")),
 			"google": oauth.NewGoogleFetcher(""),
 		},
 	}

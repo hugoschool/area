@@ -15,6 +15,7 @@ const (
 	SourceTimer   = "timer"
 	SourceRSS     = "rss"
 	SourceManual  = "manual"
+	SourceGitHub  = "github"
 
 	TriggerWebhook = "webhook"
 	TriggerTimer   = "timer"

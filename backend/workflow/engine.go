@@ -28,16 +28,33 @@ type ExecutionInput struct {
 	Graph         *Graph
 }
 
-type Engine struct {
-	catalog *Catalog
-	now     func() time.Time
+type AccountResolver interface {
+	ResolveAccount(ctx context.Context, userID int64, accountID *int64, provider string) (*AccountCredentials, error)
 }
 
-func NewEngine(catalog *Catalog) *Engine {
-	return &Engine{
+type EngineOption func(*Engine)
+
+func WithAccountResolver(resolver AccountResolver) EngineOption {
+	return func(engine *Engine) {
+		engine.accounts = resolver
+	}
+}
+
+type Engine struct {
+	catalog  *Catalog
+	now      func() time.Time
+	accounts AccountResolver
+}
+
+func NewEngine(catalog *Catalog, options ...EngineOption) *Engine {
+	engine := &Engine{
 		catalog: catalog,
 		now:     time.Now,
 	}
+	for _, option := range options {
+		option(engine)
+	}
+	return engine
 }
 
 func (e *Engine) Execute(ctx context.Context, input ExecutionInput, recorder StepRecorder) error {
@@ -169,6 +186,11 @@ func (e *Engine) evaluateCondition(ctx context.Context, input ExecutionInput, no
 	stepCtx, cancel := context.WithTimeout(ctx, stepTimeout)
 	defer cancel()
 
+	account, err := e.resolveAccount(stepCtx, input, node)
+	if err != nil {
+		return false, err
+	}
+
 	return safeCondition(stepCtx, handler, NodeContext{
 		UserID:     input.UserID,
 		WorkflowID: input.WorkflowID,
@@ -177,6 +199,7 @@ func (e *Engine) evaluateCondition(ctx context.Context, input ExecutionInput, no
 		Event:      input.Event,
 		Data:       data,
 		Now:        e.now,
+		Account:    account,
 	})
 }
 
@@ -195,6 +218,11 @@ func (e *Engine) executeReaction(ctx context.Context, input ExecutionInput, node
 	stepCtx, cancel := context.WithTimeout(ctx, stepTimeout)
 	defer cancel()
 
+	account, err := e.resolveAccount(stepCtx, input, node)
+	if err != nil {
+		return nil, err
+	}
+
 	return safeReaction(stepCtx, handler, NodeContext{
 		UserID:     input.UserID,
 		WorkflowID: input.WorkflowID,
@@ -203,7 +231,32 @@ func (e *Engine) executeReaction(ctx context.Context, input ExecutionInput, node
 		Event:      input.Event,
 		Data:       data,
 		Now:        e.now,
+		Account:    account,
 	})
+}
+
+func (e *Engine) requiresAccount(node models.WorkflowNode) bool {
+	switch node.Kind {
+	case KindReaction:
+		def, ok := e.catalog.Reaction(node.Service, node.Name)
+		return ok && def.RequiresAccount
+	default:
+		return false
+	}
+}
+
+func (e *Engine) resolveAccount(ctx context.Context, input ExecutionInput, node models.WorkflowNode) (*AccountCredentials, error) {
+	if node.AccountID == nil && !e.requiresAccount(node) {
+		return nil, nil
+	}
+	if e.accounts == nil {
+		return nil, errors.New("workflow: account resolver is not configured")
+	}
+	account, err := e.accounts.ResolveAccount(ctx, input.UserID, node.AccountID, node.Service)
+	if err != nil {
+		return nil, fmt.Errorf("workflow: resolving account for %s/%s: %w", node.Service, node.Name, err)
+	}
+	return account, nil
 }
 
 func safeCondition(ctx context.Context, handler ConditionHandler, node NodeContext) (result bool, err error) {
