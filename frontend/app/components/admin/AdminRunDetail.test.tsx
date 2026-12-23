@@ -1,0 +1,135 @@
+import { render, screen } from "@testing-library/react";
+import { HttpResponse, http } from "msw";
+import { MemoryRouter, Route, Routes } from "react-router";
+import { server } from "~/test/server";
+import AdminRunDetail from "./AdminRunDetail";
+
+const base = "http://localhost:8080";
+
+const rawWorkflow = {
+    id: 7,
+    name: "Deploy",
+    enabled: true,
+    created_at: "2025-01-01T00:00:00Z",
+    updated_at: "2025-01-02T00:00:00Z",
+    nodes: [],
+    edges: [],
+};
+
+const rawRun = {
+    id: 12,
+    workflow_id: 7,
+    trigger_source: "webhook",
+    event_key: "e1",
+    payload: {},
+    status: "failed",
+    error: "Reaction failed",
+    created_at: "2025-01-03T00:00:00Z",
+};
+
+function renderRun(runId = "12") {
+    return render(
+        <MemoryRouter
+            initialEntries={[`/admin/users/2/workflows/7/runs/${runId}`]}
+        >
+            <Routes>
+                <Route
+                    path="/admin/users/:id/workflows/:workflowId/runs/:runId"
+                    element={<AdminRunDetail />}
+                />
+                <Route path="/login" element={<div>Login page</div>} />
+                <Route path="/admin" element={<div>Admin page</div>} />
+                <Route
+                    path="/admin/users/:id/workflows/:workflowId"
+                    element={<div>Workflow page</div>}
+                />
+            </Routes>
+        </MemoryRouter>,
+    );
+}
+
+describe("AdminRunDetail", () => {
+    beforeEach(() => {
+        localStorage.setItem("token", "admin-token");
+    });
+
+    it("shows an execution record with its steps", async () => {
+        server.use(
+            http.get(`${base}/admin/users/2/workflows/7`, () =>
+                HttpResponse.json({ workflow: rawWorkflow }),
+            ),
+            http.get(`${base}/admin/users/2/workflows/7/runs`, () =>
+                HttpResponse.json({ runs: [rawRun] }),
+            ),
+            http.get(`${base}/admin/users/2/workflows/7/runs/12`, () =>
+                HttpResponse.json({
+                    run: rawRun,
+                    steps: [
+                        {
+                            id: 1,
+                            run_id: 12,
+                            node_ref: "node_2",
+                            kind: "reaction",
+                            service: "github",
+                            name: "create_issue",
+                            status: "failed",
+                            output: {},
+                            error: "API error",
+                            started_at: "2025-01-03T00:00:01Z",
+                        },
+                    ],
+                }),
+            ),
+        );
+        renderRun();
+
+        expect(
+            await screen.findByRole("heading", {
+                name: "Execution record #12",
+            }),
+        ).toBeInTheDocument();
+        expect(screen.getByText("Reaction failed")).toBeInTheDocument();
+        expect(screen.getByText("API error")).toBeInTheDocument();
+        expect(
+            screen.getByText("node_2 · github/create_issue"),
+        ).toBeInTheDocument();
+        expect(
+            screen.getByRole("link", { name: "Back to execution records" }),
+        ).toHaveAttribute("href", "/admin/users/2/workflows/7");
+    });
+
+    it("shows execution record not found", async () => {
+        server.use(
+            http.get(`${base}/admin/users/2/workflows/7`, () =>
+                HttpResponse.json({ workflow: rawWorkflow }),
+            ),
+            http.get(`${base}/admin/users/2/workflows/7/runs`, () =>
+                HttpResponse.json({ runs: [] }),
+            ),
+            http.get(`${base}/admin/users/2/workflows/7/runs/12`, () =>
+                HttpResponse.json({}, { status: 404 }),
+            ),
+        );
+        renderRun();
+        expect(await screen.findByRole("alert")).toHaveTextContent(
+            "Execution record not found.",
+        );
+    });
+
+    it("signs out on 401", async () => {
+        server.use(
+            http.get(`${base}/admin/users/2/workflows/7`, () =>
+                HttpResponse.json({ workflow: rawWorkflow }),
+            ),
+            http.get(`${base}/admin/users/2/workflows/7/runs`, () =>
+                HttpResponse.json({ runs: [] }),
+            ),
+            http.get(`${base}/admin/users/2/workflows/7/runs/12`, () =>
+                HttpResponse.json({}, { status: 401 }),
+            ),
+        );
+        renderRun();
+        expect(await screen.findByText("Login page")).toBeInTheDocument();
+        expect(localStorage.getItem("token")).toBeNull();
+    });
+});
