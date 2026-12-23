@@ -15,6 +15,7 @@ import (
 type meResponse struct {
 	ID        int64     `json:"id"`
 	Username  string    `json:"username"`
+	Role      string    `json:"role"`
 	CreatedAt time.Time `json:"created_at"`
 }
 
@@ -31,6 +32,7 @@ func MeHandler(c *gin.Context) {
 	c.JSON(http.StatusOK, meResponse{
 		ID:        user.ID,
 		Username:  user.Username,
+		Role:      user.Role,
 		CreatedAt: user.CreatedAt,
 	})
 }

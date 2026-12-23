@@ -13,6 +13,7 @@ import (
 	"golang.org/x/crypto/bcrypt"
 	"gorm.io/gorm"
 
+	"github.com/hugoschool/area/backend/admin"
 	"github.com/hugoschool/area/backend/database"
 	"github.com/hugoschool/area/backend/models"
 )
@@ -84,7 +85,11 @@ func RegisterHandler(c *gin.Context) {
 		return
 	}
 
-	user := models.User{Username: creds.Username, PasswordHash: string(hash)}
+	role := models.RoleUser
+	if admin.IsConfiguredAdmin(creds.Username) {
+		role = models.RoleAdmin
+	}
+	user := models.User{Username: creds.Username, PasswordHash: string(hash), Role: role}
 	if err := database.DB().Create(&user).Error; err != nil {
 		if errors.Is(err, gorm.ErrDuplicatedKey) {
 			c.JSON(http.StatusConflict, errorResponse{Error: "username already taken"})
@@ -134,6 +139,10 @@ func LoginHandler(c *gin.Context) {
 		c.JSON(http.StatusUnauthorized, errorResponse{Error: "invalid credentials"})
 		return
 	}
+	if user.IsDisabled() {
+		c.JSON(http.StatusForbidden, errorResponse{Error: "account is disabled"})
+		return
+	}
 
 	token, err := makeToken(user.ID)
 	if err != nil {
@@ -163,8 +172,29 @@ func AuthMiddleware() gin.HandlerFunc {
 			c.AbortWithStatusJSON(http.StatusUnauthorized, errorResponse{Error: "invalid token"})
 			return
 		}
+		if user.IsDisabled() {
+			c.AbortWithStatusJSON(http.StatusForbidden, errorResponse{Error: "account is disabled"})
+			return
+		}
 
 		c.Set("user", user)
+		c.Next()
+	}
+}
+
+// AdminMiddleware requires the authenticated user to hold the administrator
+// role. It must run after AuthMiddleware.
+func AdminMiddleware() gin.HandlerFunc {
+	return func(c *gin.Context) {
+		user, ok := currentUser(c)
+		if !ok {
+			c.AbortWithStatusJSON(http.StatusUnauthorized, errorResponse{Error: "missing bearer token"})
+			return
+		}
+		if !user.IsAdmin() {
+			c.AbortWithStatusJSON(http.StatusForbidden, errorResponse{Error: "administrator role required"})
+			return
+		}
 		c.Next()
 	}
 }
