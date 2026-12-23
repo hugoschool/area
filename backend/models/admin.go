@@ -5,6 +5,7 @@ import "time"
 const (
 	AuditActionUserDisable    = "user.disable"
 	AuditActionUserEnable     = "user.enable"
+	AuditActionUserRoleGrant  = "user.role_grant"
 	AuditActionServiceDisable = "service.disable"
 	AuditActionServiceEnable  = "service.enable"
 )

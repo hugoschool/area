@@ -17,7 +17,11 @@ import (
 	"github.com/hugoschool/area/backend/models"
 )
 
-var ErrUserNotFound = errors.New("admin: user not found")
+var (
+	ErrUserNotFound      = errors.New("admin: user not found")
+	ErrCannotDisableSelf = errors.New("admin: cannot disable own account")
+	ErrLastActiveAdmin   = errors.New("admin: cannot disable the last active administrator")
+)
 
 type ServiceStatus struct {
 	Service    string
@@ -53,11 +57,46 @@ func PromoteConfiguredAdmins(ctx context.Context, names map[string]bool) (int64,
 	for name := range names {
 		list = append(list, name)
 	}
-	result := database.DB().WithContext(ctx).
-		Model(&models.User{}).
-		Where("username IN ? AND role <> ?", list, models.RoleAdmin).
-		Update("role", models.RoleAdmin)
-	return result.RowsAffected, result.Error
+	var users []models.User
+	err := database.DB().WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).
+			Select("id", "username", "role").
+			Where("username IN ? AND role <> ?", list, models.RoleAdmin).
+			Order("id").
+			Find(&users).Error; err != nil {
+			return err
+		}
+		now := time.Now().UTC()
+		for _, user := range users {
+			if err := tx.Model(&models.User{}).
+				Where("id = ?", user.ID).
+				Update("role", models.RoleAdmin).Error; err != nil {
+				return err
+			}
+			if err := appendRoleGrantAudit(tx, user.ID, user.Username, "ADMIN_USERNAMES:startup", now); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		return 0, err
+	}
+	return int64(len(users)), nil
+}
+
+// AppendRoleGrantAudit records a system-attributed administrator role grant.
+// It is exported so user registration can append the entry in its transaction.
+func AppendRoleGrantAudit(tx *gorm.DB, targetID int64, username, source string) error {
+	return appendRoleGrantAudit(tx, targetID, username, source, time.Now().UTC())
+}
+
+func appendRoleGrantAudit(tx *gorm.DB, targetID int64, username, source string, at time.Time) error {
+	return appendAudit(tx, models.User{Username: "system"}, at, models.AuditActionUserRoleGrant, "user", strconv.FormatInt(targetID, 10), map[string]any{
+		"username": username,
+		"role":     models.RoleAdmin,
+		"source":   source,
+	})
 }
 
 // IsUserDisabled reports whether the user is disabled or no longer exists.
@@ -130,7 +169,7 @@ func SetUserDisabled(ctx context.Context, actor models.User, targetID int64, dis
 	err := database.DB().WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		var user models.User
 		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).
-			Select("id", "username", "role", "disabled", "disabled_at").
+			Select("id", "username", "role", "disabled", "disabled_at", "created_at").
 			First(&user, targetID).Error; err != nil {
 			if errors.Is(err, gorm.ErrRecordNotFound) {
 				return ErrUserNotFound
@@ -140,6 +179,29 @@ func SetUserDisabled(ctx context.Context, actor models.User, targetID int64, dis
 		updated = user
 		if user.IsDisabled() == disabled {
 			return nil
+		}
+		if disabled {
+			if targetID == actor.ID {
+				return ErrCannotDisableSelf
+			}
+			if user.Role == models.RoleAdmin {
+				var activeAdmins []models.User
+				if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).
+					Select("id").
+					Where("role = ? AND disabled = ? AND disabled_at IS NULL", models.RoleAdmin, false).
+					Find(&activeAdmins).Error; err != nil {
+					return err
+				}
+				remaining := 0
+				for _, active := range activeAdmins {
+					if active.ID != targetID {
+						remaining++
+					}
+				}
+				if remaining == 0 {
+					return ErrLastActiveAdmin
+				}
+			}
 		}
 
 		now := time.Now().UTC()

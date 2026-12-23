@@ -90,7 +90,16 @@ func RegisterHandler(c *gin.Context) {
 		role = models.RoleAdmin
 	}
 	user := models.User{Username: creds.Username, PasswordHash: string(hash), Role: role}
-	if err := database.DB().Create(&user).Error; err != nil {
+	err = database.DB().WithContext(c.Request.Context()).Transaction(func(tx *gorm.DB) error {
+		if err := tx.Create(&user).Error; err != nil {
+			return err
+		}
+		if role == models.RoleAdmin {
+			return admin.AppendRoleGrantAudit(tx, user.ID, user.Username, "registration:ADMIN_USERNAMES")
+		}
+		return nil
+	})
+	if err != nil {
 		if errors.Is(err, gorm.ErrDuplicatedKey) {
 			c.JSON(http.StatusConflict, errorResponse{Error: "username already taken"})
 			return

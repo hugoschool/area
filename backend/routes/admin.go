@@ -197,6 +197,7 @@ func AdminGetUserHandler(registry *providers.Registry) gin.HandlerFunc {
 // @Failure 401 {object} errorResponse
 // @Failure 403 {object} errorResponse
 // @Failure 404 {object} errorResponse
+// @Failure 409 {object} errorResponse
 // @Failure 500 {object} errorResponse
 // @Router /admin/users/{id} [patch]
 func AdminSetUserDisabledHandler() gin.HandlerFunc {
@@ -217,11 +218,16 @@ func AdminSetUserDisabledHandler() gin.HandlerFunc {
 		}
 		user, _, err := admin.SetUserDisabled(c.Request.Context(), actor, id, *input.Disabled)
 		if err != nil {
-			if errors.Is(err, admin.ErrUserNotFound) {
+			switch {
+			case errors.Is(err, admin.ErrUserNotFound):
 				c.JSON(http.StatusNotFound, errorResponse{Error: "user not found"})
-				return
+			case errors.Is(err, admin.ErrCannotDisableSelf):
+				c.JSON(http.StatusConflict, errorResponse{Error: "cannot disable your own account"})
+			case errors.Is(err, admin.ErrLastActiveAdmin):
+				c.JSON(http.StatusConflict, errorResponse{Error: "cannot disable the last active administrator"})
+			default:
+				c.JSON(http.StatusInternalServerError, errorResponse{Error: "internal error"})
 			}
-			c.JSON(http.StatusInternalServerError, errorResponse{Error: "internal error"})
 			return
 		}
 		c.JSON(http.StatusOK, adminUserView(user))

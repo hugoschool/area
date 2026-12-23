@@ -3,11 +3,13 @@ package routes_test
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/hugoschool/area/backend/admin"
 	"github.com/hugoschool/area/backend/database"
 	"github.com/hugoschool/area/backend/models"
 	"github.com/hugoschool/area/backend/workflow"
@@ -203,6 +205,9 @@ func TestAdminDisablesUserAndAudits(t *testing.T) {
 	}
 	if !strings.Contains(w.Body.String(), "disabled_at") {
 		t.Fatalf("expected disabled_at in response: %s", w.Body.String())
+	}
+	if disabled.CreatedAt == "" || strings.HasPrefix(disabled.CreatedAt, "0001-") {
+		t.Fatalf("expected a real created_at in response: %s", w.Body.String())
 	}
 
 	if w := login(router, userName, testPassword); w.Code != http.StatusForbidden {
@@ -422,4 +427,113 @@ func TestDisabledServiceRefusesAccountLinking(t *testing.T) {
 	if w := doRequest(router, http.MethodPost, "/providers/github/link", userToken, nil); w.Code != http.StatusForbidden {
 		t.Fatalf("link disabled provider: expected %d, got %d: %s", http.StatusForbidden, w.Code, w.Body.String())
 	}
+}
+
+func TestAdminCannotDisableSelfOrLastAdmin(t *testing.T) {
+	setup(t)
+	router := newRouter()
+	adminName := testUsername(t)
+	adminToken, adminID := registerAdmin(t, router, adminName)
+
+	w := doJSON(router, http.MethodPatch, "/admin/users/"+idString(adminID), adminToken, map[string]any{"disabled": true})
+	if w.Code != http.StatusConflict {
+		t.Fatalf("self disable: expected %d, got %d: %s", http.StatusConflict, w.Code, w.Body.String())
+	}
+	if w := doRequest(router, http.MethodGet, "/admin/users", adminToken, nil); w.Code != http.StatusOK {
+		t.Fatalf("admin should remain active after refused self disable: %d: %s", w.Code, w.Body.String())
+	}
+	if w := login(router, adminName, testPassword); w.Code != http.StatusOK {
+		t.Fatalf("admin login after refused self disable: expected %d, got %d: %s", http.StatusOK, w.Code, w.Body.String())
+	}
+
+	_, normalID := localUser(t, testUsername(t))
+	var otherAdmins []models.User
+	if err := database.DB().Where("id <> ? AND role = ?", adminID, models.RoleAdmin).Find(&otherAdmins).Error; err != nil {
+		t.Fatalf("load other admins: %v", err)
+	}
+	for _, other := range otherAdmins {
+		if err := database.DB().Model(&models.User{}).Where("id = ?", other.ID).Update("role", models.RoleUser).Error; err != nil {
+			t.Fatalf("temporarily demote admin %d: %v", other.ID, err)
+		}
+	}
+	t.Cleanup(func() {
+		for _, other := range otherAdmins {
+			database.DB().Model(&models.User{}).Where("id = ?", other.ID).Update("role", models.RoleAdmin)
+		}
+	})
+	_, _, err := admin.SetUserDisabled(context.Background(), models.User{ID: normalID, Username: "other"}, adminID, true)
+	if !errors.Is(err, admin.ErrLastActiveAdmin) {
+		t.Fatalf("disabling last active admin: expected %v, got %v", admin.ErrLastActiveAdmin, err)
+	}
+	var stored models.User
+	if err := database.DB().First(&stored, adminID).Error; err != nil {
+		t.Fatalf("reload admin: %v", err)
+	}
+	if stored.IsDisabled() {
+		t.Fatal("last active admin was left disabled")
+	}
+}
+
+func TestAdminRoleGrantsAreAudited(t *testing.T) {
+	setup(t)
+	router := newRouter()
+	adminName := testUsername(t)
+	t.Setenv("ADMIN_USERNAMES", adminName)
+
+	adminToken := register(t, router, adminName)
+	var registered models.User
+	if err := database.DB().Where("username = ?", adminName).First(&registered).Error; err != nil {
+		t.Fatalf("load registered admin: %v", err)
+	}
+	if registered.Role != models.RoleAdmin {
+		t.Fatalf("registered role = %q, want %q", registered.Role, models.RoleAdmin)
+	}
+	assertRoleGrantAudit(t, router, adminToken, registered.ID, "registration:ADMIN_USERNAMES")
+
+	existingName := testUsername(t)
+	register(t, router, existingName)
+	var existing models.User
+	if err := database.DB().Where("username = ?", existingName).First(&existing).Error; err != nil {
+		t.Fatalf("load existing user: %v", err)
+	}
+	if existing.Role != models.RoleUser {
+		t.Fatalf("existing role = %q, want %q", existing.Role, models.RoleUser)
+	}
+	promoted, err := admin.PromoteConfiguredAdmins(context.Background(), map[string]bool{existingName: true})
+	if err != nil || promoted != 1 {
+		t.Fatalf("promote configured admin: promoted=%d err=%v", promoted, err)
+	}
+	if err := database.DB().First(&existing, existing.ID).Error; err != nil {
+		t.Fatalf("reload promoted user: %v", err)
+	}
+	if existing.Role != models.RoleAdmin {
+		t.Fatalf("promoted role = %q, want %q", existing.Role, models.RoleAdmin)
+	}
+	assertRoleGrantAudit(t, router, adminToken, existing.ID, "ADMIN_USERNAMES:startup")
+}
+
+func assertRoleGrantAudit(t *testing.T, router http.Handler, token string, userID int64, source string) {
+	t.Helper()
+	w := doRequest(router, http.MethodGet,
+		"/admin/audit-logs?action="+models.AuditActionUserRoleGrant+"&target_id="+idString(userID),
+		token, nil)
+	if w.Code != http.StatusOK {
+		t.Fatalf("role grant audit logs: expected %d, got %d: %s", http.StatusOK, w.Code, w.Body.String())
+	}
+	var response struct {
+		AuditLogs []models.AdminAuditLog `json:"audit_logs"`
+	}
+	if err := json.Unmarshal(w.Body.Bytes(), &response); err != nil {
+		t.Fatalf("role grant audit logs: %v", err)
+	}
+	for _, entry := range response.AuditLogs {
+		if entry.ActorUserID != 0 || entry.ActorUsername != "system" || entry.CreatedAt.IsZero() {
+			t.Errorf("unexpected role grant audit actor: %+v", entry)
+		}
+		if got, _ := entry.Details["source"].(string); got != source {
+			t.Errorf("role grant audit source = %q, want %q", got, source)
+		}
+		return
+	}
+	t.Fatalf("role grant from %q was not audited: %+v", source, response.AuditLogs)
 }
