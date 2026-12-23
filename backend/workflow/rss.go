@@ -2,6 +2,7 @@ package workflow
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log"
 	"strings"
@@ -120,6 +121,16 @@ func (s *Service) pollRSS(ctx context.Context, state models.WorkflowTriggerState
 		if saveErr := s.store.SaveRSSTriggerState(ctx, &state); saveErr != nil {
 			log.Printf("workflow: rescheduling rss workflow %d: %v", state.WorkflowID, saveErr)
 		}
+	}
+	if err := s.checkGraphAvailability(ctx, graph); err != nil {
+		if ctx.Err() != nil {
+			return
+		}
+		if !errors.Is(err, ErrServiceDisabled) && !errors.Is(err, ErrUserDisabled) {
+			log.Printf("workflow: checking rss workflow %d availability: %v", state.WorkflowID, err)
+		}
+		reschedule()
+		return
 	}
 	if feedURL == "" {
 		log.Printf("workflow: rss workflow %d has no feed URL", state.WorkflowID)

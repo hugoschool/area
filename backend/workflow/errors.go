@@ -12,6 +12,8 @@ var (
 	ErrInvalidSignature = errors.New("workflow: invalid webhook signature")
 	ErrInvalidPayload   = errors.New("workflow: invalid webhook payload")
 	ErrProviderAuth     = errors.New("workflow: provider authorization failed")
+	ErrServiceDisabled  = errors.New("workflow: a service used by this workflow is disabled")
+	ErrUserDisabled     = errors.New("workflow: the workflow owner is disabled")
 )
 
 type ValidationError struct {

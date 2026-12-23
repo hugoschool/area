@@ -50,6 +50,10 @@ func writeWorkflowError(c *gin.Context, err error) {
 		c.JSON(http.StatusNotFound, errorResponse{Error: "workflow not found"})
 	case errors.Is(err, workflow.ErrDisabled):
 		c.JSON(http.StatusConflict, errorResponse{Error: "workflow is disabled"})
+	case errors.Is(err, workflow.ErrServiceDisabled):
+		c.JSON(http.StatusConflict, errorResponse{Error: "a service used by this workflow is disabled"})
+	case errors.Is(err, workflow.ErrUserDisabled):
+		c.JSON(http.StatusConflict, errorResponse{Error: "workflow owner is disabled"})
 	default:
 		c.JSON(http.StatusInternalServerError, errorResponse{Error: "internal error"})
 	}

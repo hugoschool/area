@@ -142,7 +142,7 @@ func (s *Service) HandleProviderWebhook(ctx context.Context, provider, token str
 	}
 	for _, event := range events {
 		if _, _, err := s.triggerGraph(ctx, graph, node, provider, event.EventKey, event.Payload, true); err != nil {
-			if errors.Is(err, ErrDisabled) {
+			if errors.Is(err, ErrDisabled) || errors.Is(err, ErrServiceDisabled) || errors.Is(err, ErrUserDisabled) {
 				continue
 			}
 			return nil, err
