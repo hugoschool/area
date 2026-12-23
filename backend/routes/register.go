@@ -92,6 +92,20 @@ func RegisterRoutes(router gin.IRouter, options ...Option) {
 	router.POST("/workflows/:id/runs", AuthMiddleware(), ManualRunHandler(settings.workflows))
 	router.GET("/workflows/:id/runs/:runId", AuthMiddleware(), GetRunHandler(settings.workflows))
 
+	// Administration
+	adminRoutes := router.Group("/admin", AuthMiddleware(), AdminMiddleware())
+	adminRoutes.GET("/users", AdminListUsersHandler())
+	adminRoutes.GET("/users/:id", AdminGetUserHandler(registry))
+	adminRoutes.PATCH("/users/:id", AdminSetUserDisabledHandler())
+	adminRoutes.GET("/users/:id/workflows", AdminListUserWorkflowsHandler(settings.workflows))
+	adminRoutes.GET("/users/:id/workflows/:workflowId", AdminGetUserWorkflowHandler(settings.workflows))
+	adminRoutes.GET("/users/:id/workflows/:workflowId/runs", AdminListUserRunsHandler(settings.workflows))
+	adminRoutes.GET("/users/:id/workflows/:workflowId/runs/:runId", AdminGetUserRunHandler(settings.workflows))
+	adminRoutes.GET("/services", AdminListServicesHandler(registry))
+	adminRoutes.GET("/services/:service", AdminGetServiceHandler(registry))
+	adminRoutes.PATCH("/services/:service", AdminSetServiceDisabledHandler(registry))
+	adminRoutes.GET("/audit-logs", AdminListAuditLogsHandler())
+
 	// Webhooks
 	router.POST("/providers/:provider/webhooks/:token", ProviderWebhookHandler(settings.workflows))
 	router.POST("/webhooks/:token", WebhookHandler(settings.workflows))
