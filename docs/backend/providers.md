@@ -67,11 +67,12 @@ type Provider struct {
 
 ```go
 type OAuth2Config struct {
-    ClientID     string   // from OAUTH_<ID>_CLIENT_ID
-    ClientSecret string   // from OAUTH_<ID>_CLIENT_SECRET
-    AuthURL      string   // provider authorization endpoint
-    TokenURL     string   // provider token endpoint
-    Scopes       []string // requested scopes
+    ClientID        string            // from OAUTH_<ID>_CLIENT_ID
+    ClientSecret    string            // from OAUTH_<ID>_CLIENT_SECRET
+    AuthURL         string            // provider authorization endpoint
+    TokenURL        string            // provider token endpoint
+    Scopes          []string          // requested scopes
+    LoginAuthParams map[string]string // extra authorization query params for external login
 }
 ```
 
@@ -80,6 +81,11 @@ returns:
 
 - `ErrNotOAuth2` when `AuthURL`/`TokenURL` are empty,
 - `ErrNotConfigured` when the client ID/secret are missing.
+
+`LoginAuthParams` adds authorization query parameters only to the external
+login URL, not to workflow provider linking. For example, Google configures
+`access_type=offline` and `prompt=consent` so login can obtain a refresh token
+for the automatically linked provider connection.
 
 `Provider.Validate()` checks the declaration itself: non-empty `ID` and `Name`,
 a known auth type, OAuth settings only on `AuthOAuth2` providers, and absolute
@@ -143,6 +149,7 @@ Routes are wired in `backend/routes/register.go`:
 | `POST /providers/:provider/link`     | bearer token   | `OAuthHandler.Link`    | Return the provider authorization URL  |
 | `GET /providers/:provider/callback`  | state cookie   | `OAuthHandler.Callback`| Link the provider identity to the user |
 | `GET /users/me/providers`            | bearer token   | `UserProvidersHandler` | List the providers linked to the user  |
+| `DELETE /users/me/providers/:provider`| bearer token  | `UserProviderUnlinkHandler` | Unlink the user's workflow provider connection |
 
 ### Listing providers
 
@@ -177,7 +184,13 @@ redacts them when formatted. They are never logged or returned by routes. Tokens
 are currently stored without encryption at rest; authenticated encryption is
 tracked separately by `SEC-CRYPTO` (#48). Accounts linked before this migration
 have an empty token until the user links the provider again. Unlinking a
-provider deletes its row and therefore its token.
+provider deletes its row and therefore its token. `DELETE
+/users/me/providers/:provider` removes only the workflow provider connection
+(`oauth_accounts` row and its provider webhooks); the login identity in
+`user_identities` remains, so the user can still sign in with that provider,
+and the next successful external login automatically re-links the workflow
+connection with fresh tokens. Generic OIDC logins never create `oauth_accounts`
+rows.
 
 ### Account linking
 
@@ -403,7 +416,14 @@ the fetched profile.
 - The link flow never issues a JWT or creates a user.
 - For external login/registration and OIDC identity linking, see
   [auth](./auth.md). Login identities are stored separately from delegated
-  provider tokens.
+  provider tokens: `user_identities` is keyed by `(issuer, subject)`, while
+  `oauth_accounts` stores workflow connections and tokens for real OAuth 2.0
+  workflow providers. External login auto-links GitHub/Google-style providers
+  atomically, preserves existing connections and refresh tokens, and generic
+  OIDC logins do not touch `oauth_accounts`.
+- `DELETE /users/me/providers/:provider` unlinks the workflow connection only;
+  the login identity remains and a later external login reconnects the
+  provider automatically.
 - OAuth tokens are stored server-side in `oauth_accounts` and are never returned
   by the API or written to logs. They are not encrypted at rest yet; do not use
   real credentials in shared databases until `SEC-CRYPTO` (#48) lands.

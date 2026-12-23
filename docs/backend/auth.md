@@ -10,12 +10,17 @@ linking:
   the user's behalf*. Access and refresh tokens are stored in `oauth_accounts`
   and used by workflows.
 
-A successful external login also creates or refreshes the matching provider
-link in `oauth_accounts`, so a new account created through GitHub or Google
-starts with that provider linked. For the built-in OAuth 2.0 providers the
-exchanged delegated token is stored on that link; generic OIDC identity tokens
-are validated and discarded, and its provider link carries no delegated token.
-No token is ever returned by the API.
+A successful external login through a workflow OAuth 2.0 provider (GitHub,
+Google, or a future OAuth 2.0 provider registered with a fetcher) also creates
+or refreshes the matching workflow connection in `oauth_accounts` in the same
+database transaction, so a new account created through GitHub or Google starts
+with that provider linked and stores the exchanged delegated token. Existing
+connections and tokens are preserved; a later login that returns no refresh
+token does not overwrite the stored refresh token. Google login requests
+offline access with a consent prompt so a newly auto-linked account receives a
+usable refresh token. Generic OIDC login is identity-only: its tokens are
+validated and discarded, and it never creates or updates an `oauth_accounts`
+row. No token is ever returned by the API.
 
 ## Supported providers
 
@@ -67,6 +72,13 @@ the ID token subject. The external login callback is
 `<PUBLIC_BASE_URL>/auth/providers/<OIDC_PROVIDER_ID>/callback`. Provider
 account linking keeps its separate `/providers/:provider/callback` route.
 
+`OIDC_PROVIDER_ID` is optional and defaults to `oidc`. It must be 1-64
+lower-case ASCII letters, digits or hyphens, start and end with a letter or
+digit, and must not equal a built-in or registered provider ID (`github`,
+`google`, `rss`, `timer`, `webhook`, or any ID present in the provider
+registry). An invalid or reserved ID refuses the OIDC provider instead of
+silently shadowing a registered provider or colliding with state-cookie routes.
+
 ## HTTP API
 
 | Route                                          | Auth         | Purpose                                               |
@@ -77,6 +89,7 @@ account linking keeps its separate `/providers/:provider/callback` route.
 | `POST /auth/providers/:provider/link`          | bearer       | Link an external identity to the current local user   |
 | `GET /auth/providers/:provider/callback`       | state cookie | Complete the external login callback                  |
 | `POST /auth/exchange`                          | none         | Exchange a one-time login code for `{ "token": ... }` |
+| `DELETE /users/me/providers/:provider`         | bearer       | Unlink the workflow provider connection (not login)   |
 
 Login/registration starts with the Authorization Code flow (PKCE S256 where the
 provider supports it). State, nonce and PKCE verifier are stored in an
@@ -93,14 +106,28 @@ configured. Tokens and codes are never logged.
 
 ## Identity resolution and linking
 
-External identities are stored in `user_identities`, keyed by
-`(provider, subject)`, with a unique `(user_id, provider)` constraint. The
-first successful login creates a local user automatically. Usernames are
+External identities are stored in `user_identities` and keyed by
+`(issuer, subject)`, with a unique `(user_id, provider)` constraint so a local
+user has at most one identity per provider. For generic OIDC the issuer is the
+configured issuer URL; for built-in GitHub and Google the issuer is the
+provider ID (`github`, `google`). Changing `OIDC_ISSUER_URL` therefore creates
+a distinct identity key and cannot map the new issuer's subject onto a user
+linked under the old issuer. Existing identities never have their issuer
+rewritten.
+
+The first successful login creates a local user automatically. Usernames are
 derived from the provider profile and made unique on collision; generated
 accounts have no usable password hash, so they can only sign in through their
-identity provider. The same login creates or updates the `oauth_accounts` row
-for the provider, storing delegated tokens when an OAuth 2.0 token was
-returned (GitHub/Google) and leaving token columns empty for generic OIDC.
+identity provider. For workflow OAuth 2.0 providers the same transaction creates
+or updates the `oauth_accounts` row for the provider, storing delegated tokens
+when a token was returned and preserving existing links/tokens (including the
+refresh token when the provider omits it). Generic OIDC login and identity
+linking only write `user_identities` and never create an `oauth_accounts` row.
+
+Users who linked a GitHub or Google account to a local user before login
+identities existed (an `oauth_accounts` row without a matching
+`user_identities` row) are still supported: their next external login adopts
+the matching provider identity for that same local user in the same transaction.
 
 An existing local account is **never** linked automatically by email or
 username. To link an external identity to a local user, the user must be
@@ -108,7 +135,14 @@ authenticated and use `POST /auth/providers/:provider/link` (the state cookie
 binds the link intent to that user). Conflicts return `409`:
 
 - the identity is already linked to another user;
-- the user already has a different identity for that provider.
+- the user already has a different identity or provider connection for that
+  provider.
 
-Unlinking an external identity is not part of this flow yet; local users and
-their linked identities are deleted together by the database cascade.
+`DELETE /users/me/providers/:provider` unlinks the **workflow provider
+connection**: it deletes the user's `oauth_accounts` row (and cleans up provider
+webhooks) but leaves the login identity in `user_identities`. The user can
+still sign in with that external identity; the next successful login through a
+workflow OAuth 2.0 provider automatically re-creates the `oauth_accounts`
+connection with fresh tokens. Generic OIDC identities have no workflow
+connection to unlink. Local users and their identities and connections are
+deleted together by the database cascade.
