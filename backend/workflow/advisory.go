@@ -10,7 +10,12 @@ import (
 	"gorm.io/gorm"
 )
 
-const advisoryLockRetryInterval = 50 * time.Millisecond
+const (
+	advisoryLockRetryInterval = 50 * time.Millisecond
+	// Workflow lock holders are capped below the pool size so the two leader
+	// loops plus at least one query connection keep a pool slot free.
+	advisoryLockReserveConns = 3
+)
 
 // advisoryLock is a PostgreSQL session-level advisory lock held on a dedicated
 // connection so it can span workflow execution without an open transaction.
@@ -29,17 +34,40 @@ func discardConn(conn *sql.Conn) {
 	_ = conn.Raw(func(any) error { return driver.ErrBadConn })
 }
 
+// newAdvisoryLockSlots bounds concurrent workflow lock holders while leaving
+// room in the pool for the leader loops and query connections. It returns nil
+// when the pool has no configured limit.
+func newAdvisoryLockSlots(db *gorm.DB) chan struct{} {
+	sqlDB, err := db.DB()
+	if err != nil {
+		return nil
+	}
+	maxOpen := sqlDB.Stats().MaxOpenConnections
+	if maxOpen <= 0 {
+		return nil
+	}
+	limit := maxOpen - advisoryLockReserveConns
+	if limit < 1 {
+		limit = 1
+	}
+	return make(chan struct{}, limit)
+}
+
 func acquireAdvisoryLock(ctx context.Context, db *gorm.DB, key string) (*advisoryLock, error) {
 	sqlDB, err := db.DB()
 	if err != nil {
 		return nil, fmt.Errorf("workflow: accessing database handle: %w", err)
 	}
-	conn, err := sqlDB.Conn(ctx)
-	if err != nil {
-		return nil, fmt.Errorf("workflow: reserving lock connection: %w", err)
-	}
 
 	for {
+		conn, err := sqlDB.Conn(ctx)
+		if err != nil {
+			if ctx.Err() != nil {
+				return nil, ctx.Err()
+			}
+			return nil, fmt.Errorf("workflow: reserving lock connection: %w", err)
+		}
+
 		var acquired bool
 		if err := conn.QueryRowContext(ctx,
 			"SELECT pg_try_advisory_lock(hashtextextended($1, 0))", key,
@@ -55,12 +83,14 @@ func acquireAdvisoryLock(ctx context.Context, db *gorm.DB, key string) (*advisor
 		if acquired {
 			return &advisoryLock{conn: conn, key: key}, nil
 		}
+		// Nothing is locked on this session; return it to the pool while
+		// backing off instead of pinning a connection for the whole wait.
+		_ = conn.Close()
 
 		timer := time.NewTimer(advisoryLockRetryInterval)
 		select {
 		case <-ctx.Done():
 			timer.Stop()
-			_ = conn.Close()
 			return nil, ctx.Err()
 		case <-timer.C:
 		}

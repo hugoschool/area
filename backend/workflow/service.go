@@ -75,6 +75,10 @@ type Service struct {
 	activeMu sync.Mutex
 	active   map[int64]bool
 
+	// lockSlots bounds concurrent workflow lock holders so they cannot exhaust
+	// the database pool that their own queries need.
+	lockSlots chan struct{}
+
 	feedFetcher FeedFetcher
 }
 
@@ -152,6 +156,7 @@ func NewService(db *gorm.DB, catalog *Catalog, opts Options) *Service {
 		queue:       make(chan int64, opts.QueueSize),
 		stop:        make(chan struct{}),
 		active:      map[int64]bool{},
+		lockSlots:   newAdvisoryLockSlots(db),
 		feedFetcher: opts.FeedFetcher,
 	}
 }
@@ -589,16 +594,34 @@ func (s *Service) lockOwnedWorkflow(ctx context.Context, userID, workflowID int6
 }
 
 func (s *Service) lockWorkflow(ctx context.Context, workflowID int64) (func(), error) {
+	releaseSlot, err := s.acquireLockSlot(ctx)
+	if err != nil {
+		return nil, err
+	}
 	key := fmt.Sprintf("area:workflow:%d", workflowID)
 	lock, err := acquireAdvisoryLock(ctx, s.db, key)
 	if err != nil {
+		releaseSlot()
 		return nil, err
 	}
 	return func() {
 		if err := lock.Release(context.Background()); err != nil {
 			log.Printf("workflow: releasing advisory lock %s: %v", key, err)
 		}
+		releaseSlot()
 	}, nil
+}
+
+func (s *Service) acquireLockSlot(ctx context.Context) (func(), error) {
+	if s.lockSlots == nil {
+		return func() {}, nil
+	}
+	select {
+	case s.lockSlots <- struct{}{}:
+		return func() { <-s.lockSlots }, nil
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	}
 }
 
 func (s *Service) ManualRun(ctx context.Context, userID, workflowID int64, payload map[string]any) (*models.WorkflowRun, error) {

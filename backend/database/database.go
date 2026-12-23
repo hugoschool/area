@@ -17,6 +17,9 @@ const (
 	defaultMaxOpenConns    = 20
 	defaultMaxIdleConns    = 5
 	defaultConnMaxLifetime = 30 * time.Minute
+	// Leave room for the two leader-loop advisory lock connections and at least
+	// one query connection for workflow/task progress.
+	minMaxOpenConns = 4
 )
 
 var db *gorm.DB
@@ -37,7 +40,12 @@ func Connect(databaseURL string) error {
 	if err != nil {
 		return fmt.Errorf("accessing database handle: %w", err)
 	}
-	sqlDB.SetMaxOpenConns(envInt("DB_MAX_OPEN_CONNS", defaultMaxOpenConns))
+	maxOpenConns := envInt("DB_MAX_OPEN_CONNS", defaultMaxOpenConns)
+	if maxOpenConns < minMaxOpenConns {
+		log.Printf("database: DB_MAX_OPEN_CONNS=%d is below the minimum %d, using %d", maxOpenConns, minMaxOpenConns, minMaxOpenConns)
+		maxOpenConns = minMaxOpenConns
+	}
+	sqlDB.SetMaxOpenConns(maxOpenConns)
 	sqlDB.SetMaxIdleConns(envInt("DB_MAX_IDLE_CONNS", defaultMaxIdleConns))
 	sqlDB.SetConnMaxLifetime(envDuration("DB_CONN_MAX_LIFETIME", defaultConnMaxLifetime))
 

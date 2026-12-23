@@ -27,7 +27,7 @@ Non-secret settings live in `k8s/configmap.yaml`:
 - `CORS_ALLOWED_ORIGINS=http://area.local`
 - the PostgreSQL user and database names,
 - the optional OAuth client IDs,
-- the per-process PostgreSQL pool limit (`DB_MAX_OPEN_CONNS`, default `20`).
+- the per-process PostgreSQL pool limit (`DB_MAX_OPEN_CONNS`, default `20`, minimum `4`).
 
 Secrets are never committed. Create the local secret file and fill in the values:
 
