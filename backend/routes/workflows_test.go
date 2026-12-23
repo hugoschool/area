@@ -399,7 +399,7 @@ func TestCreateRunIfAbsentIsAtomicAndDeduplicates(t *testing.T) {
 	}
 }
 
-func TestRecoverRunsKeepsPendingAndFailsRunning(t *testing.T) {
+func TestFailExpiredRunsKeepsPendingAndFreshRunning(t *testing.T) {
 	router, _ := newWorkflowRouter(t)
 	token := register(t, router, testUsername(t))
 	view := createWorkflow(t, router, token, workflow.WorkflowInput{
@@ -422,34 +422,37 @@ func TestRecoverRunsKeepsPendingAndFailsRunning(t *testing.T) {
 	store := workflow.NewStore(database.DB())
 	ctx := context.Background()
 	triggerID := view.Nodes[0].ID
-	pending := &models.WorkflowRun{
-		WorkflowID:    view.ID,
-		TriggerNodeID: &triggerID,
-		TriggerSource: workflow.SourceWebhook,
-		EventKey:      "pending-" + testUsername(t),
-		Payload:       map[string]any{},
-		Status:        models.RunPending,
+	newRun := func(prefix string) *models.WorkflowRun {
+		run := &models.WorkflowRun{
+			WorkflowID:    view.ID,
+			TriggerNodeID: &triggerID,
+			TriggerSource: workflow.SourceWebhook,
+			EventKey:      prefix + "-" + testUsername(t),
+			Payload:       map[string]any{},
+			Status:        models.RunPending,
+		}
+		if _, err := store.CreateRunIfAbsent(ctx, run, false); err != nil {
+			t.Fatalf("create %s run: %v", prefix, err)
+		}
+		return run
 	}
-	if _, err := store.CreateRunIfAbsent(ctx, pending, false); err != nil {
-		t.Fatalf("create pending run: %v", err)
+	pending := newRun("pending")
+	fresh := newRun("fresh")
+	if _, claimed, err := store.ClaimRun(ctx, fresh.ID, "worker-fresh", time.Hour); err != nil || !claimed {
+		t.Fatalf("claim fresh run: claimed=%v err=%v", claimed, err)
 	}
-	running := &models.WorkflowRun{
-		WorkflowID:    view.ID,
-		TriggerNodeID: &triggerID,
-		TriggerSource: workflow.SourceWebhook,
-		EventKey:      "running-" + testUsername(t),
-		Payload:       map[string]any{},
-		Status:        models.RunPending,
+	expired := newRun("expired")
+	if _, claimed, err := store.ClaimRun(ctx, expired.ID, "worker-expired", time.Minute); err != nil || !claimed {
+		t.Fatalf("claim expired run: claimed=%v err=%v", claimed, err)
 	}
-	if _, err := store.CreateRunIfAbsent(ctx, running, false); err != nil {
-		t.Fatalf("create running run: %v", err)
-	}
-	if err := store.MarkRunRunning(ctx, running.ID); err != nil {
-		t.Fatalf("mark running: %v", err)
+	if err := database.DB().Model(&models.WorkflowRun{}).
+		Where("id = ?", expired.ID).
+		Update("lease_expires_at", time.Now().Add(-time.Minute)).Error; err != nil {
+		t.Fatalf("expire lease: %v", err)
 	}
 
-	if err := store.RecoverRuns(ctx); err != nil {
-		t.Fatalf("recover runs: %v", err)
+	if _, err := store.FailExpiredRuns(ctx, time.Now(), time.Minute); err != nil {
+		t.Fatalf("fail expired runs: %v", err)
 	}
 	gotPending, err := store.GetRunByID(ctx, pending.ID)
 	if err != nil {
@@ -458,12 +461,19 @@ func TestRecoverRunsKeepsPendingAndFailsRunning(t *testing.T) {
 	if gotPending.Status != models.RunPending {
 		t.Fatalf("expected pending run to stay pending, got %q", gotPending.Status)
 	}
-	gotRunning, err := store.GetRunByID(ctx, running.ID)
+	gotFresh, err := store.GetRunByID(ctx, fresh.ID)
 	if err != nil {
-		t.Fatalf("get running run: %v", err)
+		t.Fatalf("get fresh run: %v", err)
 	}
-	if gotRunning.Status != models.RunFailed {
-		t.Fatalf("expected running run to be failed, got %q", gotRunning.Status)
+	if gotFresh.Status != models.RunRunning {
+		t.Fatalf("expected fresh running run to stay running, got %q", gotFresh.Status)
+	}
+	gotExpired, err := store.GetRunByID(ctx, expired.ID)
+	if err != nil {
+		t.Fatalf("get expired run: %v", err)
+	}
+	if gotExpired.Status != models.RunFailed {
+		t.Fatalf("expected expired run to be failed, got %q", gotExpired.Status)
 	}
 	ids, err := store.PendingRunIDs(ctx, time.Time{}, 500)
 	if err != nil {
