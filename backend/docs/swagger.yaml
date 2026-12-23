@@ -54,6 +54,24 @@ definitions:
       status:
         type: string
     type: object
+  routes.authProviderResponse:
+    properties:
+      description:
+        type: string
+      id:
+        type: string
+      name:
+        type: string
+      type:
+        type: string
+    type: object
+  routes.authProvidersResponse:
+    properties:
+      providers:
+        items:
+          $ref: '#/definitions/routes.authProviderResponse'
+        type: array
+    type: object
   routes.catalogResponse:
     properties:
       conditions:
@@ -109,6 +127,13 @@ definitions:
         type: string
       status:
         type: string
+    type: object
+  routes.loginCodeRequest:
+    properties:
+      code:
+        type: string
+    required:
+    - code
     type: object
   routes.meResponse:
     properties:
@@ -328,6 +353,8 @@ definitions:
       default: {}
       description:
         type: string
+      format:
+        type: string
       key:
         type: string
       label:
@@ -452,6 +479,229 @@ info:
   title: AREA API
   version: "1.0"
 paths:
+  /auth/exchange:
+    post:
+      consumes:
+      - application/json
+      description: Exchanges a single-use OIDC/OAuth login code for an application
+        bearer token.
+      parameters:
+      - description: Login code
+        in: body
+        name: payload
+        required: true
+        schema:
+          $ref: '#/definitions/routes.loginCodeRequest'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/routes.tokenResponse'
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/routes.errorResponse'
+        "500":
+          description: Internal Server Error
+          schema:
+            $ref: '#/definitions/routes.errorResponse'
+      summary: Exchange login code
+      tags:
+      - Auth
+  /auth/providers:
+    get:
+      description: Returns the external identity providers that can be used to log
+        in or register.
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/routes.authProvidersResponse'
+      summary: List login providers
+      tags:
+      - Auth
+  /auth/providers/{provider}/callback:
+    get:
+      description: Completes an OIDC or OAuth 2.0 login/link callback and redirects
+        to the frontend.
+      parameters:
+      - description: Identity provider ID
+        in: path
+        name: provider
+        required: true
+        type: string
+      - description: Authorization code
+        in: query
+        name: code
+        type: string
+      - description: OAuth state
+        in: query
+        name: state
+        type: string
+      produces:
+      - application/json
+      responses:
+        "303":
+          description: See Other
+          headers:
+            Location:
+              description: Frontend callback or profile URL
+              type: string
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/routes.errorResponse'
+        "409":
+          description: Conflict
+          schema:
+            $ref: '#/definitions/routes.errorResponse'
+        "500":
+          description: Internal Server Error
+          schema:
+            $ref: '#/definitions/routes.errorResponse'
+        "501":
+          description: Not Implemented
+          schema:
+            $ref: '#/definitions/routes.errorResponse'
+        "502":
+          description: Bad Gateway
+          schema:
+            $ref: '#/definitions/routes.errorResponse'
+        "503":
+          description: Service Unavailable
+          schema:
+            $ref: '#/definitions/routes.errorResponse'
+      summary: Complete external login
+      tags:
+      - Auth
+  /auth/providers/{provider}/link:
+    post:
+      description: Returns the provider authorization URL to link an external identity
+        to the authenticated user.
+      parameters:
+      - description: Identity provider ID
+        in: path
+        name: provider
+        required: true
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/routes.oauthLinkResponse'
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/routes.errorResponse'
+        "401":
+          description: Unauthorized
+          schema:
+            $ref: '#/definitions/routes.errorResponse'
+        "500":
+          description: Internal Server Error
+          schema:
+            $ref: '#/definitions/routes.errorResponse'
+        "501":
+          description: Not Implemented
+          schema:
+            $ref: '#/definitions/routes.errorResponse'
+        "502":
+          description: Bad Gateway
+          schema:
+            $ref: '#/definitions/routes.errorResponse'
+        "503":
+          description: Service Unavailable
+          schema:
+            $ref: '#/definitions/routes.errorResponse'
+      summary: Start external identity link
+      tags:
+      - Auth
+  /auth/providers/{provider}/login:
+    get:
+      description: Starts an OIDC or OAuth 2.0 login/registration flow. GET redirects
+        to the provider; POST returns the authorization URL.
+      parameters:
+      - description: Identity provider ID
+        in: path
+        name: provider
+        required: true
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/routes.oauthLinkResponse'
+        "302":
+          description: Redirect to provider
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/routes.errorResponse'
+        "500":
+          description: Internal Server Error
+          schema:
+            $ref: '#/definitions/routes.errorResponse'
+        "501":
+          description: Not Implemented
+          schema:
+            $ref: '#/definitions/routes.errorResponse'
+        "502":
+          description: Bad Gateway
+          schema:
+            $ref: '#/definitions/routes.errorResponse'
+        "503":
+          description: Service Unavailable
+          schema:
+            $ref: '#/definitions/routes.errorResponse'
+      summary: Start external login
+      tags:
+      - Auth
+    post:
+      description: Returns the provider authorization URL and sets the state cookie.
+      parameters:
+      - description: Identity provider ID
+        in: path
+        name: provider
+        required: true
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/routes.oauthLinkResponse'
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/routes.errorResponse'
+        "500":
+          description: Internal Server Error
+          schema:
+            $ref: '#/definitions/routes.errorResponse'
+        "501":
+          description: Not Implemented
+          schema:
+            $ref: '#/definitions/routes.errorResponse'
+        "502":
+          description: Bad Gateway
+          schema:
+            $ref: '#/definitions/routes.errorResponse'
+        "503":
+          description: Service Unavailable
+          schema:
+            $ref: '#/definitions/routes.errorResponse'
+      summary: Start external login
+      tags:
+      - Auth
   /catalog:
     get:
       description: Returns the services, actions, reactions and conditions clients

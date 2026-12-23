@@ -49,6 +49,7 @@ func RegisterRoutes(router gin.IRouter, options ...Option) {
 
 	registry := providers.Default()
 	oauthHandler := NewOAuthHandler(registry)
+	authHandler := NewAuthHandler(registry)
 
 	// System
 	router.GET("/ping", PingHandler)
@@ -57,6 +58,13 @@ func RegisterRoutes(router gin.IRouter, options ...Option) {
 	// Auth
 	router.POST("/login", LoginHandler)
 	router.POST("/register", RegisterHandler)
+	router.GET("/auth/providers", authHandler.Providers)
+	router.GET("/auth/providers/:provider/login", authHandler.Login)
+	router.POST("/auth/providers/:provider/login", authHandler.LoginRequest)
+	router.POST("/auth/providers/:provider/link", AuthMiddleware(), authHandler.Link)
+	router.GET("/auth/providers/:provider/callback", authHandler.Callback)
+	router.POST("/auth/exchange", AuthExchangeHandler)
+	router.POST("/auth/token", AuthExchangeHandler)
 
 	// Users
 	router.GET("/users/me", AuthMiddleware(), MeHandler)
