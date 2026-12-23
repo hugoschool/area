@@ -776,9 +776,13 @@ func (s *Service) ProcessRun(ctx context.Context, runID int64) error {
 
 	runCtx, cancelRun := context.WithCancel(ctx)
 	heartbeatDone := make(chan struct{})
+	leaseUntil := time.Time{}
+	if run.LeaseExpiresAt != nil {
+		leaseUntil = *run.LeaseExpiresAt
+	}
 	go func() {
 		defer close(heartbeatDone)
-		s.heartbeatRun(runCtx, cancelRun, run.ID)
+		s.heartbeatRun(runCtx, cancelRun, run.ID, leaseUntil)
 	}()
 
 	err = s.processClaimedRun(runCtx, run)
@@ -787,26 +791,41 @@ func (s *Service) ProcessRun(ctx context.Context, runID int64) error {
 	return err
 }
 
-func (s *Service) heartbeatRun(ctx context.Context, cancel context.CancelFunc, runID int64) {
+func (s *Service) heartbeatRun(ctx context.Context, cancel context.CancelFunc, runID int64, leaseUntil time.Time) {
+	if leaseUntil.IsZero() {
+		leaseUntil = time.Now().Add(s.opts.LeaseDuration)
+	}
 	ticker := time.NewTicker(s.opts.HeartbeatInterval)
 	defer ticker.Stop()
+
 	for {
 		select {
 		case <-ctx.Done():
 			return
 		case <-ticker.C:
+			renewStart := time.Now()
 			owned, err := s.store.RenewRunLease(ctx, runID, s.opts.WorkerID, s.opts.LeaseDuration)
 			if err != nil {
-				if ctx.Err() == nil {
-					log.Printf("workflow: renewing lease for run %d: %v", runID, err)
+				if ctx.Err() != nil {
+					return
 				}
-				cancel()
-				return
+				log.Printf("workflow: renewing lease for run %d: %v", runID, err)
+				// Retry on the next heartbeat only if it will still land before
+				// the lease expires; otherwise stop before the lease is lost.
+				if !time.Now().Add(s.opts.HeartbeatInterval).Before(leaseUntil) {
+					cancel()
+					return
+				}
+				continue
 			}
 			if !owned {
 				cancel()
 				return
 			}
+			// RenewRunLease writes expiration from a timestamp taken after
+			// renewStart, so this local deadline is never later than the stored
+			// lease.
+			leaseUntil = renewStart.Add(s.opts.LeaseDuration)
 		}
 	}
 }
