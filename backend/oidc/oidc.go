@@ -30,6 +30,7 @@ const (
 	defaultDisplayName = "OpenID Connect"
 	requestTimeout     = 10 * time.Second
 	maxResponseBytes   = 1 << 20
+	defaultCacheTTL    = 5 * time.Minute
 	jwksCacheTTL       = 5 * time.Minute
 )
 
@@ -50,8 +51,9 @@ type Config struct {
 // ConfigFromEnv reads the OIDC provider configuration from environment-like
 // variables. A missing issuer, client ID or client secret disables the flow.
 func ConfigFromEnv(lookup func(string) string) Config {
-	providerID := strings.TrimSpace(lookup("OIDC_PROVIDER_ID"))
-	if providerID == "" {
+	rawProviderID := lookup("OIDC_PROVIDER_ID")
+	providerID := strings.TrimSpace(rawProviderID)
+	if rawProviderID == "" {
 		providerID = defaultProviderID
 	}
 	name := strings.TrimSpace(lookup("OIDC_DISPLAY_NAME"))
@@ -110,11 +112,15 @@ type Profile struct {
 type Client struct {
 	Config     Config
 	HTTPClient *http.Client
+	// CacheTTL controls how long discovery metadata is cached before it is
+	// refreshed. Non-positive values use a default of five minutes.
+	CacheTTL time.Duration
 
-	mu          sync.Mutex
-	metadata    *Metadata
-	keys        []verificationKey
-	keysFetched time.Time
+	mu              sync.Mutex
+	metadata        *Metadata
+	metadataFetched time.Time
+	keys            []verificationKey
+	keysFetched     time.Time
 }
 
 // NewClientFromEnv builds a client from environment variables.
@@ -122,12 +128,10 @@ func NewClientFromEnv(lookup func(string) string) *Client {
 	return NewClient(ConfigFromEnv(lookup))
 }
 
-// NewClient builds a client from a static configuration.
+// NewClient builds a client from a static configuration. Valid provider IDs
+// are enforced by Configured; empty or reserved IDs refuse the OIDC flow.
 func NewClient(config Config) *Client {
 	config.IssuerURL = strings.TrimRight(strings.TrimSpace(config.IssuerURL), "/")
-	if config.ProviderID == "" {
-		config.ProviderID = defaultProviderID
-	}
 	if config.Name == "" {
 		config.Name = defaultDisplayName
 	}
@@ -138,6 +142,7 @@ func NewClient(config Config) *Client {
 	return &Client{
 		Config:     config,
 		HTTPClient: &http.Client{Timeout: requestTimeout},
+		CacheTTL:   defaultCacheTTL,
 	}
 }
 
@@ -168,6 +173,7 @@ func (c *Client) Description() string {
 // Configured reports whether enough settings are present to start a flow.
 func (c *Client) Configured() bool {
 	return c != nil &&
+		ValidateProviderID(c.Config.ProviderID) == nil &&
 		c.Config.IssuerURL != "" &&
 		c.Config.ClientID != "" &&
 		c.Config.ClientSecret != ""
@@ -258,7 +264,7 @@ func (c *Client) oauthConfig(metadata *Metadata, redirectURL string) *oauth2.Con
 
 func (c *Client) discover(ctx context.Context) (*Metadata, error) {
 	c.mu.Lock()
-	if c.metadata != nil {
+	if c.metadata != nil && time.Since(c.metadataFetched) < c.cacheTTL() {
 		metadata := *c.metadata
 		c.mu.Unlock()
 		return &metadata, nil
@@ -297,10 +303,18 @@ func (c *Client) discover(ctx context.Context) (*Metadata, error) {
 
 	c.mu.Lock()
 	c.metadata = &metadata
+	c.metadataFetched = time.Now()
 	c.mu.Unlock()
 
 	copy := metadata
 	return &copy, nil
+}
+
+func (c *Client) cacheTTL() time.Duration {
+	if c.CacheTTL > 0 {
+		return c.CacheTTL
+	}
+	return defaultCacheTTL
 }
 
 func validateMetadata(expectedIssuer string, metadata *Metadata) error {
@@ -551,10 +565,19 @@ func parseJWK(key jwk) (verificationKey, bool) {
 		}
 		x := new(big.Int).SetBytes(xBytes)
 		y := new(big.Int).SetBytes(yBytes)
-		if !curve.IsOnCurve(x, y) {
+		coordinateSize := (curve.Params().BitSize + 7) / 8
+		if x.BitLen() > coordinateSize*8 || y.BitLen() > coordinateSize*8 {
 			return verificationKey{}, false
 		}
-		result.Key = &ecdsa.PublicKey{Curve: curve, X: x, Y: y}
+		point := make([]byte, 1+2*coordinateSize)
+		point[0] = 4
+		x.FillBytes(point[1 : 1+coordinateSize])
+		y.FillBytes(point[1+coordinateSize:])
+		publicKey, err := ecdsa.ParseUncompressedPublicKey(curve, point)
+		if err != nil {
+			return verificationKey{}, false
+		}
+		result.Key = publicKey
 		return result, true
 	default:
 		return verificationKey{}, false

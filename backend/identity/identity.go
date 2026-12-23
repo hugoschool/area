@@ -51,6 +51,14 @@ type Profile struct {
 // new local user when this identity logs in for the first time. It never links
 // to an existing user by email or username.
 func ResolveOrCreate(ctx context.Context, providerID, issuer string, profile Profile) (models.User, error) {
+	return ResolveOrCreateInTx(database.DB().WithContext(ctx), providerID, issuer, profile)
+}
+
+// ResolveOrCreateInTx resolves or creates the user linked to an external
+// identity using db. When db is already a transaction, each attempt uses a
+// savepoint so a uniqueness conflict does not abort the caller's transaction.
+func ResolveOrCreateInTx(db *gorm.DB, providerID, issuer string, profile Profile) (models.User, error) {
+	providerID = strings.TrimSpace(providerID)
 	profile.ID = strings.TrimSpace(profile.ID)
 	if profile.ID == "" {
 		return models.User{}, ErrInvalidProfile
@@ -58,15 +66,15 @@ func ResolveOrCreate(ctx context.Context, providerID, issuer string, profile Pro
 	if providerID == "" {
 		return models.User{}, errors.New("identity: provider is empty")
 	}
+	issuer = normalizeIssuer(issuer, providerID)
 
-	db := database.DB().WithContext(ctx)
 	for attempt := 0; attempt < usernameMaxAttempts; attempt++ {
 		var user models.User
 		err := db.Transaction(func(tx *gorm.DB) error {
-			existing, err := findIdentity(tx, providerID, profile.ID)
+			existing, err := findIdentity(tx, issuer, profile.ID)
 			switch {
 			case err == nil:
-				if err := updateIdentityMetadata(tx, existing.ID, issuer, profile); err != nil {
+				if err := updateIdentityMetadata(tx, existing.ID, profile); err != nil {
 					return err
 				}
 				return tx.First(&user, existing.UserID).Error
@@ -100,7 +108,7 @@ func ResolveOrCreate(ctx context.Context, providerID, issuer string, profile Pro
 
 		// A concurrent first login may have created the identity. If it did,
 		// use that user; otherwise retry with another username candidate.
-		existing, findErr := findIdentity(db, providerID, profile.ID)
+		existing, findErr := findIdentity(db, issuer, profile.ID)
 		if findErr == nil {
 			var linked models.User
 			if err := db.First(&linked, existing.UserID).Error; err != nil {
@@ -118,6 +126,16 @@ func ResolveOrCreate(ctx context.Context, providerID, issuer string, profile Pro
 
 // LinkAccount links an external identity to an existing local user.
 func LinkAccount(ctx context.Context, userID int64, providerID, issuer string, profile Profile) error {
+	return database.DB().WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		return LinkAccountInTx(tx, userID, providerID, issuer, profile)
+	})
+}
+
+// LinkAccountInTx links an external identity to an existing local user using
+// db. When db is already a transaction, uniqueness conflicts are handled in a
+// savepoint so the caller's transaction stays usable.
+func LinkAccountInTx(db *gorm.DB, userID int64, providerID, issuer string, profile Profile) error {
+	providerID = strings.TrimSpace(providerID)
 	profile.ID = strings.TrimSpace(profile.ID)
 	if profile.ID == "" {
 		return ErrInvalidProfile
@@ -125,73 +143,73 @@ func LinkAccount(ctx context.Context, userID int64, providerID, issuer string, p
 	if userID <= 0 {
 		return errors.New("identity: user is missing")
 	}
+	if providerID == "" {
+		return errors.New("identity: provider is empty")
+	}
+	issuer = normalizeIssuer(issuer, providerID)
 
-	db := database.DB().WithContext(ctx)
-	err := db.Transaction(func(tx *gorm.DB) error {
-		existing, err := findIdentity(tx, providerID, profile.ID)
-		switch {
-		case err == nil:
-			if existing.UserID != userID {
-				return ErrIdentityLinked
-			}
-			return updateIdentityMetadata(tx, existing.ID, issuer, profile)
-		case !errors.Is(err, gorm.ErrRecordNotFound):
-			return err
+	existing, err := findIdentity(db, issuer, profile.ID)
+	switch {
+	case err == nil:
+		if existing.UserID != userID {
+			return ErrIdentityLinked
 		}
+		return updateIdentityMetadata(db, existing.ID, profile)
+	case !errors.Is(err, gorm.ErrRecordNotFound):
+		return err
+	}
 
-		userIdentity, err := findIdentityForProvider(tx, userID, providerID)
-		switch {
-		case err == nil:
-			if userIdentity.Subject == profile.ID {
-				return updateIdentityMetadata(tx, userIdentity.ID, issuer, profile)
-			}
-			return ErrProviderAlreadyLinked
-		case !errors.Is(err, gorm.ErrRecordNotFound):
-			return err
+	userIdentity, err := findIdentityForProvider(db, userID, providerID)
+	switch {
+	case err == nil:
+		if userIdentity.Issuer == issuer && userIdentity.Subject == profile.ID {
+			return updateIdentityMetadata(db, userIdentity.ID, profile)
 		}
+		return ErrProviderAlreadyLinked
+	case !errors.Is(err, gorm.ErrRecordNotFound):
+		return err
+	}
 
-		identity := models.UserIdentity{
-			UserID:   userID,
-			Provider: providerID,
-			Subject:  profile.ID,
-			Issuer:   issuer,
-			Email:    profile.Email,
-			Username: profile.Username,
-		}
+	identity := models.UserIdentity{
+		UserID:   userID,
+		Provider: providerID,
+		Subject:  profile.ID,
+		Issuer:   issuer,
+		Email:    profile.Email,
+		Username: profile.Username,
+	}
+	err = db.Transaction(func(tx *gorm.DB) error {
 		return tx.Create(&identity).Error
 	})
 	if err == nil {
 		return nil
 	}
 	if !errors.Is(err, gorm.ErrDuplicatedKey) {
-		if isKnownIdentityError(err) {
-			return err
-		}
 		return fmt.Errorf("identity: linking account: %w", err)
 	}
 
 	// Resolve a concurrent link attempt through the unique constraints.
-	existing, findErr := findIdentity(db, providerID, profile.ID)
+	existing, findErr := findIdentity(db, issuer, profile.ID)
 	if findErr == nil {
 		if existing.UserID != userID {
 			return ErrIdentityLinked
 		}
-		return updateIdentityMetadata(db, existing.ID, issuer, profile)
+		return updateIdentityMetadata(db, existing.ID, profile)
 	}
-	userIdentity, findErr := findIdentityForProvider(db, userID, providerID)
+	if !errors.Is(findErr, gorm.ErrRecordNotFound) {
+		return fmt.Errorf("identity: looking up identity after conflict: %w", findErr)
+	}
+	userIdentity, findErr = findIdentityForProvider(db, userID, providerID)
 	if findErr == nil {
-		if userIdentity.Subject == profile.ID {
-			return updateIdentityMetadata(db, userIdentity.ID, issuer, profile)
+		if userIdentity.Issuer == issuer && userIdentity.Subject == profile.ID {
+			return updateIdentityMetadata(db, userIdentity.ID, profile)
 		}
 		return ErrProviderAlreadyLinked
 	}
+	if !errors.Is(findErr, gorm.ErrRecordNotFound) {
+		return fmt.Errorf("identity: looking up linked provider after conflict: %w", findErr)
+	}
 	return fmt.Errorf("identity: linking account: %w", err)
-}
-
-func isKnownIdentityError(err error) bool {
-	return errors.Is(err, ErrIdentityLinked) ||
-		errors.Is(err, ErrProviderAlreadyLinked) ||
-		errors.Is(err, ErrInvalidProfile)
 }
 
 // IssueLoginCode creates a short-lived single-use code for the user. Only its
@@ -259,9 +277,17 @@ func hashLoginCode(code string) string {
 	return hex.EncodeToString(sum[:])
 }
 
-func findIdentity(db *gorm.DB, providerID, subject string) (models.UserIdentity, error) {
+func normalizeIssuer(issuer, providerID string) string {
+	issuer = strings.TrimSpace(issuer)
+	if issuer == "" {
+		return providerID
+	}
+	return issuer
+}
+
+func findIdentity(db *gorm.DB, issuer, subject string) (models.UserIdentity, error) {
 	var identity models.UserIdentity
-	err := db.Where("provider = ? AND subject = ?", providerID, subject).First(&identity).Error
+	err := db.Where("issuer = ? AND subject = ?", issuer, subject).First(&identity).Error
 	return identity, err
 }
 
@@ -271,11 +297,10 @@ func findIdentityForProvider(db *gorm.DB, userID int64, providerID string) (mode
 	return identity, err
 }
 
-func updateIdentityMetadata(db *gorm.DB, identityID int64, issuer string, profile Profile) error {
+// updateIdentityMetadata refreshes mutable profile fields without rewriting
+// the identity key or migrating an identity to another issuer.
+func updateIdentityMetadata(db *gorm.DB, identityID int64, profile Profile) error {
 	updates := map[string]any{}
-	if issuer != "" {
-		updates["issuer"] = issuer
-	}
 	if profile.Email != "" {
 		updates["email"] = profile.Email
 	}

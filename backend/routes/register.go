@@ -64,7 +64,6 @@ func RegisterRoutes(router gin.IRouter, options ...Option) {
 	router.POST("/auth/providers/:provider/link", AuthMiddleware(), authHandler.Link)
 	router.GET("/auth/providers/:provider/callback", authHandler.Callback)
 	router.POST("/auth/exchange", AuthExchangeHandler)
-	router.POST("/auth/token", AuthExchangeHandler)
 
 	// Users
 	router.GET("/users/me", AuthMiddleware(), MeHandler)

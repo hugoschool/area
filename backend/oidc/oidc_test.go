@@ -12,6 +12,7 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -28,6 +29,26 @@ type testIDP struct {
 	nonce      string
 	audience   string
 	userinfo   map[string]any
+
+	mu sync.Mutex
+}
+
+func (idp *testIDP) signingKey() (*rsa.PrivateKey, string) {
+	idp.mu.Lock()
+	defer idp.mu.Unlock()
+	return idp.privateKey, idp.kid
+}
+
+func (idp *testIDP) rotateKey(t *testing.T) {
+	t.Helper()
+	key, err := rsa.GenerateKey(rand.Reader, 2048)
+	if err != nil {
+		t.Fatalf("generate rotated key: %v", err)
+	}
+	idp.mu.Lock()
+	idp.privateKey = key
+	idp.kid = "rotated-key"
+	idp.mu.Unlock()
 }
 
 func newTestIDP(t *testing.T) *testIDP {
@@ -64,11 +85,12 @@ func (idp *testIDP) serveHTTP(w http.ResponseWriter, r *http.Request) {
 			"jwks_uri":               idp.issuer + "/jwks",
 		})
 	case "/jwks":
-		n := base64.RawURLEncoding.EncodeToString(idp.privateKey.PublicKey.N.Bytes())
-		e := base64.RawURLEncoding.EncodeToString(big.NewInt(int64(idp.privateKey.PublicKey.E)).Bytes())
+		privateKey, kid := idp.signingKey()
+		n := base64.RawURLEncoding.EncodeToString(privateKey.N.Bytes())
+		e := base64.RawURLEncoding.EncodeToString(big.NewInt(int64(privateKey.E)).Bytes())
 		writeJSON(w, map[string]any{
 			"keys": []map[string]any{{
-				"kty": "RSA", "kid": idp.kid, "use": "sig", "alg": "RS256", "n": n, "e": e,
+				"kty": "RSA", "kid": kid, "use": "sig", "alg": "RS256", "n": n, "e": e,
 			}},
 		})
 	case "/token":
@@ -96,9 +118,10 @@ func (idp *testIDP) serveHTTP(w http.ResponseWriter, r *http.Request) {
 			"name":               "ID Token Name",
 			"preferred_username": "id-token-user",
 		}
+		privateKey, kid := idp.signingKey()
 		token := jwt.NewWithClaims(jwt.SigningMethodRS256, claims)
-		token.Header["kid"] = idp.kid
-		signed, err := token.SignedString(idp.privateKey)
+		token.Header["kid"] = kid
+		signed, err := token.SignedString(privateKey)
 		if err != nil {
 			http.Error(w, "signing failed", http.StatusInternalServerError)
 			return
@@ -255,10 +278,177 @@ func TestUnconfiguredClient(t *testing.T) {
 	}
 }
 
+func TestExchangeVerifiesRotatedJWKSKey(t *testing.T) {
+	idp := newTestIDP(t)
+	idp.nonce = "nonce"
+	client := newClient(idp)
+
+	if _, err := client.Exchange(context.Background(), "http://localhost/callback", "test-code", "verifier", "nonce"); err != nil {
+		t.Fatalf("initial exchange: %v", err)
+	}
+
+	idp.rotateKey(t)
+
+	profile, err := client.Exchange(context.Background(), "http://localhost/callback", "test-code", "verifier", "nonce")
+	if err != nil {
+		t.Fatalf("exchange after JWKS rotation: %v", err)
+	}
+	if profile.ID != "user-123" {
+		t.Errorf("profile ID after rotation = %q, want user-123", profile.ID)
+	}
+}
+
+func TestDiscoveryRefreshesMetadataAfterCacheTTL(t *testing.T) {
+	var mu sync.Mutex
+	var issuer string
+	authPath := "/authorize-v1"
+	requests := 0
+
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/.well-known/openid-configuration" {
+			http.NotFound(w, r)
+			return
+		}
+		mu.Lock()
+		requests++
+		currentIssuer := issuer
+		currentAuthPath := authPath
+		mu.Unlock()
+		writeJSON(w, map[string]any{
+			"issuer":                 currentIssuer,
+			"authorization_endpoint": currentIssuer + currentAuthPath,
+			"token_endpoint":         currentIssuer + "/token",
+			"jwks_uri":               currentIssuer + "/jwks",
+		})
+	}))
+	defer server.Close()
+
+	mu.Lock()
+	issuer = server.URL
+	mu.Unlock()
+
+	client := oidc.NewClient(oidc.Config{
+		ProviderID:   "oidc",
+		IssuerURL:    server.URL,
+		ClientID:     "client-id",
+		ClientSecret: "secret",
+	})
+	client.CacheTTL = time.Hour
+
+	authPathOf := func() string {
+		t.Helper()
+		raw, err := client.AuthURL(context.Background(), "http://localhost:8080/auth/providers/oidc/callback", "state", "nonce", "verifier")
+		if err != nil {
+			t.Fatalf("auth url: %v", err)
+		}
+		parsed, err := url.Parse(raw)
+		if err != nil {
+			t.Fatalf("parse auth url: %v", err)
+		}
+		return parsed.Path
+	}
+
+	if got := authPathOf(); got != "/authorize-v1" {
+		t.Fatalf("initial authorization path = %q, want /authorize-v1", got)
+	}
+
+	mu.Lock()
+	authPath = "/authorize-v2"
+	mu.Unlock()
+
+	if got := authPathOf(); got != "/authorize-v1" {
+		t.Errorf("authorization path within cache TTL = %q, want /authorize-v1", got)
+	}
+	mu.Lock()
+	gotRequests := requests
+	mu.Unlock()
+	if gotRequests != 1 {
+		t.Errorf("discovery requests within cache TTL = %d, want 1", gotRequests)
+	}
+
+	client.CacheTTL = time.Millisecond
+	time.Sleep(5 * time.Millisecond)
+
+	if got := authPathOf(); got != "/authorize-v2" {
+		t.Errorf("authorization path after cache expiry = %q, want /authorize-v2", got)
+	}
+	mu.Lock()
+	gotRequests = requests
+	mu.Unlock()
+	if gotRequests != 2 {
+		t.Errorf("discovery requests after cache expiry = %d, want 2", gotRequests)
+	}
+}
+
+func TestDiscoveryRejectsIssuerChangeOnRefresh(t *testing.T) {
+	var mu sync.Mutex
+	var issuer string
+	var reportedIssuer string
+	requests := 0
+
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/.well-known/openid-configuration" {
+			http.NotFound(w, r)
+			return
+		}
+		mu.Lock()
+		requests++
+		currentIssuer := issuer
+		currentReportedIssuer := reportedIssuer
+		mu.Unlock()
+		writeJSON(w, map[string]any{
+			"issuer":                 currentReportedIssuer,
+			"authorization_endpoint": currentIssuer + "/authorize",
+			"token_endpoint":         currentIssuer + "/token",
+			"jwks_uri":               currentIssuer + "/jwks",
+		})
+	}))
+	defer server.Close()
+
+	mu.Lock()
+	issuer = server.URL
+	reportedIssuer = server.URL
+	mu.Unlock()
+
+	client := oidc.NewClient(oidc.Config{
+		ProviderID:   "oidc",
+		IssuerURL:    server.URL,
+		ClientID:     "client-id",
+		ClientSecret: "secret",
+	})
+	client.CacheTTL = time.Hour
+
+	if _, err := client.AuthURL(context.Background(), "http://localhost:8080/auth/providers/oidc/callback", "state", "nonce", "verifier"); err != nil {
+		t.Fatalf("initial auth url: %v", err)
+	}
+
+	mu.Lock()
+	reportedIssuer = server.URL + "/rotated"
+	mu.Unlock()
+
+	client.CacheTTL = time.Millisecond
+	time.Sleep(5 * time.Millisecond)
+
+	_, err := client.AuthURL(context.Background(), "http://localhost:8080/auth/providers/oidc/callback", "state", "nonce", "verifier")
+	if err == nil {
+		t.Fatal("expected issuer mismatch error after metadata refresh")
+	}
+	if !strings.Contains(err.Error(), "does not match configured issuer") {
+		t.Fatalf("unexpected refresh error: %v", err)
+	}
+
+	mu.Lock()
+	gotRequests := requests
+	mu.Unlock()
+	if gotRequests != 2 {
+		t.Errorf("discovery requests = %d, want 2", gotRequests)
+	}
+}
+
 func TestMetadataEndpointInvalid(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
-		fmt.Fprint(w, `{"issuer": "https://example.com"}`)
+		_, _ = fmt.Fprint(w, `{"issuer": "https://example.com"}`)
 	}))
 	defer server.Close()
 	client := oidc.NewClient(oidc.Config{

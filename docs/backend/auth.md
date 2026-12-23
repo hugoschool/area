@@ -10,8 +10,12 @@ linking:
   the user's behalf*. Access and refresh tokens are stored in `oauth_accounts`
   and used by workflows.
 
-External login tokens are validated during the callback and discarded. They are
-never stored or returned by the API.
+A successful external login also creates or refreshes the matching provider
+link in `oauth_accounts`, so a new account created through GitHub or Google
+starts with that provider linked. For the built-in OAuth 2.0 providers the
+exchanged delegated token is stored on that link; generic OIDC identity tokens
+are validated and discarded, and its provider link carries no delegated token.
+No token is ever returned by the API.
 
 ## Supported providers
 
@@ -94,7 +98,9 @@ External identities are stored in `user_identities`, keyed by
 first successful login creates a local user automatically. Usernames are
 derived from the provider profile and made unique on collision; generated
 accounts have no usable password hash, so they can only sign in through their
-identity provider.
+identity provider. The same login creates or updates the `oauth_accounts` row
+for the provider, storing delegated tokens when an OAuth 2.0 token was
+returned (GitHub/Google) and leaving token columns empty for generic OIDC.
 
 An existing local account is **never** linked automatically by email or
 username. To link an external identity to a local user, the user must be

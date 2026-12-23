@@ -166,6 +166,26 @@ func TestValidate(t *testing.T) {
 	}
 }
 
+func TestLoginAuthParamsAreConfigAndCloned(t *testing.T) {
+	registry, err := providers.Load(func(string) string { return "" })
+	if err != nil {
+		t.Fatalf("load: %v", err)
+	}
+	google, ok := registry.Get("google")
+	if !ok {
+		t.Fatal("google provider missing")
+	}
+	if google.OAuth2.LoginAuthParams["access_type"] != "offline" || google.OAuth2.LoginAuthParams["prompt"] != "consent" {
+		t.Errorf("google login params = %+v", google.OAuth2.LoginAuthParams)
+	}
+
+	google.OAuth2.LoginAuthParams["prompt"] = "none"
+	again, _ := registry.Get("google")
+	if again.OAuth2.LoginAuthParams["prompt"] != "consent" {
+		t.Errorf("registry returned shared login params map: %+v", again.OAuth2.LoginAuthParams)
+	}
+}
+
 func TestOAuth2Providers(t *testing.T) {
 	registry, err := providers.Load(func(string) string { return "" })
 	if err != nil {
