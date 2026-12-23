@@ -23,8 +23,8 @@ if kubectl -n ingress-nginx get deployment ingress-nginx-controller >/dev/null 2
   kubectl -n ingress-nginx wait --for=condition=Ready pod -l app.kubernetes.io/component=controller --timeout=180s
 fi
 
-minikube image build -t area-backend:local "${REPO_ROOT}/backend"
-minikube image build -t area-frontend:local "${REPO_ROOT}/frontend"
+minikube image build --all -t area-backend:local "${REPO_ROOT}/backend"
+minikube image build --all -t area-frontend:local "${REPO_ROOT}/frontend"
 
 kubectl apply -f "${K8S_DIR}/namespace.yaml"
 

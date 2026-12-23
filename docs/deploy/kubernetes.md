@@ -65,7 +65,7 @@ The script:
 
 1. starts minikube if needed;
 2. enables the ingress addon;
-3. builds the local images `area-backend:local` and `area-frontend:local` and makes them available in minikube;
+3. builds the local images `area-backend:local` and `area-frontend:local` on every minikube node;
 4. applies the manifests with `kubectl apply -k k8s`;
 5. waits for the PostgreSQL, backend and frontend rollouts;
 6. prints the required `/etc/hosts` entry.
@@ -88,6 +88,18 @@ kubectl -n area get endpoints backend frontend
 Both Services should list multiple pod IPs, and requests are distributed across
 ready replicas by the Services.
 
+To verify that the API survives losing one replica:
+
+```sh
+pod="$(kubectl -n area get pods -l app=backend -o jsonpath='{.items[0].metadata.name}')"
+kubectl -n area delete pod "$pod" --wait=false
+for _ in $(seq 1 30); do
+  curl -fsS --max-time 1 http://api.area.local/health >/dev/null
+  sleep 0.2
+done
+kubectl -n area rollout status deployment/backend --timeout=180s
+```
+
 Check the entry points:
 
 ```sh
@@ -107,9 +119,15 @@ the cluster services.
 
 ## Replicas and background work
 
-The backend and frontend Deployments run two replicas by default. Scale them by
-editing `replicas` in `k8s/backend.yaml` or `k8s/frontend.yaml`, or temporarily
-with:
+The backend and frontend Deployments run two replicas by default. On a
+multi-node minikube cluster (`minikube start --nodes=3`), the deploy script
+builds the images on every node, and the topology spread constraints prefer to
+place replicas on different nodes. If an existing profile was created without
+CNI, recreate it (`minikube delete && minikube start --nodes=3`) before adding
+nodes.
+
+Scale them by editing `replicas` in `k8s/backend.yaml` or `k8s/frontend.yaml`,
+or temporarily with:
 
 ```sh
 kubectl -n area scale deployment/backend --replicas=3
