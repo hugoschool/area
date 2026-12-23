@@ -468,6 +468,9 @@ func (s *Service) CreateWorkflow(ctx context.Context, userID int64, input Workfl
 	if err := ValidateWorkflow(input, s.catalog, input.Enabled); err != nil {
 		return WorkflowView{}, err
 	}
+	if err := s.checkInputServices(ctx, input); err != nil {
+		return WorkflowView{}, err
+	}
 	if err := s.checkAccounts(ctx, userID, input, input.Enabled); err != nil {
 		return WorkflowView{}, err
 	}
@@ -504,6 +507,9 @@ func (s *Service) ReplaceWorkflow(ctx context.Context, userID, workflowID int64,
 
 	input = s.normalizeInput(input)
 	if err := ValidateWorkflow(input, s.catalog, input.Enabled); err != nil {
+		return WorkflowView{}, err
+	}
+	if err := s.checkInputServices(ctx, input); err != nil {
 		return WorkflowView{}, err
 	}
 	if err := s.checkAccounts(ctx, userID, input, input.Enabled); err != nil {
@@ -568,6 +574,9 @@ func (s *Service) SetEnabled(ctx context.Context, userID, workflowID int64, enab
 	}
 	if enabled {
 		if err := s.validateGraph(graph, true); err != nil {
+			return WorkflowView{}, err
+		}
+		if err := s.checkGraphServices(ctx, graph); err != nil {
 			return WorkflowView{}, err
 		}
 		if err := s.checkGraphAccounts(ctx, userID, graph); err != nil {
@@ -1043,10 +1052,26 @@ func (s *Service) checkGraphAvailability(ctx context.Context, graph *Graph) erro
 	if disabled {
 		return ErrUserDisabled
 	}
+	return s.checkGraphServices(ctx, graph)
+}
+
+func (s *Service) checkGraphServices(ctx context.Context, graph *Graph) error {
 	services := make([]string, 0, len(graph.Nodes))
 	for _, node := range graph.Nodes {
 		services = append(services, node.Service)
 	}
+	return s.checkServicesAvailability(ctx, services)
+}
+
+func (s *Service) checkInputServices(ctx context.Context, input WorkflowInput) error {
+	services := make([]string, 0, len(input.Nodes))
+	for _, node := range input.Nodes {
+		services = append(services, node.Service)
+	}
+	return s.checkServicesAvailability(ctx, services)
+}
+
+func (s *Service) checkServicesAvailability(ctx context.Context, services []string) error {
 	disabledServices, err := admin.DisabledServicesIn(ctx, services)
 	if err != nil {
 		return err

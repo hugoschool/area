@@ -355,13 +355,11 @@ func TestDisabledServiceStopsTimerTriggers(t *testing.T) {
 	t.Cleanup(func() {
 		database.DB().Where("service = ?", "timer").Delete(&models.DisabledService{})
 	})
-	adminToken, _ := registerAdmin(t, router, testUsername(t))
+	adminName := testUsername(t)
+	adminToken, _ := registerAdmin(t, router, adminName)
 	userToken := register(t, router, testUsername(t))
 
-	if w := doJSON(router, http.MethodPatch, "/admin/services/timer", adminToken, map[string]any{"disabled": true}); w.Code != http.StatusOK {
-		t.Fatalf("disable timer: expected %d, got %d: %s", http.StatusOK, w.Code, w.Body.String())
-	}
-	view := createWorkflow(t, router, userToken, workflow.WorkflowInput{
+	input := workflow.WorkflowInput{
 		Name:    "Timer trigger",
 		Enabled: true,
 		Nodes: []workflow.NodeInput{
@@ -369,7 +367,12 @@ func TestDisabledServiceStopsTimerTriggers(t *testing.T) {
 			reactionNode("node_2", "timer", "wait", map[string]any{"seconds": 0.1}),
 		},
 		Edges: []workflow.EdgeInput{{Source: "trigger", Target: "node_2"}},
-	})
+	}
+	view := createWorkflow(t, router, userToken, input)
+
+	if w := doJSON(router, http.MethodPatch, "/admin/services/timer", adminToken, map[string]any{"disabled": true}); w.Code != http.StatusOK {
+		t.Fatalf("disable timer: expected %d, got %d: %s", http.StatusOK, w.Code, w.Body.String())
+	}
 
 	if err := service.TickTimers(context.Background(), time.Now().Add(20*time.Second)); err != nil {
 		t.Fatalf("tick timers while disabled: %v", err)
@@ -377,11 +380,26 @@ func TestDisabledServiceStopsTimerTriggers(t *testing.T) {
 	if runs := workflowRuns(t, view.ID); len(runs) != 0 {
 		t.Fatalf("disabled timer service should not create runs: %+v", runs)
 	}
+	if w := doJSON(router, http.MethodPost, "/workflows", userToken, input); w.Code != http.StatusConflict {
+		t.Fatalf("creating workflow with disabled service: expected %d, got %d: %s", http.StatusConflict, w.Code, w.Body.String())
+	}
+	if w := doJSON(router, http.MethodPut, "/workflows/"+idString(view.ID), userToken, input); w.Code != http.StatusConflict {
+		t.Fatalf("replacing workflow with disabled service: expected %d, got %d: %s", http.StatusConflict, w.Code, w.Body.String())
+	}
+	if w := doJSON(router, http.MethodPatch, "/workflows/"+idString(view.ID), userToken, map[string]any{"enabled": false}); w.Code != http.StatusOK {
+		t.Fatalf("disabling workflow with disabled service: expected %d, got %d: %s", http.StatusOK, w.Code, w.Body.String())
+	}
+	if w := doJSON(router, http.MethodPatch, "/workflows/"+idString(view.ID), userToken, map[string]any{"enabled": true}); w.Code != http.StatusConflict {
+		t.Fatalf("enabling workflow with disabled service: expected %d, got %d: %s", http.StatusConflict, w.Code, w.Body.String())
+	}
 
 	if w := doJSON(router, http.MethodPatch, "/admin/services/timer", adminToken, map[string]any{"disabled": false}); w.Code != http.StatusOK {
 		t.Fatalf("enable timer: expected %d, got %d: %s", http.StatusOK, w.Code, w.Body.String())
 	}
-	if err := service.TickTimers(context.Background(), time.Now().Add(40*time.Second)); err != nil {
+	if w := doJSON(router, http.MethodPatch, "/workflows/"+idString(view.ID), userToken, map[string]any{"enabled": true}); w.Code != http.StatusOK {
+		t.Fatalf("enabling workflow after service re-enabled: expected %d, got %d: %s", http.StatusOK, w.Code, w.Body.String())
+	}
+	if err := service.TickTimers(context.Background(), time.Now().Add(20*time.Second)); err != nil {
 		t.Fatalf("tick timers after enabling: %v", err)
 	}
 	if runs := workflowRuns(t, view.ID); len(runs) != 1 {
