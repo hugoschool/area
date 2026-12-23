@@ -11,7 +11,7 @@ import type {
 } from "~/lib/workflow";
 import { request } from "./request";
 
-interface RawNode {
+export interface RawNode {
     id: number;
     ref: string;
     kind: NodeKind;
@@ -22,14 +22,14 @@ interface RawNode {
     account_id?: number | null;
 }
 
-interface RawEdge {
+export interface RawEdge {
     id: number;
     source: string;
     target: string;
     branch?: string;
 }
 
-interface RawWorkflowView {
+export interface RawWorkflowView {
     id: number;
     name: string;
     enabled: boolean;
@@ -40,7 +40,7 @@ interface RawWorkflowView {
     edges: RawEdge[];
 }
 
-interface RawWorkflowSummary {
+export interface RawWorkflowSummary {
     id: number;
     name: string;
     enabled: boolean;
@@ -48,7 +48,7 @@ interface RawWorkflowSummary {
     updated_at: string;
 }
 
-interface RawWorkflowRun {
+export interface RawWorkflowRun {
     id: number;
     workflow_id: number;
     trigger_source: string;
@@ -61,7 +61,7 @@ interface RawWorkflowRun {
     created_at: string;
 }
 
-interface RawWorkflowRunStep {
+export interface RawWorkflowRunStep {
     id: number;
     run_id: number;
     node_ref: string;
@@ -75,7 +75,7 @@ interface RawWorkflowRunStep {
     finished_at?: string;
 }
 
-interface RawWorkflowInput {
+export interface RawWorkflowInput {
     name: string;
     enabled: boolean;
     nodes: Array<{
@@ -118,7 +118,7 @@ function edgeFromApi(edge: RawEdge): WorkflowEdge {
     };
 }
 
-function workflowFromApi(raw: RawWorkflowView): WorkflowView {
+export function workflowFromApi(raw: RawWorkflowView): WorkflowView {
     return {
         id: raw.id,
         name: raw.name,
@@ -137,7 +137,7 @@ function workflowFromApi(raw: RawWorkflowView): WorkflowView {
     };
 }
 
-function summaryFromApi(raw: RawWorkflowSummary): WorkflowSummary {
+export function summaryFromApi(raw: RawWorkflowSummary): WorkflowSummary {
     return {
         id: raw.id,
         name: raw.name,
@@ -170,7 +170,7 @@ function workflowToApi(input: WorkflowInput): RawWorkflowInput {
     };
 }
 
-function runFromApi(raw: RawWorkflowRun): WorkflowRun {
+export function runFromApi(raw: RawWorkflowRun): WorkflowRun {
     return {
         id: raw.id,
         workflowId: raw.workflow_id,
@@ -185,7 +185,7 @@ function runFromApi(raw: RawWorkflowRun): WorkflowRun {
     };
 }
 
-function stepFromApi(raw: RawWorkflowRunStep): WorkflowRunStep {
+export function stepFromApi(raw: RawWorkflowRunStep): WorkflowRunStep {
     return {
         id: raw.id,
         runId: raw.run_id,
