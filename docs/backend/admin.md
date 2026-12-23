@@ -1,5 +1,8 @@
 # Administration area
 
+The web client page is documented in
+[the frontend administration guide](../frontend/admin.md).
+
 The backend exposes an administration API under `/admin`. Every route requires
 a bearer token whose user holds the `admin` role. Requests without a token are
 refused with `401`, and authenticated users with the `user` role are refused

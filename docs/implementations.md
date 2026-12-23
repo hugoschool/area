@@ -28,3 +28,4 @@ This page is a short index pointing to the detailed implementation guides.
 ## Administration
 
 - [Administration area](backend/admin.md)
+- [Administration area web client](frontend/admin.md)
