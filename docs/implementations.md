@@ -24,3 +24,7 @@ This page is a short index pointing to the detailed implementation guides.
 ## Conditions
 
 - [Adding a condition instead](backend/workflows.md#adding-a-condition-instead)
+
+## Administration
+
+- [Administration area](backend/admin.md)
