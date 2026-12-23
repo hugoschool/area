@@ -3,6 +3,7 @@ package workflow
 import (
 	"context"
 	"database/sql"
+	"database/sql/driver"
 	"fmt"
 	"time"
 
@@ -16,6 +17,16 @@ const advisoryLockRetryInterval = 50 * time.Millisecond
 type advisoryLock struct {
 	conn *sql.Conn
 	key  string
+}
+
+// discardConn marks the connection bad so database/sql closes the underlying
+// session instead of returning it to the pool. Used when the session may still
+// hold a PostgreSQL advisory lock.
+func discardConn(conn *sql.Conn) {
+	if conn == nil {
+		return
+	}
+	_ = conn.Raw(func(any) error { return driver.ErrBadConn })
 }
 
 func acquireAdvisoryLock(ctx context.Context, db *gorm.DB, key string) (*advisoryLock, error) {
@@ -33,7 +44,12 @@ func acquireAdvisoryLock(ctx context.Context, db *gorm.DB, key string) (*advisor
 		if err := conn.QueryRowContext(ctx,
 			"SELECT pg_try_advisory_lock(hashtextextended($1, 0))", key,
 		).Scan(&acquired); err != nil {
-			_ = conn.Close()
+			// A cancelled or failed query may still have acquired the lock on
+			// the server, so do not return this session to the pool.
+			discardConn(conn)
+			if ctx.Err() != nil {
+				return nil, ctx.Err()
+			}
 			return nil, fmt.Errorf("workflow: acquiring advisory lock %q: %w", key, err)
 		}
 		if acquired {
@@ -65,15 +81,16 @@ func (l *advisoryLock) Release(_ context.Context) error {
 	err := conn.QueryRowContext(ctx,
 		"SELECT pg_advisory_unlock(hashtextextended($1, 0))", l.key,
 	).Scan(&unlocked)
-	closeErr := conn.Close()
 	if err != nil {
+		discardConn(conn)
 		return fmt.Errorf("workflow: releasing advisory lock %q: %w", l.key, err)
 	}
-	if closeErr != nil {
-		return fmt.Errorf("workflow: closing advisory lock connection %q: %w", l.key, closeErr)
-	}
 	if !unlocked {
+		discardConn(conn)
 		return fmt.Errorf("workflow: advisory lock %q was not held", l.key)
+	}
+	if err := conn.Close(); err != nil {
+		return fmt.Errorf("workflow: closing advisory lock connection %q: %w", l.key, err)
 	}
 	return nil
 }
