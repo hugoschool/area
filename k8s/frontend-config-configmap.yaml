@@ -9,4 +9,6 @@ data:
   config.js: |
     window.__AREA_CONFIG__ = {
         apiUrl: "http://api.area.local",
+        version: "dev",
+        commit: "dev",
     };

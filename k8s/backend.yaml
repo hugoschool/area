@@ -17,6 +17,10 @@ spec:
     metadata:
       labels:
         app: backend
+      annotations:
+        area.hugoschool.dev/release: "dev"
+        area.hugoschool.dev/commit: "dev"
+        area.hugoschool.dev/deployed-at: "dev"
     spec:
       terminationGracePeriodSeconds: 45
       topologySpreadConstraints:
@@ -46,12 +50,17 @@ spec:
             - until pg_isready -h postgres -p 5432 -U "$POSTGRES_USER" -d "$POSTGRES_DB"; do echo "waiting for postgres"; sleep 2; done
       containers:
         - name: backend
-          image: area-backend:local
-          imagePullPolicy: Never
+          image: ghcr.io/hugoschool/area-backend:latest
+          imagePullPolicy: IfNotPresent
           ports:
             - name: http
               containerPort: 8080
           env:
+            - name: APP_VERSION
+              valueFrom:
+                configMapKeyRef:
+                  name: area-config
+                  key: APP_VERSION
             - name: POSTGRES_USER
               valueFrom:
                 configMapKeyRef:
