@@ -18,5 +18,10 @@ There are 4 different levels of tags to the docker images:
 - `sha`: the sha of the git commit that created the container image
 
 Images are built once when a commit enters `main`, then tagged with its SHA and `devel`.
+The backend image embeds the commit SHA at build time and reports it, together with
+the deployment's `APP_VERSION`, from `/version`.
 
-When a version tag is pushed, the [`Release`](../../.github/workflows/release.yml) workflow retags the images of that commit as `vX.Y.Z` and `latest` without rebuilding them. See the [release documentation](./releases.md) for the tagging process.
+When a version tag is pushed, the [`Release`](../../.github/workflows/release.yml)
+workflow retags the images of that commit as `vX.Y.Z` and `latest` without rebuilding
+them. See the [release documentation](./releases.md) for the tagging and deployment
+process.

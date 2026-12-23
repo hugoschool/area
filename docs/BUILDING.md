@@ -161,6 +161,10 @@ The resulting APK is located in `android/app/build/outputs/apk/debug/`.
 ## Docker
 
 The whole project can be built and run with Docker using [Docker Compose](https://docs.docker.com/compose/).
+This is a local development setup that builds local images; release deployments pull
+published images as described in [Releases](./release/releases.md). To deploy the
+current working tree to minikube, use `./k8s/scripts/deploy.sh --local`; see the
+[Kubernetes deployment guide](./deploy/kubernetes.md).
 
 ### Prerequisites
 

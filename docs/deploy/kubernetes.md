@@ -11,11 +11,16 @@ The `k8s/` directory contains the Kubernetes manifests for a local deployment:
 The web client is reachable at [http://area.local](http://area.local) and the API
 at [http://api.area.local](http://api.area.local).
 
+Release deployments pull published images from `ghcr.io` and never build images.
+The explicit `--local` mode builds the current working tree on minikube and deploys
+it with local image tags.
+
 ## Prerequisites
 
 - Docker
 - `kubectl`
 - `minikube`
+- `curl`, `git`, and `jq`
 - The `ingress` and `default-storageclass` minikube addons
 
 ## Configuration and secrets
@@ -27,7 +32,9 @@ Non-secret settings live in `k8s/configmap.yaml`:
 - `CORS_ALLOWED_ORIGINS=http://area.local`
 - the PostgreSQL user and database names,
 - the optional OAuth client IDs,
-- the per-process PostgreSQL pool limit (`DB_MAX_OPEN_CONNS`, default `20`, minimum `4`).
+- the per-process PostgreSQL pool limit (`DB_MAX_OPEN_CONNS`, default `20`, minimum `4`),
+- the `APP_VERSION` placeholder, which the deploy script sets to the selected release tag
+  (or `local-<short-sha>[-dirty]` in `--local` mode).
 
 Secrets are never committed. Create the local secret file and fill in the values:
 
@@ -46,29 +53,74 @@ from the `frontend-config` ConfigMap over the default file built into the image:
 ```js
 window.__AREA_CONFIG__ = {
     apiUrl: "http://api.area.local",
+    version: "vX.Y.Z",
+    commit: "<release commit SHA>",
 };
 ```
 
-Changing the ConfigMap and restarting the frontend pod is enough to reconfigure
-the client.
+Changing the ConfigMap is not done by editing a single pod: edit the manifests or
+secret file, then rerun `./k8s/scripts/deploy.sh <current-release-tag>` (or
+`./k8s/scripts/deploy.sh --local` for local images). Passing no tag deploys the
+latest GitHub release, which may differ from the currently deployed release. The
+deploy script snapshots the live ConfigMaps, Secret, Deployments, PostgreSQL
+StatefulSet, Services, Ingress and PodDisruptionBudgets before applying a new
+version, restores that snapshot on rollback, and sets `version` and `commit`
+(and the backend's `APP_VERSION`) to match the deployed version. The `"dev"` values
+committed in the manifests are only development placeholders.
 
 ## Deploy
 
 From the repository root:
 
 ```sh
-chmod +x k8s/scripts/deploy.sh
-./k8s/scripts/deploy.sh
+./k8s/scripts/deploy.sh vX.Y.Z
 ```
 
+Pass any published release tag; without a tag the script uses the latest GitHub release.
 The script:
 
 1. starts minikube if needed;
 2. enables the ingress addon;
-3. builds the local images `area-backend:local` and `area-frontend:local` on every minikube node;
-4. applies the manifests with `kubectl apply -k k8s`;
-5. waits for the PostgreSQL, backend and frontend rollouts;
-6. prints the required `/etc/hosts` entry.
+3. resolves the release tag to its 40-character commit SHA;
+4. snapshots the currently deployed backend/frontend Deployments, PostgreSQL
+   StatefulSet, Services, Ingress, PodDisruptionBudgets, `area-config` and
+   `frontend-config` ConfigMaps, and `area-secrets` Secret into a private temporary
+   directory;
+5. renders and applies the manifests with the published
+   `ghcr.io/hugoschool/area-backend:<tag>` and
+   `ghcr.io/hugoschool/area-frontend:<tag>` images and matching release/commit
+   metadata;
+6. waits for the PostgreSQL, backend and frontend rollouts;
+7. runs a post-deployment check through the ingress: `/version` must report the release
+   tag and commit, `/ping` must answer `pong`, `/catalog` must answer, `/config.js` must
+   carry the matching version/commit, and the web client must answer at `area.local`;
+8. on a failed rollout or check, stops the attempt and, when a previous version is
+   recorded, restores the previous live ConfigMaps and Secret first, then the
+   cluster resources and workloads, verifies the previous version and records the rollback;
+9. if no previous version is recorded, scales the failed workloads to zero, clears
+   their release metadata and records the failure without rollback;
+10. appends the result to the `area-deploy-history` ConfigMap.
+
+Release deployments never build an image locally or on the cluster: pods pull the
+published images from GHCR. If no previous version is recorded, a failed deployment
+is scaled down and recorded as failed without rollback.
+
+To build and deploy the current repository state instead (local development only):
+
+```sh
+./k8s/scripts/deploy.sh --local
+```
+
+`--local` computes version `local-<short-sha>` (with `-dirty` when the working tree
+differs from HEAD) and builds unique tags `area-backend:local-...-<build-stamp>` and
+`area-frontend:local-...-<build-stamp>` from the working tree on every minikube node
+with `minikube image build --all`. The backend build receives
+`build-arg=COMMIT_SHA=$(git rev-parse HEAD)`, so `/version` reports the local version
+and HEAD commit. The script verifies the built tags exist on every node before
+applying manifests with `imagePullPolicy: Never`. It then runs the same rollout,
+post-deploy check, snapshot rollback and history logic as a release deployment; the
+unique tags keep the previous local image available for snapshot rollback. Local
+versions are not release tags and the local images are not published.
 
 Add the printed hostnames to your hosts file once:
 
@@ -100,17 +152,35 @@ done
 kubectl -n area rollout status deployment/backend --timeout=180s
 ```
 
-Check the entry points:
+Check the entry points. The backend image embeds the commit SHA it was built from
+at build time; the deploy script sets its `APP_VERSION` to the deployed release tag
+and exposes both in the frontend runtime `config.js`:
 
 ```sh
 curl http://api.area.local/health
 # {"status":"ok","database":"ok"}
 
+curl http://api.area.local/version
+# {"version":"vX.Y.Z","commit":"<release commit SHA>"}
+
 curl http://api.area.local/ping
 # pong
 
+curl http://area.local/config.js
+# window.__AREA_CONFIG__ = {
+#     apiUrl: "http://api.area.local",
+#     version: "vX.Y.Z",
+#     commit: "<release commit SHA>",
+# }
+
 curl -I http://area.local/
 # HTTP/1.1 200 OK
+```
+
+Check the deployment history:
+
+```sh
+kubectl -n area get configmap area-deploy-history -o jsonpath='{.data.history}'
 ```
 
 Then open [http://area.local](http://area.local) in a browser and register an
@@ -119,12 +189,12 @@ the cluster services.
 
 ## Replicas and background work
 
-The backend and frontend Deployments run two replicas by default. On a
-multi-node minikube cluster (`minikube start --nodes=3`), the deploy script
-builds the images on every node, and the topology spread constraints prefer to
-place replicas on different nodes. If an existing profile was created without
-CNI, recreate it (`minikube delete && minikube start --nodes=3`) before adding
-nodes.
+The backend and frontend Deployments run two replicas by default. Published images
+are pulled from GHCR by each minikube node, so no image build step is needed on any
+node. On a multi-node minikube cluster (`minikube start --nodes=3`), the topology
+spread constraints prefer to place replicas on different nodes. If an existing
+profile was created without CNI, recreate it (`minikube delete && minikube start --nodes=3`)
+before adding nodes.
 
 Scale them by editing `replicas` in `k8s/backend.yaml` or `k8s/frontend.yaml`,
 or temporarily with:
@@ -154,22 +224,39 @@ When upgrading from a single-replica backend without leases, stop workflow
 activity or scale `deployment/backend` to zero once before applying the new
 manifests, then scale it back up. Old pods do not renew leases.
 
-## Update or redeploy
+## Update, roll back or redeploy an earlier release
 
-Rebuild the images and reapply the manifests:
-
-```sh
-./k8s/scripts/deploy.sh
-```
-
-When changing the ConfigMap or secrets, reapply and restart the affected pods so
-they pick up the new environment:
+Fetch the release tags and redeploy any published release with one command:
 
 ```sh
-kubectl apply -k k8s
-kubectl -n area rollout restart deployment/backend deployment/frontend
-kubectl -n area rollout status deployment/backend deployment/frontend
+git fetch --tags origin
+./k8s/scripts/deploy.sh vX.Y.Z
 ```
+
+The script pulls the published `vX.Y.Z` images for that tag, sets the matching
+version/commit metadata, verifies the running product and rolls back automatically
+if it fails. Changing the tag selects any other release.
+If the tag is only available remotely, the script resolves it with `git ls-remote`;
+you can also pass `EXPECTED_COMMIT=<sha>` explicitly.
+
+Rollback restores the snapshot of ConfigMaps, Secret, cluster resources and workloads
+captured before the failed deployment, then verifies the previous version; it does not
+just change the image tags. PostgreSQL PVC data is not rolled back. If the snapshot is
+unavailable and the previous version is a published release tag, the script falls back
+to re-rendering that release from current manifests and warns. A previous `--local`
+deployment has no re-render fallback and requires its snapshot.
+
+Inspect deployments and rollbacks:
+
+```sh
+kubectl -n area get configmap area-deploy-history -o jsonpath='{.data.history}'
+```
+
+When changing configuration or secrets, edit the files and rerun `./k8s/scripts/deploy.sh <current-release-tag>`
+or `./k8s/scripts/deploy.sh --local` for the working tree. It reapplies the configuration with the
+pinned release images (or local images) and updates the pod-template deployment annotation, which triggers a
+rollout. Do not use `kubectl apply -k k8s` for a release deployment: the committed
+manifests default to the unpinned `latest` images and placeholder `dev` metadata.
 
 ## Troubleshooting
 
@@ -186,12 +273,36 @@ kubectl -n area get events --sort-by=.lastTimestamp
   kubectl -n area describe pod <pod-name>
   kubectl -n area logs <pod-name> --previous
   ```
-- **`ErrImageNeverPull` or `ImagePullBackOff`**: the local images are missing in
-  minikube. Rebuild them with `./k8s/scripts/deploy.sh` and verify they are
-  present with `minikube image ls | grep area-`.
+- **`ErrImagePull` or `ImagePullBackOff`**: the published image tag is missing or
+  the node cannot reach `ghcr.io`. Inspect the pod events, confirm the release tag
+  exists in GHCR, then rerun `./k8s/scripts/deploy.sh <tag>`. Do not rebuild local images for a
+  release deployment.
+- **Private GHCR packages require credentials**: verify the packages are public
+  first. If they are private, create a pull secret and attach it to the workloads,
+  then redeploy:
+  ```sh
+  kubectl -n area create secret docker-registry ghcr-pull \
+    --docker-server=ghcr.io \
+    --docker-username=<github-user> \
+    --docker-password=<github-token>
+  kubectl -n area patch deployment backend frontend \
+    -p '{"spec":{"template":{"spec":{"imagePullSecrets":[{"name":"ghcr-pull"}]}}}}'
+  ```
+- **Deployment failed and rolled back**: inspect the deployment history and the failed
+  pods before retrying:
+  ```sh
+  kubectl -n area get configmap area-deploy-history -o jsonpath='{.data.history}'
+  kubectl -n area describe pod <pod-name>
+  kubectl -n area logs <pod-name> --previous
+  ```
+  The script restores the previous live cluster resources snapshot
+  automatically. If this was the first deployment, the failed workloads are scaled to
+  zero and no rollback target exists. Retry with a valid/fixed release tag.
 - **Backend or PostgreSQL fails to start**: verify `k8s/secret.env` exists and
-  contains non-empty `POSTGRES_PASSWORD` and `JWT_SECRET` values, then reapply
-  with `kubectl apply -k k8s`. Check the init container and database logs with:
+  contains non-empty `POSTGRES_PASSWORD` and `JWT_SECRET` values, then redeploy
+  with `./k8s/scripts/deploy.sh <current-release-tag>` to reapply configuration with
+  the pinned release images (or `./k8s/scripts/deploy.sh --local` to rebuild and
+  deploy the working tree). Check the init container and database logs with:
   ```sh
   kubectl -n area logs deployment/backend -c wait-for-postgres
   kubectl -n area logs statefulset/postgres
@@ -212,18 +323,40 @@ kubectl -n area get events --sort-by=.lastTimestamp
   curl --resolve area.local:80:$(minikube ip) http://area.local/
   curl --resolve api.area.local:80:$(minikube ip) http://api.area.local/health
   ```
-- **The web client talks to the wrong API URL**: check the runtime config served
-  to the browser and make sure the ConfigMap was reapplied and the frontend was
-  restarted:
+- **The web client talks to the wrong API URL**: edit
+  `k8s/frontend-config-configmap.yaml` (or inspect the live ConfigMap), deploy the
+  current release again with `./k8s/scripts/deploy.sh <current-release-tag>` (or `--local`), and
+  verify the served runtime config:
   ```sh
+  ./k8s/scripts/deploy.sh <current-release-tag>
   curl http://area.local/config.js
-  kubectl apply -k k8s
-  kubectl -n area rollout restart deployment/frontend
   ```
   A URL saved in the browser's “Server settings” overrides the cluster config;
   reset it from that page.
-- **`kubectl apply -k k8s` fails because `secret.env` is missing**: create it
-  from `k8s/secret.env.example` and fill in the values before applying.
+- **`deploy.sh` or `kubectl kustomize k8s` fails because `secret.env` is missing**:
+  create it from `k8s/secret.env.example` and fill in the values before deploying or
+  rendering the manifests.
+
+## Test automatic rollback
+
+To exercise the post-deploy check without publishing a broken image, deploy a valid
+release with a deliberately wrong expected commit:
+
+```sh
+EXPECTED_COMMIT=0000000000000000000000000000000000000000 ./k8s/scripts/deploy.sh vX.Y.Z
+```
+
+The rollout succeeds, the version/commit check fails, and the script automatically
+restores the previous snapshot and records the failure and rollback. Inspect:
+
+```sh
+kubectl -n area get configmap area-deploy-history -o jsonpath='{.data.history}'
+curl http://api.area.local/version
+```
+
+For a full broken-release test, tag a commit whose published image fails startup or
+reports the wrong version, deploy that tag, and use the same history command. A
+nonexistent tag fails during preflight and is never deployed.
 
 ## Diagnose a deliberately broken component
 
@@ -255,19 +388,23 @@ kubectl -n area get events --sort-by=.lastTimestamp
 ```
 
 The logs show that the migration/startup cannot connect to the database, and
-the pod events show repeated container restarts. Restore the configured
-manifest and rollout:
+the pod events show repeated container restarts. Restore the previously deployed
+release with its tag (recorded in `area-deploy-history` and the deployment
+annotations):
 
 ```sh
-kubectl apply -k k8s
-kubectl -n area rollout status deployment/backend
+./k8s/scripts/deploy.sh <current-release-tag>
 ```
+
+If the broken component was deployed with `--local`, rerun `./k8s/scripts/deploy.sh --local` after
+fixing the working tree instead.
 
 Verify recovery:
 
 ```sh
 kubectl -n area get pods -l app=backend
 curl http://api.area.local/ping
+curl http://api.area.local/version
 ```
 
 ## Teardown
