@@ -13,7 +13,7 @@ sent.
 | --- | --- |
 | `/admin` | List users and services, disable or re-enable them, and read the audit log |
 | `/admin/users/:id` | Inspect one user, their linked provider identities and workflows |
-| `/admin/users/:id/workflows/:workflowId` | Inspect a workflow graph and its execution records |
+| `/admin/users/:id/workflows/:workflowId` | Inspect a workflow graph (nodes, connections, branches) and its execution records |
 | `/admin/users/:id/workflows/:workflowId/runs/:runId` | Inspect one execution record and its steps |
 
 The pages call the protected `/admin` endpoints described in

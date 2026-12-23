@@ -172,6 +172,35 @@ export default function AdminWorkflowDetail() {
                 )}
             </section>
 
+            <section className="flex flex-col gap-2 border-t border-neutral-200 pt-5 dark:border-neutral-800">
+                <h3 className="text-sm font-semibold">
+                    {t("admin.workflow.edges")}
+                </h3>
+                {workflow.edges.length === 0 ? (
+                    <p className="text-sm text-neutral-500">
+                        {t("admin.workflow.noEdges")}
+                    </p>
+                ) : (
+                    <ul className="flex flex-col gap-2 text-sm">
+                        {workflow.edges.map((edge) => (
+                            <li
+                                key={edge.id}
+                                className="flex flex-wrap items-center gap-2 rounded-xl border border-neutral-200 px-3 py-2 dark:border-neutral-800"
+                            >
+                                <span className="font-mono">
+                                    {edge.source} → {edge.target}
+                                </span>
+                                {edge.branch && (
+                                    <span className="rounded-full bg-neutral-100 px-2 py-0.5 text-xs text-neutral-600 dark:bg-neutral-900 dark:text-neutral-400">
+                                        {edge.branch}
+                                    </span>
+                                )}
+                            </li>
+                        ))}
+                    </ul>
+                )}
+            </section>
+
             <RunHistory
                 runs={runs}
                 error={logsError}

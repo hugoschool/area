@@ -420,7 +420,9 @@
         "workflow": {
             "nodes": "Graph",
             "noNodes": "This workflow has no nodes.",
-            "notFound": "Workflow not found."
+            "notFound": "Workflow not found.",
+            "edges": "Connections",
+            "noEdges": "This workflow has no connections."
         },
         "workflowNotFound": "Workflow not found.",
         "userNotFound": "User not found.",

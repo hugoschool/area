@@ -24,7 +24,14 @@ const rawWorkflow = {
             position: { x: 0, y: 0 },
         },
     ],
-    edges: [],
+    edges: [
+        {
+            id: 21,
+            source: "trigger",
+            target: "node_2",
+            branch: "true",
+        },
+    ],
 };
 
 const rawRun = {
@@ -84,6 +91,8 @@ describe("AdminWorkflowDetail", () => {
         expect(
             screen.getByText("trigger · action · webhook/received"),
         ).toBeInTheDocument();
+        expect(screen.getByText("trigger → node_2")).toBeInTheDocument();
+        expect(screen.getByText("true")).toBeInTheDocument();
         const runLink = await screen.findByRole("link", {
             name: /#12.*webhook.*Succeeded/,
         });

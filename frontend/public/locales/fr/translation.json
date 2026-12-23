@@ -420,7 +420,9 @@
         "workflow": {
             "nodes": "Graphe",
             "noNodes": "Ce workflow n'a aucun nœud.",
-            "notFound": "Workflow introuvable."
+            "notFound": "Workflow introuvable.",
+            "edges": "Connexions",
+            "noEdges": "Ce workflow n'a aucune connexion."
         },
         "workflowNotFound": "Workflow introuvable.",
         "userNotFound": "Utilisateur introuvable.",
