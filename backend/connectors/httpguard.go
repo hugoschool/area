@@ -6,34 +6,36 @@ import (
 	"net"
 	"net/http"
 	"net/url"
-	"os"
-	"strings"
 	"time"
 )
 
 const outboundDialTimeout = 10 * time.Second
 
-// outboundClient is used by connectors that make outbound HTTP requests. The
-// guarded dialer refuses to connect to loopback, private, link-local and other
-// non-public addresses so a user cannot make the server reach internal
-// services (SSRF). Redirects are followed through the same transport, so every
-// hop is subject to the same check.
-var outboundClient = &http.Client{
-	Timeout: 15 * time.Second,
-	Transport: &http.Transport{
-		DialContext:           guardDialContext,
-		TLSHandshakeTimeout:   outboundDialTimeout,
-		ResponseHeaderTimeout: 15 * time.Second,
-	},
-	CheckRedirect: func(req *http.Request, via []*http.Request) error {
-		if len(via) >= 5 {
-			return fmt.Errorf("outbound: too many redirects")
-		}
-		if req.URL.Scheme != "http" && req.URL.Scheme != "https" {
-			return fmt.Errorf("outbound: unsupported redirect scheme %q", req.URL.Scheme)
-		}
-		return nil
-	},
+// newOutboundClient returns the HTTP client used by connectors that make
+// outbound requests. The guarded dialer refuses to connect to loopback,
+// private, link-local and other non-public addresses so a user cannot make the
+// server reach internal services (SSRF). Redirects are followed through the
+// same transport, so every hop is subject to the same check.
+func newOutboundClient(allowPrivateTargets bool) *http.Client {
+	return &http.Client{
+		Timeout: 15 * time.Second,
+		Transport: &http.Transport{
+			DialContext: func(ctx context.Context, network, address string) (net.Conn, error) {
+				return guardDialContext(ctx, network, address, allowPrivateTargets)
+			},
+			TLSHandshakeTimeout:   outboundDialTimeout,
+			ResponseHeaderTimeout: 15 * time.Second,
+		},
+		CheckRedirect: func(req *http.Request, via []*http.Request) error {
+			if len(via) >= 5 {
+				return fmt.Errorf("outbound: too many redirects")
+			}
+			if req.URL.Scheme != "http" && req.URL.Scheme != "https" {
+				return fmt.Errorf("outbound: unsupported redirect scheme %q", req.URL.Scheme)
+			}
+			return nil
+		},
+	}
 }
 
 var blockedNetworks = func() []*net.IPNet {
@@ -95,11 +97,7 @@ func isBlockedIP(ip net.IP) bool {
 // development and tests where outbound requests must reach a loopback server.
 // It is disabled by default so production traffic cannot reach internal
 // services.
-func allowPrivateTargets() bool {
-	return strings.EqualFold(os.Getenv("WEBHOOK_ALLOW_PRIVATE_TARGETS"), "true")
-}
-
-func guardDialContext(ctx context.Context, network, address string) (net.Conn, error) {
+func guardDialContext(ctx context.Context, network, address string, allowPrivateTargets bool) (net.Conn, error) {
 	host, port, err := net.SplitHostPort(address)
 	if err != nil {
 		return nil, fmt.Errorf("outbound: invalid address %q: %w", address, err)
@@ -109,7 +107,7 @@ func guardDialContext(ctx context.Context, network, address string) (net.Conn, e
 	}
 
 	dialer := &net.Dialer{Timeout: outboundDialTimeout}
-	if allowPrivateTargets() {
+	if allowPrivateTargets {
 		return dialer.DialContext(ctx, network, address)
 	}
 

@@ -11,15 +11,16 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
-	"os"
 	"strconv"
 	"strings"
 	"time"
 
 	"github.com/gin-gonic/gin"
 	"golang.org/x/oauth2"
+	"gorm.io/gorm"
 
 	"github.com/hugoschool/area/backend/admin"
+	"github.com/hugoschool/area/backend/config"
 	"github.com/hugoschool/area/backend/models"
 	"github.com/hugoschool/area/backend/oauth"
 	"github.com/hugoschool/area/backend/providers"
@@ -39,27 +40,31 @@ type oauthLinkResponse struct {
 // providers declared in its registry.
 type OAuthHandler struct {
 	Registry      *providers.Registry
+	DB            *gorm.DB
+	JWTSecret     string
 	PublicBaseURL string
 	FrontendURL   string
 	CookieSecure  bool
 	Fetchers      map[string]oauth.Fetcher
 }
 
-// NewOAuthHandler builds the handler from the process environment.
-func NewOAuthHandler(registry *providers.Registry) *OAuthHandler {
+// NewOAuthHandler builds the handler from explicit dependencies.
+func NewOAuthHandler(registry *providers.Registry, db *gorm.DB, cfg config.Config) *OAuthHandler {
 	return &OAuthHandler{
 		Registry:      registry,
-		PublicBaseURL: strings.TrimRight(os.Getenv("PUBLIC_BASE_URL"), "/"),
-		FrontendURL:   strings.TrimRight(os.Getenv("FRONTEND_URL"), "/"),
-		CookieSecure:  oauthCookieSecure(),
-		Fetchers:      defaultFetchers(),
+		DB:            db,
+		JWTSecret:     cfg.Auth.JWTSecret,
+		PublicBaseURL: cfg.Auth.PublicBaseURL,
+		FrontendURL:   cfg.Auth.FrontendURL,
+		CookieSecure:  cfg.Auth.CookieSecure,
+		Fetchers:      defaultFetchers(cfg),
 	}
 }
 
-func defaultFetchers() map[string]oauth.Fetcher {
+func defaultFetchers(cfg config.Config) map[string]oauth.Fetcher {
 	return map[string]oauth.Fetcher{
-		"github": oauth.NewGitHubFetcher(os.Getenv("GITHUB_API_BASE_URL")),
-		"google": oauth.NewGoogleFetcher(os.Getenv("GOOGLE_API_BASE_URL")),
+		"github": oauth.NewGitHubFetcher(cfg.Connectors.GitHubAPIBaseURL),
+		"google": oauth.NewGoogleFetcher(cfg.Connectors.GoogleAPIBaseURL),
 	}
 }
 
@@ -92,7 +97,7 @@ func (h *OAuthHandler) Link(c *gin.Context) {
 		c.JSON(http.StatusNotImplemented, errorResponse{Error: "provider linking is not implemented"})
 		return
 	}
-	disabled, err := admin.IsServiceDisabled(c.Request.Context(), providerID)
+	disabled, err := admin.IsServiceDisabled(c.Request.Context(), h.DB, providerID)
 	if err != nil {
 		c.JSON(http.StatusInternalServerError, errorResponse{Error: "internal error"})
 		return
@@ -118,7 +123,7 @@ func (h *OAuthHandler) Link(c *gin.Context) {
 		return
 	}
 
-	signedState, err := signOAuthState(providerID, user.ID, state, time.Now().Add(oauthStateTTL))
+	signedState, err := signOAuthState(providerID, user.ID, state, time.Now().Add(oauthStateTTL), h.JWTSecret)
 	if err != nil {
 		c.JSON(http.StatusInternalServerError, errorResponse{Error: "internal error"})
 		return
@@ -167,13 +172,13 @@ func (h *OAuthHandler) Callback(c *gin.Context) {
 		return
 	}
 
-	userID, cookieStateValue, err := parseOAuthState(providerID, cookieState)
+	userID, cookieStateValue, err := parseOAuthState(providerID, cookieState, h.JWTSecret)
 	if err != nil || subtle.ConstantTimeCompare([]byte(state), []byte(cookieStateValue)) != 1 {
 		c.JSON(http.StatusBadRequest, errorResponse{Error: "invalid oauth state"})
 		return
 	}
 
-	disabled, err := admin.IsServiceDisabled(c.Request.Context(), providerID)
+	disabled, err := admin.IsServiceDisabled(c.Request.Context(), h.DB, providerID)
 	if err != nil {
 		c.JSON(http.StatusInternalServerError, errorResponse{Error: "internal error"})
 		return
@@ -182,7 +187,7 @@ func (h *OAuthHandler) Callback(c *gin.Context) {
 		c.JSON(http.StatusForbidden, errorResponse{Error: "provider is disabled"})
 		return
 	}
-	userDisabled, err := admin.IsUserDisabled(c.Request.Context(), userID)
+	userDisabled, err := admin.IsUserDisabled(c.Request.Context(), h.DB, userID)
 	if err != nil {
 		c.JSON(http.StatusInternalServerError, errorResponse{Error: "internal error"})
 		return
@@ -224,7 +229,7 @@ func (h *OAuthHandler) Callback(c *gin.Context) {
 		return
 	}
 
-	if err := oauth.LinkAccount(ctx, userID, providerID, profile, token); err != nil {
+	if err := oauth.LinkAccount(ctx, h.DB, userID, providerID, profile, token); err != nil {
 		switch {
 		case errors.Is(err, oauth.ErrAccountLinked):
 			c.JSON(http.StatusConflict, errorResponse{Error: "provider account is already linked to another user"})
@@ -274,18 +279,6 @@ func writeOAuthConfigError(c *gin.Context, err error) {
 		return
 	}
 	c.JSON(http.StatusInternalServerError, errorResponse{Error: "internal error"})
-}
-
-func oauthCookieSecure() bool {
-	value := os.Getenv("OAUTH_COOKIE_SECURE")
-	if value == "" {
-		return true
-	}
-	secure, err := strconv.ParseBool(value)
-	if err != nil {
-		return true
-	}
-	return secure
 }
 
 func oauthStateCookieName(providerID string) string {
@@ -340,8 +333,7 @@ func newOAuthState() (string, error) {
 // signOAuthState binds the state to the local user, the provider, and an
 // expiry. The value is stored in the HttpOnly state cookie and verified by the
 // callback.
-func signOAuthState(providerID string, userID int64, state string, expires time.Time) (string, error) {
-	secret := os.Getenv("JWT_SECRET")
+func signOAuthState(providerID string, userID int64, state string, expires time.Time, secret string) (string, error) {
 	if secret == "" {
 		return "", errors.New("oauth: JWT_SECRET is not set")
 	}
@@ -352,13 +344,12 @@ func signOAuthState(providerID string, userID int64, state string, expires time.
 	return payload + "." + base64.RawURLEncoding.EncodeToString(mac.Sum(nil)), nil
 }
 
-func parseOAuthState(providerID, value string) (int64, string, error) {
+func parseOAuthState(providerID, value, secret string) (int64, string, error) {
 	parts := strings.Split(value, ".")
 	if len(parts) != 4 {
 		return 0, "", errors.New("oauth: invalid state cookie")
 	}
 
-	secret := os.Getenv("JWT_SECRET")
 	if secret == "" {
 		return 0, "", errors.New("oauth: JWT_SECRET is not set")
 	}

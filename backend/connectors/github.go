@@ -10,7 +10,6 @@ import (
 	"math"
 	"net/http"
 	"net/url"
-	"os"
 	"regexp"
 	"strconv"
 	"strings"
@@ -27,7 +26,7 @@ const (
 
 var githubRepoNamePattern = regexp.MustCompile(`^[A-Za-z0-9_.-]+$`)
 
-func registerGitHub(catalog *workflow.Catalog) error {
+func registerGitHub(catalog *workflow.Catalog, runtime *Runtime) error {
 	repoParam := workflow.Param{
 		Key:         "repo",
 		Label:       "Repository",
@@ -141,7 +140,7 @@ func registerGitHub(catalog *workflow.Catalog) error {
 			{Key: "issue_url", Type: workflow.PublishString, Description: "Issue HTML URL."},
 			{Key: "title", Type: workflow.PublishString, Description: "Created issue title."},
 		},
-	}, workflow.ReactionFunc(createGitHubIssue)); err != nil {
+	}, workflow.ReactionFunc(runtime.createGitHubIssue)); err != nil {
 		return err
 	}
 
@@ -171,7 +170,7 @@ func registerGitHub(catalog *workflow.Catalog) error {
 			{Key: "comment_id", Type: workflow.PublishNumber, Description: "GitHub comment identifier."},
 			{Key: "comment_url", Type: workflow.PublishString, Description: "Comment HTML URL."},
 		},
-	}, workflow.ReactionFunc(addGitHubComment)); err != nil {
+	}, workflow.ReactionFunc(runtime.addGitHubComment)); err != nil {
 		return err
 	}
 
@@ -184,7 +183,7 @@ func registerGitHub(catalog *workflow.Catalog) error {
 	if err := catalog.RegisterProviderWebhookReceiver("github", githubProviderWebhookReceiver{}); err != nil {
 		return err
 	}
-	return catalog.RegisterProviderWebhookLifecycle("github", githubProviderWebhookLifecycle{})
+	return catalog.RegisterProviderWebhookLifecycle("github", githubProviderWebhookLifecycle{runtime: runtime})
 }
 
 type githubHTTPResponse struct {
@@ -196,6 +195,7 @@ type githubHTTPResponse struct {
 type githubAPI struct {
 	baseURL string
 	token   string
+	client  *http.Client
 }
 
 type githubAPIError struct {
@@ -207,8 +207,8 @@ func (e *githubAPIError) Error() string {
 	return e.message
 }
 
-func githubBaseURL() (string, error) {
-	raw := strings.TrimSpace(os.Getenv("GITHUB_API_BASE_URL"))
+func githubBaseURL(configured string) (string, error) {
+	raw := strings.TrimSpace(configured)
 	if raw == "" {
 		raw = defaultGitHubAPIBaseURL
 	}
@@ -220,15 +220,15 @@ func githubBaseURL() (string, error) {
 	return raw, nil
 }
 
-func newGitHubAPI(token string) (*githubAPI, error) {
+func (r *Runtime) newGitHubAPI(token string) (*githubAPI, error) {
 	if strings.TrimSpace(token) == "" {
 		return nil, errors.New("github: a linked GitHub account token is required")
 	}
-	baseURL, err := githubBaseURL()
+	baseURL, err := githubBaseURL(r.githubAPIBaseURL)
 	if err != nil {
 		return nil, err
 	}
-	return &githubAPI{baseURL: baseURL, token: token}, nil
+	return &githubAPI{baseURL: baseURL, token: token, client: r.client}, nil
 }
 
 func (g *githubAPI) do(ctx context.Context, method, path string, query url.Values, body any) (*githubHTTPResponse, error) {
@@ -260,7 +260,7 @@ func (g *githubAPI) do(ctx context.Context, method, path string, query url.Value
 		request.Header.Set("Content-Type", "application/json")
 	}
 
-	response, err := outboundClient.Do(request)
+	response, err := g.client.Do(request)
 	if err != nil {
 		return nil, fmt.Errorf("github: request failed: %w", err)
 	}
@@ -359,7 +359,7 @@ type githubCommentResponse struct {
 	HTMLURL string `json:"html_url"`
 }
 
-func createGitHubIssue(ctx context.Context, node workflow.NodeContext) (map[string]any, error) {
+func (r *Runtime) createGitHubIssue(ctx context.Context, node workflow.NodeContext) (map[string]any, error) {
 	owner, repo, _, err := parseGitHubRepo(stringParam(node.Node.Params, "repo"))
 	if err != nil {
 		return nil, err
@@ -372,7 +372,7 @@ func createGitHubIssue(ctx context.Context, node workflow.NodeContext) (map[stri
 	if err != nil {
 		return nil, err
 	}
-	api, err := newGitHubAPI(token)
+	api, err := r.newGitHubAPI(token)
 	if err != nil {
 		return nil, err
 	}
@@ -409,7 +409,7 @@ func positiveIntParam(params map[string]any, key string) (int64, error) {
 	return int64(number), nil
 }
 
-func addGitHubComment(ctx context.Context, node workflow.NodeContext) (map[string]any, error) {
+func (r *Runtime) addGitHubComment(ctx context.Context, node workflow.NodeContext) (map[string]any, error) {
 	owner, repo, _, err := parseGitHubRepo(stringParam(node.Node.Params, "repo"))
 	if err != nil {
 		return nil, err
@@ -426,7 +426,7 @@ func addGitHubComment(ctx context.Context, node workflow.NodeContext) (map[strin
 	if err != nil {
 		return nil, err
 	}
-	api, err := newGitHubAPI(token)
+	api, err := r.newGitHubAPI(token)
 	if err != nil {
 		return nil, err
 	}

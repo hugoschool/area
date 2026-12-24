@@ -11,7 +11,6 @@ import (
 	"gorm.io/gorm"
 
 	"github.com/hugoschool/area/backend/admin"
-	"github.com/hugoschool/area/backend/database"
 	"github.com/hugoschool/area/backend/models"
 	"github.com/hugoschool/area/backend/providers"
 	"github.com/hugoschool/area/backend/workflow"
@@ -88,9 +87,9 @@ func parsePositiveID(c *gin.Context, param, label string) (int64, bool) {
 	return id, true
 }
 
-func loadAdminUser(c *gin.Context, id int64) (models.User, bool) {
+func loadAdminUser(c *gin.Context, db *gorm.DB, id int64) (models.User, bool) {
 	var user models.User
-	if err := database.DB().WithContext(c.Request.Context()).
+	if err := db.WithContext(c.Request.Context()).
 		Select("id", "username", "role", "disabled", "disabled_at", "created_at").
 		First(&user, id).Error; err != nil {
 		if errors.Is(err, gorm.ErrRecordNotFound) {
@@ -113,10 +112,10 @@ func loadAdminUser(c *gin.Context, id int64) (models.User, bool) {
 // @Failure 403 {object} errorResponse
 // @Failure 500 {object} errorResponse
 // @Router /admin/users [get]
-func AdminListUsersHandler() gin.HandlerFunc {
+func AdminListUsersHandler(db *gorm.DB) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		var users []models.User
-		if err := database.DB().WithContext(c.Request.Context()).
+		if err := db.WithContext(c.Request.Context()).
 			Select("id", "username", "role", "disabled", "disabled_at", "created_at").
 			Order("id").
 			Find(&users).Error; err != nil {
@@ -144,19 +143,19 @@ func AdminListUsersHandler() gin.HandlerFunc {
 // @Failure 404 {object} errorResponse
 // @Failure 500 {object} errorResponse
 // @Router /admin/users/{id} [get]
-func AdminGetUserHandler(registry *providers.Registry) gin.HandlerFunc {
+func AdminGetUserHandler(db *gorm.DB, registry *providers.Registry) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		id, ok := parsePositiveID(c, "id", "user id")
 		if !ok {
 			return
 		}
-		user, ok := loadAdminUser(c, id)
+		user, ok := loadAdminUser(c, db, id)
 		if !ok {
 			return
 		}
 
 		var accounts []models.OAuthAccount
-		if err := database.DB().WithContext(c.Request.Context()).
+		if err := db.WithContext(c.Request.Context()).
 			Select("provider", "provider_user_id", "created_at").
 			Where("user_id = ?", id).
 			Order("provider, id").
@@ -165,7 +164,7 @@ func AdminGetUserHandler(registry *providers.Registry) gin.HandlerFunc {
 			return
 		}
 		var identities []models.UserIdentity
-		if err := database.DB().WithContext(c.Request.Context()).
+		if err := db.WithContext(c.Request.Context()).
 			Select("provider", "subject", "created_at").
 			Where("user_id = ?", id).
 			Order("provider, id").
@@ -232,7 +231,7 @@ func AdminGetUserHandler(registry *providers.Registry) gin.HandlerFunc {
 // @Failure 409 {object} errorResponse
 // @Failure 500 {object} errorResponse
 // @Router /admin/users/{id} [patch]
-func AdminSetUserDisabledHandler() gin.HandlerFunc {
+func AdminSetUserDisabledHandler(db *gorm.DB) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		actor, ok := currentUser(c)
 		if !ok {
@@ -248,7 +247,7 @@ func AdminSetUserDisabledHandler() gin.HandlerFunc {
 			c.JSON(http.StatusBadRequest, errorResponse{Error: "disabled is required"})
 			return
 		}
-		user, _, err := admin.SetUserDisabled(c.Request.Context(), actor, id, *input.Disabled)
+		user, _, err := admin.SetUserDisabled(c.Request.Context(), db, actor, id, *input.Disabled)
 		if err != nil {
 			switch {
 			case errors.Is(err, admin.ErrUserNotFound):
@@ -278,13 +277,13 @@ func AdminSetUserDisabledHandler() gin.HandlerFunc {
 // @Failure 403 {object} errorResponse
 // @Failure 404 {object} errorResponse
 // @Router /admin/users/{id}/workflows [get]
-func AdminListUserWorkflowsHandler(service *workflow.Service) gin.HandlerFunc {
+func AdminListUserWorkflowsHandler(db *gorm.DB, service *workflow.Service) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		userID, ok := parsePositiveID(c, "id", "user id")
 		if !ok {
 			return
 		}
-		if _, ok := loadAdminUser(c, userID); !ok {
+		if _, ok := loadAdminUser(c, db, userID); !ok {
 			return
 		}
 		list, err := service.ListWorkflows(c.Request.Context(), userID)
@@ -309,7 +308,7 @@ func AdminListUserWorkflowsHandler(service *workflow.Service) gin.HandlerFunc {
 // @Failure 403 {object} errorResponse
 // @Failure 404 {object} errorResponse
 // @Router /admin/users/{id}/workflows/{workflowId} [get]
-func AdminGetUserWorkflowHandler(service *workflow.Service) gin.HandlerFunc {
+func AdminGetUserWorkflowHandler(db *gorm.DB, service *workflow.Service) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		userID, ok := parsePositiveID(c, "id", "user id")
 		if !ok {
@@ -319,7 +318,7 @@ func AdminGetUserWorkflowHandler(service *workflow.Service) gin.HandlerFunc {
 		if !ok {
 			return
 		}
-		if _, ok := loadAdminUser(c, userID); !ok {
+		if _, ok := loadAdminUser(c, db, userID); !ok {
 			return
 		}
 		view, err := service.AdminGetWorkflow(c.Request.Context(), userID, workflowID)
@@ -345,7 +344,7 @@ func AdminGetUserWorkflowHandler(service *workflow.Service) gin.HandlerFunc {
 // @Failure 403 {object} errorResponse
 // @Failure 404 {object} errorResponse
 // @Router /admin/users/{id}/workflows/{workflowId}/runs [get]
-func AdminListUserRunsHandler(service *workflow.Service) gin.HandlerFunc {
+func AdminListUserRunsHandler(db *gorm.DB, service *workflow.Service) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		userID, ok := parsePositiveID(c, "id", "user id")
 		if !ok {
@@ -355,7 +354,7 @@ func AdminListUserRunsHandler(service *workflow.Service) gin.HandlerFunc {
 		if !ok {
 			return
 		}
-		if _, ok := loadAdminUser(c, userID); !ok {
+		if _, ok := loadAdminUser(c, db, userID); !ok {
 			return
 		}
 		limit := 50
@@ -393,7 +392,7 @@ func AdminListUserRunsHandler(service *workflow.Service) gin.HandlerFunc {
 // @Failure 403 {object} errorResponse
 // @Failure 404 {object} errorResponse
 // @Router /admin/users/{id}/workflows/{workflowId}/runs/{runId} [get]
-func AdminGetUserRunHandler(service *workflow.Service) gin.HandlerFunc {
+func AdminGetUserRunHandler(db *gorm.DB, service *workflow.Service) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		userID, ok := parsePositiveID(c, "id", "user id")
 		if !ok {
@@ -407,7 +406,7 @@ func AdminGetUserRunHandler(service *workflow.Service) gin.HandlerFunc {
 		if !ok {
 			return
 		}
-		if _, ok := loadAdminUser(c, userID); !ok {
+		if _, ok := loadAdminUser(c, db, userID); !ok {
 			return
 		}
 		view, err := service.GetRun(c.Request.Context(), userID, workflowID, runID)
@@ -449,9 +448,9 @@ func adminServiceView(provider providers.Provider, disabled *models.DisabledServ
 // @Failure 403 {object} errorResponse
 // @Failure 500 {object} errorResponse
 // @Router /admin/services [get]
-func AdminListServicesHandler(registry *providers.Registry) gin.HandlerFunc {
+func AdminListServicesHandler(db *gorm.DB, registry *providers.Registry) gin.HandlerFunc {
 	return func(c *gin.Context) {
-		disabled, err := admin.DisabledServices(c.Request.Context())
+		disabled, err := admin.DisabledServices(c.Request.Context(), db)
 		if err != nil {
 			c.JSON(http.StatusInternalServerError, errorResponse{Error: "internal error"})
 			return
@@ -482,7 +481,7 @@ func AdminListServicesHandler(registry *providers.Registry) gin.HandlerFunc {
 // @Failure 404 {object} errorResponse
 // @Failure 500 {object} errorResponse
 // @Router /admin/services/{service} [get]
-func AdminGetServiceHandler(registry *providers.Registry) gin.HandlerFunc {
+func AdminGetServiceHandler(db *gorm.DB, registry *providers.Registry) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		serviceID := c.Param("service")
 		provider, ok := registry.Get(serviceID)
@@ -490,7 +489,7 @@ func AdminGetServiceHandler(registry *providers.Registry) gin.HandlerFunc {
 			c.JSON(http.StatusNotFound, errorResponse{Error: "service not found"})
 			return
 		}
-		disabled, err := admin.DisabledServices(c.Request.Context())
+		disabled, err := admin.DisabledServices(c.Request.Context(), db)
 		if err != nil {
 			c.JSON(http.StatusInternalServerError, errorResponse{Error: "internal error"})
 			return
@@ -519,7 +518,7 @@ func AdminGetServiceHandler(registry *providers.Registry) gin.HandlerFunc {
 // @Failure 404 {object} errorResponse
 // @Failure 500 {object} errorResponse
 // @Router /admin/services/{service} [patch]
-func AdminSetServiceDisabledHandler(registry *providers.Registry) gin.HandlerFunc {
+func AdminSetServiceDisabledHandler(db *gorm.DB, registry *providers.Registry) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		actor, ok := currentUser(c)
 		if !ok {
@@ -537,7 +536,7 @@ func AdminSetServiceDisabledHandler(registry *providers.Registry) gin.HandlerFun
 			c.JSON(http.StatusBadRequest, errorResponse{Error: "disabled is required"})
 			return
 		}
-		status, err := admin.SetServiceDisabled(c.Request.Context(), actor, serviceID, *input.Disabled)
+		status, err := admin.SetServiceDisabled(c.Request.Context(), db, actor, serviceID, *input.Disabled)
 		if err != nil {
 			c.JSON(http.StatusInternalServerError, errorResponse{Error: "internal error"})
 			return
@@ -568,7 +567,7 @@ func AdminSetServiceDisabledHandler(registry *providers.Registry) gin.HandlerFun
 // @Failure 403 {object} errorResponse
 // @Failure 500 {object} errorResponse
 // @Router /admin/audit-logs [get]
-func AdminListAuditLogsHandler() gin.HandlerFunc {
+func AdminListAuditLogsHandler(db *gorm.DB) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		limit := 100
 		if raw := c.Query("limit"); raw != "" {
@@ -583,7 +582,7 @@ func AdminListAuditLogsHandler() gin.HandlerFunc {
 			}
 		}
 
-		query := database.DB().WithContext(c.Request.Context()).
+		query := db.WithContext(c.Request.Context()).
 			Model(&models.AdminAuditLog{})
 		if action := c.Query("action"); action != "" {
 			query = query.Where("action = ?", action)

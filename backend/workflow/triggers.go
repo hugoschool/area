@@ -17,6 +17,7 @@ import (
 )
 
 type triggerManager struct {
+	db                *gorm.DB
 	store             *Store
 	catalog           *Catalog
 	opts              Options
@@ -25,8 +26,9 @@ type triggerManager struct {
 	checkAvailability func(context.Context, *Graph) error
 }
 
-func newTriggerManager(store *Store, catalog *Catalog, opts Options, triggerRun func(context.Context, *Graph, *models.WorkflowNode, string, string, map[string]any, bool) (*models.WorkflowRun, bool, error), checkAvailability func(context.Context, *Graph) error) *triggerManager {
+func newTriggerManager(db *gorm.DB, store *Store, catalog *Catalog, opts Options, triggerRun func(context.Context, *Graph, *models.WorkflowNode, string, string, map[string]any, bool) (*models.WorkflowRun, bool, error), checkAvailability func(context.Context, *Graph) error) *triggerManager {
 	return &triggerManager{
+		db:                db,
 		store:             store,
 		catalog:           catalog,
 		opts:              opts,
@@ -301,7 +303,7 @@ func (m *triggerManager) providerAccessToken(ctx context.Context, userID int64, 
 }
 
 func (m *triggerManager) syncProviderWebhook(ctx context.Context, graph *Graph, trigger *models.WorkflowNode) error {
-	disabled, err := admin.IsServiceDisabled(ctx, trigger.Service)
+	disabled, err := admin.IsServiceDisabled(ctx, m.db, trigger.Service)
 	if err != nil {
 		return err
 	}
@@ -437,7 +439,7 @@ func (m *triggerManager) removeProviderWebhook(ctx context.Context, graph *Graph
 		}
 		return err
 	}
-	disabled, err := admin.IsServiceDisabled(ctx, existing.Provider)
+	disabled, err := admin.IsServiceDisabled(ctx, m.db, existing.Provider)
 	if err != nil {
 		return err
 	}
@@ -471,7 +473,7 @@ func (m *triggerManager) cleanupProviderWebhooks(ctx context.Context, userID int
 	if len(records) == 0 {
 		return nil
 	}
-	disabled, err := admin.IsServiceDisabled(ctx, service)
+	disabled, err := admin.IsServiceDisabled(ctx, m.db, service)
 	if err != nil {
 		return err
 	}

@@ -10,12 +10,9 @@ import (
 )
 
 func TestLoadReadsCredentialsFromEnvironment(t *testing.T) {
-	env := map[string]string{
-		"OAUTH_GITHUB_CLIENT_ID":     "github-id",
-		"OAUTH_GITHUB_CLIENT_SECRET": "github-secret",
-	}
-
-	registry, err := providers.Load(func(key string) string { return env[key] })
+	registry, err := providers.Load(map[string]providers.OAuth2Credentials{
+		"github": {ClientID: "github-id", ClientSecret: "github-secret"},
+	})
 	if err != nil {
 		t.Fatalf("load: %v", err)
 	}
@@ -76,14 +73,8 @@ func TestRegistryListIsSortedAndIsolated(t *testing.T) {
 }
 
 func TestOAuth2Config(t *testing.T) {
-	registry, err := providers.Load(func(key string) string {
-		if key == providers.EnvName("github", "CLIENT_ID") {
-			return "id"
-		}
-		if key == providers.EnvName("github", "CLIENT_SECRET") {
-			return "secret"
-		}
-		return ""
+	registry, err := providers.Load(map[string]providers.OAuth2Credentials{
+		"github": {ClientID: "id", ClientSecret: "secret"},
 	})
 	if err != nil {
 		t.Fatalf("load: %v", err)
@@ -167,7 +158,7 @@ func TestValidate(t *testing.T) {
 }
 
 func TestLoginAuthParamsAreConfigAndCloned(t *testing.T) {
-	registry, err := providers.Load(func(string) string { return "" })
+	registry, err := providers.Load(nil)
 	if err != nil {
 		t.Fatalf("load: %v", err)
 	}
@@ -187,7 +178,7 @@ func TestLoginAuthParamsAreConfigAndCloned(t *testing.T) {
 }
 
 func TestOAuth2Providers(t *testing.T) {
-	registry, err := providers.Load(func(string) string { return "" })
+	registry, err := providers.Load(nil)
 	if err != nil {
 		t.Fatalf("load: %v", err)
 	}

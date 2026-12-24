@@ -12,6 +12,7 @@ import (
 	"github.com/joho/godotenv"
 
 	"github.com/hugoschool/area/backend/admin"
+	"github.com/hugoschool/area/backend/config"
 	"github.com/hugoschool/area/backend/database"
 )
 
@@ -31,18 +32,19 @@ func run(args []string) error {
 	username := args[0]
 
 	_ = godotenv.Load()
-	databaseURL := os.Getenv("DATABASE_URL")
-	if databaseURL == "" {
+	cfg := config.Load(os.Getenv)
+	if cfg.Database.URL == "" {
 		return errors.New("DATABASE_URL is not set")
 	}
 
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
-	if err := database.Connect(databaseURL); err != nil {
+	db, err := database.Connect(cfg.Database.URL, cfg.Database.Options())
+	if err != nil {
 		return fmt.Errorf("connecting to database: %w", err)
 	}
 
-	user, changed, err := admin.PromoteUser(ctx, username, auditSource)
+	user, changed, err := admin.PromoteUser(ctx, db, username, auditSource)
 	if err != nil {
 		if errors.Is(err, admin.ErrUserNotFound) {
 			return fmt.Errorf("user %q not found", username)

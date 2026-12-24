@@ -11,16 +11,14 @@ import (
 
 	"golang.org/x/oauth2"
 
-	"github.com/hugoschool/area/backend/database"
 	"github.com/hugoschool/area/backend/models"
 	"github.com/hugoschool/area/backend/oauth"
-	"github.com/hugoschool/area/backend/providers"
 	"github.com/hugoschool/area/backend/workflow"
 )
 
 const calendarBaseURL = "https://www.googleapis.com/calendar/v3"
 
-func registerGoogle(catalog *workflow.Catalog) error {
+func registerGoogle(catalog *workflow.Catalog, runtime *Runtime) error {
 	return catalog.RegisterReaction(workflow.ReactionDefinition{
 		Service:         "google",
 		Name:            "create_event",
@@ -39,10 +37,10 @@ func registerGoogle(catalog *workflow.Catalog) error {
 			{Key: "start", Type: workflow.PublishString},
 			{Key: "end", Type: workflow.PublishString},
 		},
-	}, workflow.ReactionFunc(createCalendarEvent))
+	}, workflow.ReactionFunc(runtime.createCalendarEvent))
 }
 
-func createCalendarEvent(ctx context.Context, node workflow.NodeContext) (map[string]any, error) {
+func (r *Runtime) createCalendarEvent(ctx context.Context, node workflow.NodeContext) (map[string]any, error) {
 	params := node.Node.Params
 	start, err := time.Parse(time.RFC3339, stringParam(params, "start"))
 	if err != nil {
@@ -57,13 +55,13 @@ func createCalendarEvent(ctx context.Context, node workflow.NodeContext) (map[st
 	// Use the run user's single linked Google account. Scoping the lookup to the
 	// user prevents a node from using someone else's account.
 	var account models.OAuthAccount
-	if err := database.DB().WithContext(ctx).
+	if err := r.db.WithContext(ctx).
 		Where("user_id = ? AND provider = ?", node.UserID, "google").
 		First(&account).Error; err != nil {
 		return nil, fmt.Errorf("google: loading linked account: %w", err)
 	}
 
-	provider, ok := providers.Default().Get("google")
+	provider, ok := r.providers.Get("google")
 	if !ok {
 		return nil, fmt.Errorf("google: provider not registered")
 	}
@@ -75,18 +73,18 @@ func createCalendarEvent(ctx context.Context, node workflow.NodeContext) (map[st
 	if account.TokenExpiry != nil {
 		stored.Expiry = *account.TokenExpiry
 	}
-	ctx = context.WithValue(ctx, oauth2.HTTPClient, outboundClient)
+	ctx = context.WithValue(ctx, oauth2.HTTPClient, r.client)
 	token, err := cfg.TokenSource(ctx, stored).Token()
 	if err != nil {
 		return nil, fmt.Errorf("google: refreshing token: %w", err)
 	}
 	if token.AccessToken != stored.AccessToken {
-		if err := oauth.SaveToken(ctx, account.ID, token); err != nil {
+		if err := oauth.SaveToken(ctx, r.db, account.ID, token); err != nil {
 			return nil, err
 		}
 	}
 
-	return insertCalendarEvent(ctx, outboundClient, calendarBaseURL, token.AccessToken, map[string]any{
+	return insertCalendarEvent(ctx, r.client, calendarBaseURL, token.AccessToken, map[string]any{
 		"summary":     stringParam(params, "summary"),
 		"description": stringParam(params, "description"),
 		"start":       map[string]string{"dateTime": start.Format(time.RFC3339)},

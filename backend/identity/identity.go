@@ -17,7 +17,6 @@ import (
 
 	"gorm.io/gorm"
 
-	"github.com/hugoschool/area/backend/database"
 	"github.com/hugoschool/area/backend/models"
 )
 
@@ -47,11 +46,11 @@ type Profile struct {
 	Email    string
 }
 
-// ResolveOrCreate returns the user linked to the external identity, creating a
-// new local user when this identity logs in for the first time. It never links
-// to an existing user by email or username.
-func ResolveOrCreate(ctx context.Context, providerID, issuer string, profile Profile) (models.User, error) {
-	return ResolveOrCreateInTx(database.DB().WithContext(ctx), providerID, issuer, profile)
+// ResolveOrCreate returns the user linked to the external identity using db,
+// creating a new local user when this identity logs in for the first time. It
+// never links to an existing user by email or username.
+func ResolveOrCreate(ctx context.Context, db *gorm.DB, providerID, issuer string, profile Profile) (models.User, error) {
+	return ResolveOrCreateInTx(db.WithContext(ctx), providerID, issuer, profile)
 }
 
 // ResolveOrCreateInTx resolves or creates the user linked to an external
@@ -124,9 +123,9 @@ func ResolveOrCreateInTx(db *gorm.DB, providerID, issuer string, profile Profile
 	return models.User{}, errors.New("identity: could not allocate a unique username")
 }
 
-// LinkAccount links an external identity to an existing local user.
-func LinkAccount(ctx context.Context, userID int64, providerID, issuer string, profile Profile) error {
-	return database.DB().WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+// LinkAccount links an external identity to an existing local user using db.
+func LinkAccount(ctx context.Context, db *gorm.DB, userID int64, providerID, issuer string, profile Profile) error {
+	return db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		return LinkAccountInTx(tx, userID, providerID, issuer, profile)
 	})
 }
@@ -212,9 +211,9 @@ func LinkAccountInTx(db *gorm.DB, userID int64, providerID, issuer string, profi
 	return fmt.Errorf("identity: linking account: %w", err)
 }
 
-// IssueLoginCode creates a short-lived single-use code for the user. Only its
-// hash is persisted.
-func IssueLoginCode(ctx context.Context, userID int64) (string, error) {
+// IssueLoginCode creates a short-lived single-use code for the user using db.
+// Only its hash is persisted.
+func IssueLoginCode(ctx context.Context, db *gorm.DB, userID int64) (string, error) {
 	if userID <= 0 {
 		return "", errors.New("identity: user is missing")
 	}
@@ -225,7 +224,7 @@ func IssueLoginCode(ctx context.Context, userID int64) (string, error) {
 	code := base64.RawURLEncoding.EncodeToString(raw[:])
 	now := time.Now().UTC()
 
-	err := database.DB().WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+	err := db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		if err := tx.Where("expires_at <= ?", now).Delete(&models.LoginCode{}).Error; err != nil {
 			return err
 		}
@@ -241,16 +240,16 @@ func IssueLoginCode(ctx context.Context, userID int64) (string, error) {
 	return code, nil
 }
 
-// ConsumeLoginCode atomically validates and deletes a login code, returning
-// the user it belongs to. A code cannot be used twice, including across
-// concurrent requests or backend replicas.
-func ConsumeLoginCode(ctx context.Context, code string) (int64, error) {
+// ConsumeLoginCode atomically validates and deletes a login code using db,
+// returning the user it belongs to. A code cannot be used twice, including
+// across concurrent requests or backend replicas.
+func ConsumeLoginCode(ctx context.Context, db *gorm.DB, code string) (int64, error) {
 	if code == "" {
 		return 0, ErrInvalidLoginCode
 	}
 	hash := hashLoginCode(code)
 	var userID int64
-	err := database.DB().WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+	err := db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		row := tx.Raw(
 			"DELETE FROM login_codes WHERE code_hash = ? AND expires_at > ? RETURNING user_id",
 			hash, time.Now().UTC(),

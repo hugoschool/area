@@ -60,8 +60,8 @@ func registerRSS(catalog *workflow.Catalog) error {
 }
 
 // FetchFeed retrieves and parses an RSS 2.0 or Atom feed. Outbound HTTP uses
-// the guarded client so timeouts, size limits and SSRF checks apply.
-func FetchFeed(ctx context.Context, feedURL string) (*workflow.Feed, error) {
+// the runtime's guarded client so timeouts, size limits and SSRF checks apply.
+func (r *Runtime) FetchFeed(ctx context.Context, feedURL string) (*workflow.Feed, error) {
 	feedURL = strings.TrimSpace(feedURL)
 	if feedURL == "" {
 		return nil, fmt.Errorf("rss: feed URL is required")
@@ -79,7 +79,7 @@ func FetchFeed(ctx context.Context, feedURL string) (*workflow.Feed, error) {
 	}
 	request.Header.Set("Accept", "application/rss+xml, application/atom+xml, application/xml, text/xml;q=0.9, */*;q=0.8")
 
-	response, err := outboundClient.Do(request)
+	response, err := r.client.Do(request)
 	if err != nil {
 		return nil, fmt.Errorf("rss: request failed: %w", err)
 	}

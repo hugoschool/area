@@ -9,7 +9,7 @@ import (
 
 func TestPromoteUserRequiresUsername(t *testing.T) {
 	for _, username := range []string{"", "   "} {
-		if _, _, err := admin.PromoteUser(context.Background(), username, "test"); err == nil {
+		if _, _, err := admin.PromoteUser(context.Background(), nil, username, "test"); err == nil {
 			t.Fatalf("expected error for username %q", username)
 		}
 	}

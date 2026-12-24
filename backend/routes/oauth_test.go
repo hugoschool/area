@@ -16,7 +16,6 @@ import (
 	"github.com/gin-gonic/gin"
 	"golang.org/x/oauth2"
 
-	"github.com/hugoschool/area/backend/database"
 	"github.com/hugoschool/area/backend/models"
 	"github.com/hugoschool/area/backend/oauth"
 	"github.com/hugoschool/area/backend/providers"
@@ -104,7 +103,7 @@ func newOAuthTestHandler(t *testing.T, tokenURL string, fetcher oauth.Fetcher) *
 		t.Fatalf("register provider: %v", err)
 	}
 
-	handler := routes.NewOAuthHandler(registry)
+	handler := routes.NewOAuthHandler(registry, testDatabase, testConfig())
 	handler.PublicBaseURL = "http://localhost:8080"
 	handler.FrontendURL = "http://frontend.example"
 	handler.CookieSecure = false
@@ -114,7 +113,7 @@ func newOAuthTestHandler(t *testing.T, tokenURL string, fetcher oauth.Fetcher) *
 
 func newOAuthTestRouter(handler *routes.OAuthHandler) *gin.Engine {
 	router := gin.New()
-	router.POST("/providers/:provider/link", routes.AuthMiddleware(), handler.Link)
+	router.POST("/providers/:provider/link", routes.AuthMiddleware(handler.DB, handler.JWTSecret), handler.Link)
 	router.GET("/providers/:provider/callback", handler.Callback)
 	return router
 }
@@ -152,7 +151,7 @@ func registerLocalUser(t *testing.T) (string, int64) {
 	token := register(t, newRouter(), username)
 
 	var user models.User
-	if err := database.DB().Where("username = ?", username).First(&user).Error; err != nil {
+	if err := testDB(t).Where("username = ?", username).First(&user).Error; err != nil {
 		t.Fatalf("loading local user: %v", err)
 	}
 	return token, user.ID
@@ -415,7 +414,7 @@ func TestOAuthCallbackLinksExistingUser(t *testing.T) {
 	token := register(t, appRouter, username)
 
 	var user models.User
-	if err := database.DB().Where("username = ?", username).First(&user).Error; err != nil {
+	if err := testDB(t).Where("username = ?", username).First(&user).Error; err != nil {
 		t.Fatalf("loading local user: %v", err)
 	}
 
@@ -432,14 +431,14 @@ func TestOAuthCallbackLinksExistingUser(t *testing.T) {
 	_, state, cookie := oauthLink(t, oauthRouter, token)
 
 	var before int64
-	if err := database.DB().Model(&models.User{}).Count(&before).Error; err != nil {
+	if err := testDB(t).Model(&models.User{}).Count(&before).Error; err != nil {
 		t.Fatalf("counting users: %v", err)
 	}
 
 	assertProfileRedirect(t, oauthCallbackRequest(oauthRouter, "test-code", state, cookie.Value))
 
 	var account models.OAuthAccount
-	if err := database.DB().Where("provider = ? AND provider_user_id = ?", "github", providerUserID).
+	if err := testDB(t).Where("provider = ? AND provider_user_id = ?", "github", providerUserID).
 		First(&account).Error; err != nil {
 		t.Fatalf("loading oauth account: %v", err)
 	}
@@ -457,7 +456,7 @@ func TestOAuthCallbackLinksExistingUser(t *testing.T) {
 	}
 
 	var after int64
-	if err := database.DB().Model(&models.User{}).Count(&after).Error; err != nil {
+	if err := testDB(t).Model(&models.User{}).Count(&after).Error; err != nil {
 		t.Fatalf("counting users: %v", err)
 	}
 	if after != before {
@@ -465,7 +464,7 @@ func TestOAuthCallbackLinksExistingUser(t *testing.T) {
 	}
 
 	var created int64
-	if err := database.DB().Model(&models.User{}).Where("username = ?", profileUsername).Count(&created).Error; err != nil {
+	if err := testDB(t).Model(&models.User{}).Where("username = ?", profileUsername).Count(&created).Error; err != nil {
 		t.Fatalf("counting provider-named users: %v", err)
 	}
 	if created != 0 {
@@ -499,7 +498,7 @@ func TestOAuthCallbackIsIdempotentForSameUser(t *testing.T) {
 	assertProfileRedirect(t, oauthCallbackRequest(router, "test-code", state, cookie.Value))
 
 	var count int64
-	if err := database.DB().Model(&models.OAuthAccount{}).
+	if err := testDB(t).Model(&models.OAuthAccount{}).
 		Where("provider = ? AND provider_user_id = ?", "github", providerUserID).
 		Count(&count).Error; err != nil {
 		t.Fatalf("counting oauth accounts: %v", err)
@@ -526,7 +525,7 @@ func TestOAuthCallbackUpdatesTokenOnRelink(t *testing.T) {
 	assertProfileRedirect(t, oauthCallbackRequest(router, "test-code", state, cookie.Value))
 
 	var account models.OAuthAccount
-	if err := database.DB().Where("provider = ? AND provider_user_id = ?", "github", providerUserID).
+	if err := testDB(t).Where("provider = ? AND provider_user_id = ?", "github", providerUserID).
 		First(&account).Error; err != nil {
 		t.Fatalf("loading oauth account: %v", err)
 	}
@@ -537,7 +536,7 @@ func TestOAuthCallbackUpdatesTokenOnRelink(t *testing.T) {
 	_, state, cookie = oauthLink(t, router, token)
 	assertProfileRedirect(t, oauthCallbackRequest(router, "test-code", state, cookie.Value))
 
-	if err := database.DB().Where("provider = ? AND provider_user_id = ?", "github", providerUserID).
+	if err := testDB(t).Where("provider = ? AND provider_user_id = ?", "github", providerUserID).
 		First(&account).Error; err != nil {
 		t.Fatalf("reloading oauth account: %v", err)
 	}
@@ -546,7 +545,7 @@ func TestOAuthCallbackUpdatesTokenOnRelink(t *testing.T) {
 	}
 
 	var count int64
-	if err := database.DB().Model(&models.OAuthAccount{}).
+	if err := testDB(t).Model(&models.OAuthAccount{}).
 		Where("provider = ? AND provider_user_id = ?", "github", providerUserID).
 		Count(&count).Error; err != nil {
 		t.Fatalf("counting oauth accounts: %v", err)
@@ -598,7 +597,7 @@ func TestOAuthCallbackRejectsIdentityLinkedToAnotherUser(t *testing.T) {
 	}
 
 	var account models.OAuthAccount
-	if err := database.DB().Where("provider = ? AND provider_user_id = ?", "github", providerUserID).
+	if err := testDB(t).Where("provider = ? AND provider_user_id = ?", "github", providerUserID).
 		First(&account).Error; err != nil {
 		t.Fatalf("loading oauth account: %v", err)
 	}
@@ -628,7 +627,7 @@ func TestOAuthCallbackRejectsSecondIdentityForSameProvider(t *testing.T) {
 	}
 
 	var count int64
-	if err := database.DB().Model(&models.OAuthAccount{}).
+	if err := testDB(t).Model(&models.OAuthAccount{}).
 		Where("user_id = ? AND provider = ?", userID, "github").
 		Count(&count).Error; err != nil {
 		t.Fatalf("counting oauth accounts: %v", err)
@@ -723,7 +722,7 @@ func TestOAuthLinkRejectsUnconfiguredProvider(t *testing.T) {
 		t.Fatalf("register provider: %v", err)
 	}
 
-	handler := routes.NewOAuthHandler(registry)
+	handler := routes.NewOAuthHandler(registry, testDB(t), testConfig())
 	handler.PublicBaseURL = "http://localhost:8080"
 	handler.FrontendURL = "http://frontend.example"
 	router := newOAuthTestRouter(handler)

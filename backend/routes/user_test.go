@@ -10,7 +10,6 @@ import (
 
 	"github.com/golang-jwt/jwt/v5"
 
-	"github.com/hugoschool/area/backend/database"
 	"github.com/hugoschool/area/backend/models"
 )
 
@@ -86,10 +85,10 @@ func TestMeDeletedUser(t *testing.T) {
 	token := register(t, r, name)
 
 	var user models.User
-	if err := database.DB().Where("username = ?", name).First(&user).Error; err != nil {
+	if err := testDB(t).Where("username = ?", name).First(&user).Error; err != nil {
 		t.Fatalf("loading user: %v", err)
 	}
-	if err := database.DB().Delete(&user).Error; err != nil {
+	if err := testDB(t).Delete(&user).Error; err != nil {
 		t.Fatalf("deleting user: %v", err)
 	}
 
@@ -125,7 +124,7 @@ func TestUserProvidersListsOnlyCurrentUserLinks(t *testing.T) {
 		},
 		{UserID: otherUserID, Provider: "github", ProviderUserID: otherProviderID},
 	}
-	if err := database.DB().Create(&accounts).Error; err != nil {
+	if err := testDB(t).Create(&accounts).Error; err != nil {
 		t.Fatalf("creating oauth accounts: %v", err)
 	}
 
@@ -202,7 +201,7 @@ func TestUserProviderUnlinkRemovesOnlyCurrentUserLink(t *testing.T) {
 		{UserID: userID, Provider: "discord", ProviderUserID: testUsername(t)},
 		{UserID: otherUserID, Provider: "github", ProviderUserID: testUsername(t)},
 	}
-	if err := database.DB().Create(&accounts).Error; err != nil {
+	if err := testDB(t).Create(&accounts).Error; err != nil {
 		t.Fatalf("creating oauth accounts: %v", err)
 	}
 
@@ -212,7 +211,7 @@ func TestUserProviderUnlinkRemovesOnlyCurrentUserLink(t *testing.T) {
 	}
 
 	var remaining []models.OAuthAccount
-	if err := database.DB().Where("user_id = ?", userID).Order("provider").Find(&remaining).Error; err != nil {
+	if err := testDB(t).Where("user_id = ?", userID).Order("provider").Find(&remaining).Error; err != nil {
 		t.Fatalf("loading oauth accounts: %v", err)
 	}
 	if len(remaining) != 1 || remaining[0].Provider != "discord" {
@@ -220,7 +219,7 @@ func TestUserProviderUnlinkRemovesOnlyCurrentUserLink(t *testing.T) {
 	}
 
 	var otherUserLinks int64
-	if err := database.DB().Model(&models.OAuthAccount{}).
+	if err := testDB(t).Model(&models.OAuthAccount{}).
 		Where("user_id = ? AND provider = ?", otherUserID, "github").
 		Count(&otherUserLinks).Error; err != nil {
 		t.Fatalf("counting other user's accounts: %v", err)

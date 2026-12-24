@@ -112,7 +112,7 @@ func NewService(db *gorm.DB, catalog *Catalog, opts Options) *Service {
 		purgeKey:  purgeLeaderLockKey,
 	}
 	service.runner = newRunner(store, catalog, engine, opts, service.lockWorkflow, service.checkGraphAvailability)
-	service.triggers = newTriggerManager(store, catalog, opts, service.triggerGraph, service.checkGraphAvailability)
+	service.triggers = newTriggerManager(db, store, catalog, opts, service.triggerGraph, service.checkGraphAvailability)
 	return service
 }
 
@@ -640,7 +640,7 @@ func (s *Service) checkGraphAccounts(ctx context.Context, userID int64, graph *G
 // checkGraphAvailability refuses to trigger a workflow owned by a disabled
 // user or containing any node that depends on a disabled service.
 func (s *Service) checkGraphAvailability(ctx context.Context, graph *Graph) error {
-	disabled, err := admin.IsUserDisabled(ctx, graph.Workflow.UserID)
+	disabled, err := admin.IsUserDisabled(ctx, s.db, graph.Workflow.UserID)
 	if err != nil {
 		return err
 	}
@@ -667,7 +667,7 @@ func (s *Service) checkInputServices(ctx context.Context, input WorkflowInput) e
 }
 
 func (s *Service) checkServicesAvailability(ctx context.Context, services []string) error {
-	disabledServices, err := admin.DisabledServicesIn(ctx, services)
+	disabledServices, err := admin.DisabledServicesIn(ctx, s.db, services)
 	if err != nil {
 		return err
 	}

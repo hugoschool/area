@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/gin-gonic/gin"
+	"gorm.io/gorm"
 
 	"github.com/hugoschool/area/backend/database"
 )
@@ -25,14 +26,16 @@ type healthResponse struct {
 // @Success 200 {object} healthResponse
 // @Failure 503 {object} healthResponse
 // @Router /health [get]
-func HealthHandler(c *gin.Context) {
-	ctx, cancel := context.WithTimeout(c.Request.Context(), healthCheckTimeout)
-	defer cancel()
+func HealthHandler(db *gorm.DB) gin.HandlerFunc {
+	return func(c *gin.Context) {
+		ctx, cancel := context.WithTimeout(c.Request.Context(), healthCheckTimeout)
+		defer cancel()
 
-	if err := database.Ping(ctx); err != nil {
-		c.JSON(http.StatusServiceUnavailable, healthResponse{Status: "error", Database: "error"})
-		return
+		if err := database.Ping(ctx, db); err != nil {
+			c.JSON(http.StatusServiceUnavailable, healthResponse{Status: "error", Database: "error"})
+			return
+		}
+
+		c.JSON(http.StatusOK, healthResponse{Status: "ok", Database: "ok"})
 	}
-
-	c.JSON(http.StatusOK, healthResponse{Status: "ok", Database: "ok"})
 }
