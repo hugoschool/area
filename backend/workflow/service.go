@@ -79,6 +79,9 @@ type Service struct {
 	// the database pool that their own queries need.
 	lockSlots chan struct{}
 
+	timerKey string
+	purgeKey string
+
 	feedFetcher FeedFetcher
 }
 
@@ -157,6 +160,8 @@ func NewService(db *gorm.DB, catalog *Catalog, opts Options) *Service {
 		stop:        make(chan struct{}),
 		active:      map[int64]bool{},
 		lockSlots:   newAdvisoryLockSlots(db),
+		timerKey:    timerLeaderLockKey,
+		purgeKey:    purgeLeaderLockKey,
 		feedFetcher: opts.FeedFetcher,
 	}
 }
@@ -266,7 +271,7 @@ func (s *Service) worker(ctx context.Context) {
 }
 
 func (s *Service) scheduler(ctx context.Context) {
-	s.leaderLoop(ctx, timerLeaderLockKey, s.opts.SchedulerInterval, func(ctx context.Context, now time.Time) {
+	s.leaderLoop(ctx, s.timerKey, s.opts.SchedulerInterval, func(ctx context.Context, now time.Time) {
 		if err := s.TickTimers(ctx, now); err != nil {
 			log.Printf("workflow: ticking timers: %v", err)
 		}
@@ -277,7 +282,7 @@ func (s *Service) scheduler(ctx context.Context) {
 }
 
 func (s *Service) purgeLoop(ctx context.Context) {
-	s.leaderLoop(ctx, purgeLeaderLockKey, s.opts.PurgeInterval, func(ctx context.Context, now time.Time) {
+	s.leaderLoop(ctx, s.purgeKey, s.opts.PurgeInterval, func(ctx context.Context, now time.Time) {
 		_ = s.store.PurgeEvents(ctx, now.Add(-eventRetention))
 		_ = s.store.PurgeRuns(ctx, now.Add(-runRetention))
 	})

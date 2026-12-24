@@ -109,29 +109,35 @@ func TestAdvisoryLockMutualExclusion(t *testing.T) {
 
 func TestLeaderElectionAcrossReplicas(t *testing.T) {
 	db := workflowTestDB(t)
+	prefix := fmt.Sprintf("test:leader:%d:%d", os.Getpid(), time.Now().UnixNano())
+	timerKey := prefix + ":timers"
+	purgeKey := prefix + ":purge"
 	newReplica := func(id string) *Service {
-		return NewService(db, NewCatalog(), Options{
+		service := NewService(db, NewCatalog(), Options{
 			Workers:           1,
 			WorkerID:          id,
 			SchedulerInterval: time.Hour,
 			PurgeInterval:     time.Hour,
 		})
+		service.timerKey = timerKey
+		service.purgeKey = purgeKey
+		return service
 	}
 
 	serviceA := newReplica("replica-a")
 	serviceA.Start(context.Background())
 	defer serviceA.Stop()
-	waitForAdvisoryLockState(t, db, timerLeaderLockKey, true)
+	waitForAdvisoryLockState(t, db, timerKey, true)
 
 	serviceB := newReplica("replica-b")
 	serviceB.Start(context.Background())
 	defer serviceB.Stop()
 	time.Sleep(150 * time.Millisecond)
-	waitForAdvisoryLockState(t, db, timerLeaderLockKey, true)
+	waitForAdvisoryLockState(t, db, timerKey, true)
 
 	serviceA.Stop()
-	waitForAdvisoryLockState(t, db, timerLeaderLockKey, true)
+	waitForAdvisoryLockState(t, db, timerKey, true)
 
 	serviceB.Stop()
-	waitForAdvisoryLockState(t, db, timerLeaderLockKey, false)
+	waitForAdvisoryLockState(t, db, timerKey, false)
 }
