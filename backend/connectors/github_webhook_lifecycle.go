@@ -187,7 +187,7 @@ func (l githubProviderWebhookLifecycle) SyncWebhook(ctx context.Context, request
 	if err != nil {
 		return nil, workflow.ValidationErrorf("%v", err)
 	}
-	provisioner := githubWebhookProvisioner{runtime: l.runtime}
+	provisioner := githubWebhookProvisioner(l)
 	hookRequest := githubWebhookRequest{
 		AccountToken: request.AccountToken,
 		Repo:         full,
@@ -247,7 +247,7 @@ func (l githubProviderWebhookLifecycle) DeleteWebhook(ctx context.Context, reque
 	if err != nil {
 		return err
 	}
-	return githubWebhookProvisioner{runtime: l.runtime}.DeleteWebhook(ctx, githubWebhookRequest{
+	return githubWebhookProvisioner(l).DeleteWebhook(ctx, githubWebhookRequest{
 		AccountToken: request.AccountToken,
 		Repo:         metadata.Repo,
 		HookID:       metadata.HookID,

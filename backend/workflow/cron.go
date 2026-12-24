@@ -2,66 +2,50 @@ package workflow
 
 import (
 	"fmt"
-	"sort"
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/robfig/cron/v3"
 )
 
-const cronSearchYears = 400
+const (
+	cronSearchYears = 400
+	cronStarBit     = uint64(1) << 63
+)
 
-var cronMacros = map[string]string{
-	"@yearly":   "0 0 1 1 *",
-	"@annually": "0 0 1 1 *",
-	"@monthly":  "0 0 1 * *",
-	"@weekly":   "0 0 * * 0",
-	"@daily":    "0 0 * * *",
-	"@midnight": "0 0 * * *",
-	"@hourly":   "0 * * * *",
+var cronParser = cron.NewParser(
+	cron.Minute | cron.Hour | cron.Dom | cron.Month | cron.Dow | cron.Descriptor,
+)
+
+var cronMonthAliases = map[string]string{
+	"jan": "1", "january": "1",
+	"feb": "2", "february": "2",
+	"mar": "3", "march": "3",
+	"apr": "4", "april": "4",
+	"may": "5",
+	"jun": "6", "june": "6",
+	"jul": "7", "july": "7",
+	"aug": "8", "august": "8",
+	"sep": "9", "september": "9",
+	"oct": "10", "october": "10",
+	"nov": "11", "november": "11",
+	"dec": "12", "december": "12",
 }
 
-var cronMonthNames = map[string]int{
-	"JAN": 1, "JANUARY": 1,
-	"FEB": 2, "FEBRUARY": 2,
-	"MAR": 3, "MARCH": 3,
-	"APR": 4, "APRIL": 4,
-	"MAY": 5,
-	"JUN": 6, "JUNE": 6,
-	"JUL": 7, "JULY": 7,
-	"AUG": 8, "AUGUST": 8,
-	"SEP": 9, "SEPTEMBER": 9,
-	"OCT": 10, "OCTOBER": 10,
-	"NOV": 11, "NOVEMBER": 11,
-	"DEC": 12, "DECEMBER": 12,
-}
-
-var cronWeekdayNames = map[string]int{
-	"SUN": 0, "SUNDAY": 0,
-	"MON": 1, "MONDAY": 1,
-	"TUE": 2, "TUESDAY": 2,
-	"WED": 3, "WEDNESDAY": 3,
-	"THU": 4, "THURSDAY": 4,
-	"FRI": 5, "FRIDAY": 5,
-	"SAT": 6, "SATURDAY": 6,
+var cronWeekdayAliases = map[string]string{
+	"sun": "0", "sunday": "0",
+	"mon": "1", "monday": "1",
+	"tue": "2", "tuesday": "2",
+	"wed": "3", "wednesday": "3",
+	"thu": "4", "thursday": "4",
+	"fri": "5", "friday": "5",
+	"sat": "6", "saturday": "6",
 }
 
 type CronSchedule struct {
 	expression string
-	minutes    []int
-	hours      []int
-	days       [32]bool
-	months     [13]bool
-	weekdays   [7]bool
-	domStar    bool
-	dowStar    bool
-}
-
-type cronFieldSpec struct {
-	name      string
-	min       int
-	max       int
-	aliases   map[string]int
-	normalize func(int) int
+	schedule   cron.Schedule
 }
 
 // ParseCron parses a standard five-field cron expression evaluated in UTC.
@@ -70,205 +54,217 @@ func ParseCron(expression string) (*CronSchedule, error) {
 	if raw == "" {
 		return nil, fmt.Errorf("cron expression is empty")
 	}
-	expanded := raw
-	if strings.HasPrefix(raw, "@") {
-		macro, ok := cronMacros[strings.ToLower(raw)]
-		if !ok {
-			return nil, fmt.Errorf("unknown cron macro %q", raw)
+	spec, err := normalizeCronExpression(raw)
+	if err != nil {
+		return nil, err
+	}
+
+	parsed, err := cronParser.Parse("CRON_TZ=UTC " + spec)
+	if err != nil {
+		return nil, fmt.Errorf("invalid cron expression %q: %w", raw, err)
+	}
+	if specSchedule, ok := parsed.(*cron.SpecSchedule); ok {
+		fields := strings.Fields(spec)
+		if len(fields) == 5 {
+			// robfig marks any wildcard item as a star; the previous parser
+			// only treated fields beginning with "*" as wildcards. Keep that
+			// behavior, including for wildcard steps and non-leading items.
+			if strings.HasPrefix(fields[2], "*") {
+				specSchedule.Dom |= cronStarBit
+			} else {
+				specSchedule.Dom &^= cronStarBit
+			}
+			if strings.HasPrefix(fields[4], "*") {
+				specSchedule.Dow |= cronStarBit
+			} else {
+				specSchedule.Dow &^= cronStarBit
+			}
 		}
-		expanded = macro
 	}
-
-	fields := strings.Fields(expanded)
-	if len(fields) != 5 {
-		return nil, fmt.Errorf("cron expression must have 5 fields, got %d", len(fields))
-	}
-
-	minutes, _, err := parseCronField(fields[0], cronFieldSpec{name: "minute", min: 0, max: 59})
-	if err != nil {
-		return nil, err
-	}
-	hours, _, err := parseCronField(fields[1], cronFieldSpec{name: "hour", min: 0, max: 23})
-	if err != nil {
-		return nil, err
-	}
-	days, domStar, err := parseCronField(fields[2], cronFieldSpec{name: "day of month", min: 1, max: 31})
-	if err != nil {
-		return nil, err
-	}
-	months, _, err := parseCronField(fields[3], cronFieldSpec{name: "month", min: 1, max: 12, aliases: cronMonthNames})
-	if err != nil {
-		return nil, err
-	}
-	weekdays, dowStar, err := parseCronField(fields[4], cronFieldSpec{
-		name:      "day of week",
-		min:       0,
-		max:       7,
-		aliases:   cronWeekdayNames,
-		normalize: normalizeWeekday,
-	})
-	if err != nil {
-		return nil, err
-	}
-
-	schedule := &CronSchedule{
-		expression: raw,
-		minutes:    minutes,
-		hours:      hours,
-		domStar:    domStar,
-		dowStar:    dowStar,
-	}
-	for _, day := range days {
-		schedule.days[day] = true
-	}
-	for _, month := range months {
-		schedule.months[month] = true
-	}
-	for _, weekday := range weekdays {
-		schedule.weekdays[weekday] = true
-	}
-
+	schedule := &CronSchedule{expression: raw, schedule: parsed}
+	// robfig's parser accepts schedules that can never match a date (such as
+	// February 31), so validate over the same 400-year horizon as Next.
 	if _, ok := schedule.Next(time.Date(2000, time.January, 1, 0, 0, 0, 0, time.UTC)); !ok {
 		return nil, fmt.Errorf("cron expression %q never matches a date", raw)
 	}
 	return schedule, nil
 }
 
-func normalizeWeekday(value int) int {
-	if value == 7 {
-		return 0
+func normalizeCronExpression(raw string) (string, error) {
+	if strings.HasPrefix(raw, "@") {
+		if strings.HasPrefix(strings.ToLower(raw), "@every") {
+			return "", fmt.Errorf("unknown cron macro %q", raw)
+		}
+		// robfig descriptors are lower-case; preserve the historical
+		// case-insensitive macro handling.
+		return strings.ToLower(raw), nil
 	}
-	return value
+
+	fields := strings.Fields(raw)
+	if len(fields) != 5 {
+		return "", fmt.Errorf("cron expression must have 5 fields, got %d", len(fields))
+	}
+	for _, field := range fields {
+		if err := validateCronField(field); err != nil {
+			return "", err
+		}
+	}
+	fields[3] = normalizeCronField(fields[3], cronMonthAliases, false)
+	fields[4] = normalizeCronField(fields[4], cronWeekdayAliases, true)
+	return strings.Join(fields, " "), nil
 }
 
-func parseCronField(raw string, spec cronFieldSpec) ([]int, bool, error) {
-	values, err := parseCronFieldValues(raw, spec)
-	if err != nil {
-		return nil, false, fmt.Errorf("invalid %s field %q: %w", spec.name, raw, err)
+func validateCronField(field string) error {
+	if strings.ContainsAny(field, "?+") {
+		return fmt.Errorf("invalid cron field %q", field)
 	}
-	return values, strings.HasPrefix(raw, "*"), nil
-}
-
-func parseCronFieldValues(raw string, spec cronFieldSpec) ([]int, error) {
-	seen := make(map[int]bool, spec.max-spec.min+1)
-	for _, part := range strings.Split(raw, ",") {
+	for _, part := range strings.Split(field, ",") {
 		if part == "" {
-			return nil, fmt.Errorf("empty list item")
+			return fmt.Errorf("invalid cron field %q: empty list item", field)
 		}
-		values, err := parseCronPart(part, spec)
-		if err != nil {
-			return nil, err
+		base := part
+		if slash := strings.IndexByte(part, '/'); slash >= 0 {
+			base = part[:slash]
 		}
-		for _, value := range values {
-			if spec.normalize != nil {
-				value = spec.normalize(value)
+		if strings.Contains(base, "-") {
+			for _, endpoint := range strings.Split(base, "-") {
+				if strings.Contains(endpoint, "*") {
+					return fmt.Errorf("invalid cron field %q: wildcard in range", field)
+				}
 			}
-			seen[value] = true
 		}
 	}
-
-	out := make([]int, 0, len(seen))
-	for value := range seen {
-		out = append(out, value)
-	}
-	sort.Ints(out)
-	return out, nil
+	return nil
 }
 
-func parseCronPart(part string, spec cronFieldSpec) ([]int, error) {
-	base := part
-	step := 1
+// normalizeCronField rewrites aliases in base values and ranges, never in step
+// expressions, and expands weekday forms that rely on Sunday-as-7 or the old
+// N/step range extension to explicit values compatible with robfig's 0-6
+// weekday bounds.
+func normalizeCronField(field string, aliases map[string]string, weekday bool) string {
+	items := strings.Split(field, ",")
+	for index, item := range items {
+		items[index] = normalizeCronItem(item, aliases, weekday)
+	}
+	return strings.Join(items, ",")
+}
+
+func normalizeCronItem(item string, aliases map[string]string, weekday bool) string {
+	base := item
+	step := ""
 	hasStep := false
-	if strings.Contains(part, "/") {
-		pieces := strings.Split(part, "/")
-		if len(pieces) != 2 || pieces[0] == "" || pieces[1] == "" {
-			return nil, fmt.Errorf("invalid step syntax %q", part)
+	if strings.Contains(item, "/") {
+		if strings.Count(item, "/") != 1 {
+			return item
 		}
-		base = pieces[0]
-		if !isCronDigits(pieces[1]) {
-			return nil, fmt.Errorf("invalid step %q", pieces[1])
-		}
-		parsed, err := strconv.Atoi(pieces[1])
-		if err != nil || parsed <= 0 {
-			return nil, fmt.Errorf("step must be a positive integer")
-		}
-		step = parsed
+		slash := strings.IndexByte(item, '/')
+		base = item[:slash]
+		step = item[slash+1:]
 		hasStep = true
 	}
-	if base == "" {
-		return nil, fmt.Errorf("missing value")
+	parts := strings.Split(base, "-")
+	if len(parts) > 2 {
+		return item
 	}
-
-	var start, end int
-	switch {
-	case base == "*":
-		start, end = spec.min, spec.max
-	case strings.Contains(base, "-"):
-		pieces := strings.Split(base, "-")
-		if len(pieces) != 2 || pieces[0] == "" || pieces[1] == "" {
-			return nil, fmt.Errorf("invalid range %q", base)
-		}
-		var err error
-		start, err = parseCronValue(pieces[0], spec)
-		if err != nil {
-			return nil, err
-		}
-		end, err = parseCronValue(pieces[1], spec)
-		if err != nil {
-			return nil, err
-		}
-		if start > end {
-			return nil, fmt.Errorf("range %q starts after it ends", base)
-		}
-	default:
-		value, err := parseCronValue(base, spec)
-		if err != nil {
-			return nil, err
-		}
-		start = value
-		end = value
-		if hasStep {
-			end = spec.max
+	for index, part := range parts {
+		if value, ok := aliases[strings.ToLower(part)]; ok {
+			parts[index] = value
 		}
 	}
 
-	values := make([]int, 0)
-	for value := start; value <= end; {
-		values = append(values, value)
-		if step > end-value {
-			break
+	if weekday {
+		if expanded, ok := expandCronWeekday(parts, step, hasStep); ok {
+			return expanded
 		}
-		value += step
 	}
-	return values, nil
+	if hasStep {
+		return strings.Join(parts, "-") + "/" + step
+	}
+	return strings.Join(parts, "-")
 }
 
-func parseCronValue(token string, spec cronFieldSpec) (int, error) {
-	if token == "" {
-		return 0, fmt.Errorf("empty value")
+func expandCronWeekday(parts []string, step string, hasStep bool) (string, bool) {
+	switch len(parts) {
+	case 1:
+		if parts[0] == "*" {
+			return "", false
+		}
+		value, ok := parseCronSmallInt(parts[0])
+		if !ok || value < 0 || value > 7 {
+			return "", false
+		}
+		if hasStep {
+			return expandCronWeekdayRange(value, step, true)
+		}
+		if value == 7 {
+			return "0", true
+		}
+	case 2:
+		start, okStart := parseCronSmallInt(parts[0])
+		end, okEnd := parseCronSmallInt(parts[1])
+		if !okStart || !okEnd || start < 0 || end > 7 || start > end {
+			return "", false
+		}
+		if end == 7 {
+			return expandCronWeekdayRange(start, step, hasStep)
+		}
 	}
-	if value, ok := spec.aliases[strings.ToUpper(token)]; ok {
-		return value, nil
+	return "", false
+}
+
+func expandCronWeekdayRange(start int, step string, hasStep bool) (string, bool) {
+	stepValue := 1
+	if hasStep {
+		parsed, ok := parseCronPositiveStep(step)
+		if !ok {
+			return "", false
+		}
+		stepValue = parsed
 	}
+	values := make([]string, 0, 8)
+	for value := start; value <= 7; {
+		normalized := value
+		if normalized == 7 {
+			normalized = 0
+		}
+		values = append(values, strconv.Itoa(normalized))
+		if stepValue > 7-value {
+			break
+		}
+		value += stepValue
+	}
+	return strings.Join(values, ","), true
+}
+
+func parseCronSmallInt(token string) (int, bool) {
 	if !isCronDigits(token) {
-		return 0, fmt.Errorf("invalid value %q", token)
+		return 0, false
 	}
 	value, err := strconv.Atoi(token)
 	if err != nil {
-		return 0, fmt.Errorf("invalid value %q", token)
+		return 0, false
 	}
-	if value < spec.min || value > spec.max {
-		return 0, fmt.Errorf("value %d is outside %d-%d", value, spec.min, spec.max)
-	}
-	return value, nil
+	return value, true
 }
 
-func isCronDigits(value string) bool {
-	if value == "" {
+func parseCronPositiveStep(token string) (int, bool) {
+	value, ok := parseCronSmallInt(token)
+	if !ok || value <= 0 {
+		return 0, false
+	}
+	return value, true
+}
+
+func isCronDigit(value byte) bool {
+	return value >= '0' && value <= '9'
+}
+
+func isCronDigits(token string) bool {
+	if token == "" {
 		return false
 	}
-	for _, char := range value {
-		if char < '0' || char > '9' {
+	for index := 0; index < len(token); index++ {
+		if !isCronDigit(token[index]) {
 			return false
 		}
 	}
@@ -281,46 +277,29 @@ func (s *CronSchedule) String() string {
 
 // Next returns the first matching minute strictly after after.
 func (s *CronSchedule) Next(after time.Time) (time.Time, bool) {
-	candidate := after.UTC().Truncate(time.Minute).Add(time.Minute)
+	if s == nil || s.schedule == nil {
+		return time.Time{}, false
+	}
+	after = after.UTC()
+	candidate := after.Truncate(time.Minute).Add(time.Minute)
 	limitYear := candidate.Year() + cronSearchYears
-	date := time.Date(candidate.Year(), candidate.Month(), candidate.Day(), 0, 0, 0, 0, time.UTC)
-
-	for date.Year() <= limitYear {
-		if !s.months[int(date.Month())] {
-			date = time.Date(date.Year(), date.Month()+1, 1, 0, 0, 0, 0, time.UTC)
+	cursor := after
+	for cursor.Year() <= limitYear {
+		next := s.schedule.Next(cursor)
+		if next.IsZero() {
+			// robfig searches five years per call; continue from the end of
+			// that window without changing the cumulative horizon.
+			nextCursor := cursor.AddDate(5, 0, 0)
+			if !nextCursor.After(cursor) {
+				return time.Time{}, false
+			}
+			cursor = nextCursor
 			continue
 		}
-		if !s.matchesDay(date) {
-			date = date.AddDate(0, 0, 1)
-			continue
+		if next.Year() > limitYear {
+			return time.Time{}, false
 		}
-
-		startHour, startMinute := 0, 0
-		if date.Year() == candidate.Year() && date.Month() == candidate.Month() && date.Day() == candidate.Day() {
-			startHour = candidate.Hour()
-			startMinute = candidate.Minute()
-		}
-		for _, hour := range s.hours {
-			if hour < startHour {
-				continue
-			}
-			for _, minute := range s.minutes {
-				if hour == startHour && minute < startMinute {
-					continue
-				}
-				return time.Date(date.Year(), date.Month(), date.Day(), hour, minute, 0, 0, time.UTC), true
-			}
-		}
-		date = date.AddDate(0, 0, 1)
+		return next.UTC(), true
 	}
 	return time.Time{}, false
-}
-
-func (s *CronSchedule) matchesDay(date time.Time) bool {
-	dom := s.days[date.Day()]
-	dow := s.weekdays[int(date.Weekday())]
-	if s.domStar || s.dowStar {
-		return dom && dow
-	}
-	return dom || dow
 }

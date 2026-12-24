@@ -223,6 +223,142 @@ func TestParseFeedFallbackIDsAndErrors(t *testing.T) {
 	}
 }
 
+func TestParseFeedRSSCompatibility(t *testing.T) {
+	const body = `<?xml version="1.0"?>
+<rss version="2.0" xmlns:atom="http://www.w3.org/2005/Atom" xmlns:dc="http://purl.org/dc/elements/1.1/" xmlns:content="http://purl.org/rss/1.0/modules/content/">
+  <channel>
+    <title>Compatibility</title>
+    <item>
+      <title>Angle author</title>
+      <author>Alice &lt;alice@example.com&gt;</author>
+    </item>
+    <item>
+      <title>Paren author</title>
+      <author>Alice (alice@example.com)</author>
+    </item>
+    <item>
+      <title>Author precedence</title>
+      <author>Alice</author>
+      <dc:creator>Bob</dc:creator>
+    </item>
+    <item>
+      <title>Creator fallback</title>
+      <dc:creator>Bob</dc:creator>
+    </item>
+    <item>
+      <title>Extension-only values</title>
+      <atom:link rel="alternate" href="https://example.com/from-atom"/>
+      <dc:description>DC summary</dc:description>
+      <dc:date>2024-01-02T03:04:05Z</dc:date>
+      <content:encoded><![CDATA[<p>Full content</p>]]></content:encoded>
+    </item>
+  </channel>
+</rss>`
+
+	feed, err := parseFeed([]byte(body))
+	if err != nil {
+		t.Fatalf("parse rss compatibility feed: %v", err)
+	}
+	if feed.Title != "Compatibility" || len(feed.Items) != 5 {
+		t.Fatalf("unexpected feed: %+v", feed)
+	}
+	if got := feed.Items[0].Author; got != "Alice <alice@example.com>" {
+		t.Errorf("angle author = %q, want raw RSS author text", got)
+	}
+	if got := feed.Items[1].Author; got != "Alice (alice@example.com)" {
+		t.Errorf("paren author = %q, want raw RSS author text", got)
+	}
+	if got := feed.Items[2].Author; got != "Alice" {
+		t.Errorf("author precedence = %q, want Alice", got)
+	}
+	if got := feed.Items[3].Author; got != "Bob" {
+		t.Errorf("creator fallback = %q, want Bob", got)
+	}
+
+	item := feed.Items[4]
+	if item.Link != "" {
+		t.Errorf("atom:link should not populate RSS link, got %q", item.Link)
+	}
+	if item.Description != "DC summary" {
+		t.Errorf("description = %q, want DC summary", item.Description)
+	}
+	if item.Content != "<p>Full content</p>" {
+		t.Errorf("content = %q, want Full content", item.Content)
+	}
+	if item.PublishedAt != "" {
+		t.Errorf("dc:date should not populate published_at, got %q", item.PublishedAt)
+	}
+	wantID := fallbackItemID("Extension-only values", "", "", "DC summary")
+	if item.ID != wantID {
+		t.Errorf("fallback id = %q, want %q", item.ID, wantID)
+	}
+}
+
+func TestParseFeedRSSExtensionAndTimestampCompatibility(t *testing.T) {
+	const body = `<?xml version="1.0"?>
+<rss version="2.0" xmlns:dc="http://purl.org/dc/elements/1.1/" xmlns:itunes="http://www.itunes.com/dtds/podcast-1.0.dtd" xmlns:media="http://search.yahoo.com/mrss/">
+  <channel>
+    <title>Extensions</title>
+    <item>
+      <title>iTunes author</title>
+      <itunes:author>iTunes Author</itunes:author>
+    </item>
+    <item>
+      <title>Media author</title>
+      <media:author>Media Author</media:author>
+    </item>
+    <item>
+      <media:title>Media Title</media:title>
+      <media:description>Media Description</media:description>
+    </item>
+    <item>
+      <title>Multiple creators</title>
+      <dc:creator>First</dc:creator>
+      <dc:creator>Second</dc:creator>
+    </item>
+    <item>
+      <title>Date only</title>
+      <pubDate>2024-01-01</pubDate>
+    </item>
+  </channel>
+</rss>`
+
+	feed, err := parseFeed([]byte(body))
+	if err != nil {
+		t.Fatalf("parse rss extension compatibility feed: %v", err)
+	}
+	if feed.Title != "Extensions" || len(feed.Items) != 5 {
+		t.Fatalf("unexpected feed: %+v", feed)
+	}
+	if got := feed.Items[0].Author; got != "iTunes Author" {
+		t.Errorf("itunes author = %q, want iTunes Author", got)
+	}
+	if got := feed.Items[1].Author; got != "Media Author" {
+		t.Errorf("media author = %q, want Media Author", got)
+	}
+	if got := feed.Items[2].Title; got != "Media Title" {
+		t.Errorf("media title = %q, want Media Title", got)
+	}
+	if got := feed.Items[2].Description; got != "Media Description" {
+		t.Errorf("media description = %q, want Media Description", got)
+	}
+	if got := feed.Items[3].Author; got != "Second" {
+		t.Errorf("multiple creators author = %q, want Second", got)
+	}
+	if got := feed.Items[4].PublishedAt; got != "2024-01-01" {
+		t.Errorf("date-only published_at = %q, want raw 2024-01-01", got)
+	}
+
+	const atom = `<feed xmlns="http://www.w3.org/2005/Atom"><title>Atom date</title><entry><id>1</id><title>Date only</title><updated>2024-01-01</updated></entry></feed>`
+	atomFeed, err := parseFeed([]byte(atom))
+	if err != nil {
+		t.Fatalf("parse atom date feed: %v", err)
+	}
+	if len(atomFeed.Items) != 1 || atomFeed.Items[0].PublishedAt != "2024-01-01" {
+		t.Errorf("atom date-only published_at = %+v, want raw 2024-01-01", atomFeed.Items)
+	}
+}
+
 func TestFetchFeedErrors(t *testing.T) {
 	t.Run("invalid URL", func(t *testing.T) {
 		runtime := testConnectorsRuntime(t)
