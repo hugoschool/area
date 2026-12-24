@@ -27,11 +27,19 @@ var (
 // LinkAccount links a provider identity to an existing local user and stores
 // the exchanged OAuth token when one is provided. It never creates a user.
 func LinkAccount(ctx context.Context, userID int64, providerID string, profile Profile, token *oauth2.Token) error {
+	db := database.DB().WithContext(ctx)
+	return db.Transaction(func(tx *gorm.DB) error {
+		return LinkAccountInTx(tx, userID, providerID, profile, token)
+	})
+}
+
+// LinkAccountInTx links a provider identity using db. When db is already a
+// transaction, uniqueness conflicts are resolved in a savepoint so the
+// caller's transaction stays usable.
+func LinkAccountInTx(db *gorm.DB, userID int64, providerID string, profile Profile, token *oauth2.Token) error {
 	if profile.ID == "" {
 		return ErrInvalidProfile
 	}
-
-	db := database.DB().WithContext(ctx)
 
 	account, err := findAccount(db, providerID, profile.ID)
 	switch {
@@ -39,7 +47,7 @@ func LinkAccount(ctx context.Context, userID int64, providerID string, profile P
 		if account.UserID != userID {
 			return ErrAccountLinked
 		}
-		return SaveToken(ctx, account.ID, token)
+		return saveToken(db, account.ID, token)
 	case !errors.Is(err, gorm.ErrRecordNotFound):
 		return fmt.Errorf("oauth: looking up linked account: %w", err)
 	}
@@ -50,7 +58,7 @@ func LinkAccount(ctx context.Context, userID int64, providerID string, profile P
 	switch {
 	case err == nil:
 		if existing.ProviderUserID == profile.ID {
-			return SaveToken(ctx, existing.ID, token)
+			return saveToken(db, existing.ID, token)
 		}
 		return ErrProviderAlreadyLinked
 	case !errors.Is(err, gorm.ErrRecordNotFound):
@@ -63,9 +71,14 @@ func LinkAccount(ctx context.Context, userID int64, providerID string, profile P
 		ProviderUserID: profile.ID,
 	}
 	applyToken(&newAccount, token)
-	err = db.Create(&newAccount).Error
+	err = db.Transaction(func(tx *gorm.DB) error {
+		return tx.Create(&newAccount).Error
+	})
 	if err == nil {
 		return nil
+	}
+	if !errors.Is(err, gorm.ErrDuplicatedKey) {
+		return fmt.Errorf("oauth: linking account: %w", err)
 	}
 
 	// A concurrent callback may have linked the same identity first. The unique
@@ -76,14 +89,20 @@ func LinkAccount(ctx context.Context, userID int64, providerID string, profile P
 		if account.UserID != userID {
 			return ErrAccountLinked
 		}
-		return SaveToken(ctx, account.ID, token)
+		return saveToken(db, account.ID, token)
+	}
+	if !errors.Is(findErr, gorm.ErrRecordNotFound) {
+		return fmt.Errorf("oauth: looking up linked account after conflict: %w", findErr)
 	}
 	existing, providerErr := findAccountForProvider(db, userID, providerID)
 	if providerErr == nil {
 		if existing.ProviderUserID == profile.ID {
-			return SaveToken(ctx, existing.ID, token)
+			return saveToken(db, existing.ID, token)
 		}
 		return ErrProviderAlreadyLinked
+	}
+	if !errors.Is(providerErr, gorm.ErrRecordNotFound) {
+		return fmt.Errorf("oauth: looking up linked provider after conflict: %w", providerErr)
 	}
 
 	return fmt.Errorf("oauth: linking account: %w", err)
@@ -92,6 +111,10 @@ func LinkAccount(ctx context.Context, userID int64, providerID string, profile P
 // SaveToken stores the provider token of an account. An empty refresh token
 // keeps the stored one: Google only sends it on the first consent.
 func SaveToken(ctx context.Context, accountID int64, token *oauth2.Token) error {
+	return saveToken(database.DB().WithContext(ctx), accountID, token)
+}
+
+func saveToken(db *gorm.DB, accountID int64, token *oauth2.Token) error {
 	if token == nil {
 		return nil
 	}
@@ -107,8 +130,7 @@ func SaveToken(ctx context.Context, accountID int64, token *oauth2.Token) error 
 		updates["refresh_token"] = token.RefreshToken
 	}
 
-	err := database.DB().WithContext(ctx).
-		Model(&models.OAuthAccount{}).
+	err := db.Model(&models.OAuthAccount{}).
 		Where("id = ?", accountID).
 		Updates(updates).Error
 	if err != nil {

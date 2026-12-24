@@ -1,6 +1,13 @@
 import { HttpResponse, http } from "msw";
 import { server } from "~/test/server";
-import { AuthError, loginRequest, registerRequest } from "./auth";
+import {
+    AuthError,
+    authLoginUrl,
+    exchangeLoginCode,
+    getAuthProviders,
+    loginRequest,
+    registerRequest,
+} from "./auth";
 
 const loginUrl = "http://localhost:8080/login";
 const registerUrl = "http://localhost:8080/register";
@@ -60,5 +67,50 @@ describe("auth API", () => {
         );
         expect(registerError).toBeInstanceOf(AuthError);
         expect(registerError).toMatchObject({ status: 409 });
+    });
+
+    it("lists external auth providers", async () => {
+        server.use(
+            http.get("http://localhost:8080/auth/providers", () =>
+                HttpResponse.json({
+                    providers: [
+                        {
+                            id: "github",
+                            name: "GitHub",
+                            description: "GitHub",
+                            type: "oauth2",
+                        },
+                    ],
+                }),
+            ),
+        );
+
+        await expect(getAuthProviders()).resolves.toEqual([
+            {
+                id: "github",
+                name: "GitHub",
+                description: "GitHub",
+                type: "oauth2",
+            },
+        ]);
+        expect(authLoginUrl("github")).toBe(
+            "http://localhost:8080/auth/providers/github/login",
+        );
+    });
+
+    it("exchanges a one-time login code", async () => {
+        server.use(
+            http.post(
+                "http://localhost:8080/auth/exchange",
+                async ({ request }) => {
+                    expect(await request.json()).toEqual({ code: "one-time" });
+                    return HttpResponse.json({ token: "external-token" });
+                },
+            ),
+        );
+
+        await expect(exchangeLoginCode("one-time")).resolves.toEqual({
+            token: "external-token",
+        });
     });
 });

@@ -41,6 +41,10 @@ type OAuth2Config struct {
 	AuthURL      string
 	TokenURL     string
 	Scopes       []string
+	// LoginAuthParams are extra authorization query parameters sent when the
+	// provider is used for external login (for example offline access and a
+	// consent prompt). They do not affect workflow provider linking.
+	LoginAuthParams map[string]string
 }
 
 // Configured reports whether the provider has enough credentials to start an
@@ -151,6 +155,12 @@ func cloneProvider(p Provider) Provider {
 	if p.OAuth2 != nil {
 		oauth := *p.OAuth2
 		oauth.Scopes = append([]string(nil), p.OAuth2.Scopes...)
+		if p.OAuth2.LoginAuthParams != nil {
+			oauth.LoginAuthParams = make(map[string]string, len(p.OAuth2.LoginAuthParams))
+			for key, value := range p.OAuth2.LoginAuthParams {
+				oauth.LoginAuthParams[key] = value
+			}
+		}
 		p.OAuth2 = &oauth
 	}
 	return p

@@ -1,5 +1,14 @@
 {
     "description": "An action & reaction platform similar to IFTTT / Zapier / n8n.",
+    "auth": {
+        "or": "or continue with",
+        "continueWith": "Continue with {{provider}}",
+        "callback": {
+            "loading": "Signing you in…",
+            "error": "Could not complete sign-in, try again.",
+            "backToLogin": "Back to sign in"
+        }
+    },
     "home": {
         "login": "Login",
         "register": "Register",

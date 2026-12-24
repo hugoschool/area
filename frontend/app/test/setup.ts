@@ -1,11 +1,20 @@
 import "@testing-library/jest-dom/vitest";
 import { cleanup } from "@testing-library/react";
-import { afterAll, afterEach, beforeAll, vi } from "vitest";
+import { HttpResponse, http } from "msw";
+import { afterAll, afterEach, beforeAll, beforeEach, vi } from "vitest";
 import "./i18n";
 import { server } from "./server";
 
 beforeAll(() => {
     server.listen({ onUnhandledFrame: "error" });
+});
+
+beforeEach(() => {
+    server.use(
+        http.get("http://localhost:8080/auth/providers", () =>
+            HttpResponse.json({ providers: [] }),
+        ),
+    );
 });
 
 afterEach(() => {
