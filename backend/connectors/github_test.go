@@ -7,20 +7,31 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"strings"
 	"testing"
 
+	"github.com/hugoschool/area/backend/config"
 	"github.com/hugoschool/area/backend/models"
 	"github.com/hugoschool/area/backend/workflow"
 )
 
-func setupGitHubServer(t *testing.T, handler http.Handler) *httptest.Server {
+func testConnectorsRuntime(t *testing.T) *Runtime {
+	t.Helper()
+	cfg := config.Load(os.Getenv)
+	return NewRuntime(Dependencies{
+		GitHubAPIBaseURL:    cfg.Connectors.GitHubAPIBaseURL,
+		AllowPrivateTargets: cfg.Connectors.AllowPrivateTargets,
+	})
+}
+
+func setupGitHubServer(t *testing.T, handler http.Handler) *Runtime {
 	t.Helper()
 	t.Setenv("WEBHOOK_ALLOW_PRIVATE_TARGETS", "true")
 	server := httptest.NewServer(handler)
 	t.Cleanup(server.Close)
 	t.Setenv("GITHUB_API_BASE_URL", server.URL)
-	return server
+	return testConnectorsRuntime(t)
 }
 
 func githubAccount(token string) *workflow.AccountCredentials {
@@ -47,7 +58,7 @@ func hasPublish(publishes []workflow.Publish, key string) bool {
 
 func TestRegisterGitHubCapabilities(t *testing.T) {
 	catalog := workflow.NewCatalog()
-	if err := registerGitHub(catalog); err != nil {
+	if err := registerGitHub(catalog, NewRuntime(Dependencies{})); err != nil {
 		t.Fatalf("register github: %v", err)
 	}
 
@@ -113,7 +124,7 @@ func TestRegisterGitHubCapabilities(t *testing.T) {
 }
 
 func TestCreateIssueReactionSuccess(t *testing.T) {
-	setupGitHubServer(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	runtime := setupGitHubServer(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodPost || r.URL.Path != "/repos/octo/hello/issues" {
 			t.Errorf("unexpected request %s %s", r.Method, r.URL.Path)
 		}
@@ -141,7 +152,7 @@ func TestCreateIssueReactionSuccess(t *testing.T) {
 		_, _ = fmt.Fprint(w, `{"id":123,"number":7,"html_url":"https://github.com/octo/hello/issues/7","title":"Bug report"}`)
 	}))
 
-	output, err := createGitHubIssue(context.Background(), workflow.NodeContext{
+	output, err := runtime.createGitHubIssue(context.Background(), workflow.NodeContext{
 		Node: models.WorkflowNode{Params: map[string]any{
 			"repo": "octo/hello", "title": "Bug report", "body": "Details",
 		}},
@@ -157,6 +168,7 @@ func TestCreateIssueReactionSuccess(t *testing.T) {
 }
 
 func TestCreateIssueReactionValidationAndProviderErrors(t *testing.T) {
+	runtime := testConnectorsRuntime(t)
 	cases := []struct {
 		name    string
 		params  map[string]any
@@ -172,7 +184,7 @@ func TestCreateIssueReactionValidationAndProviderErrors(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			_, err := createGitHubIssue(context.Background(), workflow.NodeContext{
+			_, err := runtime.createGitHubIssue(context.Background(), workflow.NodeContext{
 				Node:    models.WorkflowNode{Params: tc.params},
 				Account: tc.account,
 			})
@@ -183,13 +195,13 @@ func TestCreateIssueReactionValidationAndProviderErrors(t *testing.T) {
 	}
 
 	t.Run("rate limited", func(t *testing.T) {
-		setupGitHubServer(t, http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		runtime := setupGitHubServer(t, http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 			w.Header().Set("X-RateLimit-Remaining", "0")
 			w.Header().Set("Retry-After", "60")
 			w.WriteHeader(http.StatusForbidden)
 			_, _ = fmt.Fprint(w, `{"message":"API rate limit exceeded"}`)
 		}))
-		_, err := createGitHubIssue(context.Background(), workflow.NodeContext{
+		_, err := runtime.createGitHubIssue(context.Background(), workflow.NodeContext{
 			Node:    models.WorkflowNode{Params: map[string]any{"repo": "octo/hello", "title": "T"}},
 			Account: githubAccount("secret-token"),
 		})
@@ -202,11 +214,11 @@ func TestCreateIssueReactionValidationAndProviderErrors(t *testing.T) {
 	})
 
 	t.Run("provider validation error", func(t *testing.T) {
-		setupGitHubServer(t, http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		runtime := setupGitHubServer(t, http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 			w.WriteHeader(http.StatusUnprocessableEntity)
 			_, _ = fmt.Fprint(w, `{"message":"Validation Failed"}`)
 		}))
-		_, err := createGitHubIssue(context.Background(), workflow.NodeContext{
+		_, err := runtime.createGitHubIssue(context.Background(), workflow.NodeContext{
 			Node:    models.WorkflowNode{Params: map[string]any{"repo": "octo/hello", "title": "T"}},
 			Account: githubAccount("secret-token"),
 		})
@@ -216,11 +228,11 @@ func TestCreateIssueReactionValidationAndProviderErrors(t *testing.T) {
 	})
 
 	t.Run("oversized response", func(t *testing.T) {
-		setupGitHubServer(t, http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		runtime := setupGitHubServer(t, http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 			w.WriteHeader(http.StatusCreated)
 			_, _ = w.Write([]byte(strings.Repeat("a", githubMaxResponseBytes+1)))
 		}))
-		_, err := createGitHubIssue(context.Background(), workflow.NodeContext{
+		_, err := runtime.createGitHubIssue(context.Background(), workflow.NodeContext{
 			Node:    models.WorkflowNode{Params: map[string]any{"repo": "octo/hello", "title": "T"}},
 			Account: githubAccount("secret-token"),
 		})
@@ -231,7 +243,8 @@ func TestCreateIssueReactionValidationAndProviderErrors(t *testing.T) {
 
 	t.Run("invalid base url", func(t *testing.T) {
 		t.Setenv("GITHUB_API_BASE_URL", "ftp://example.com")
-		_, err := createGitHubIssue(context.Background(), workflow.NodeContext{
+		runtime := testConnectorsRuntime(t)
+		_, err := runtime.createGitHubIssue(context.Background(), workflow.NodeContext{
 			Node:    models.WorkflowNode{Params: map[string]any{"repo": "octo/hello", "title": "T"}},
 			Account: githubAccount("secret-token"),
 		})
@@ -244,7 +257,7 @@ func TestCreateIssueReactionValidationAndProviderErrors(t *testing.T) {
 func TestAddCommentReactionSuccess(t *testing.T) {
 	for _, issueNumber := range []any{"42", float64(42)} {
 		t.Run(fmt.Sprintf("%T", issueNumber), func(t *testing.T) {
-			setupGitHubServer(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			runtime := setupGitHubServer(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				if r.Method != http.MethodPost || r.URL.Path != "/repos/octo/hello/issues/42/comments" {
 					t.Errorf("unexpected request %s %s", r.Method, r.URL.Path)
 				}
@@ -263,7 +276,7 @@ func TestAddCommentReactionSuccess(t *testing.T) {
 				_, _ = fmt.Fprint(w, `{"id":999,"html_url":"https://github.com/octo/hello/issues/42#issuecomment-999"}`)
 			}))
 
-			output, err := addGitHubComment(context.Background(), workflow.NodeContext{
+			output, err := runtime.addGitHubComment(context.Background(), workflow.NodeContext{
 				Node: models.WorkflowNode{Params: map[string]any{
 					"repo": "octo/hello", "issue_number": issueNumber, "body": "Looks good",
 				}},
@@ -281,6 +294,7 @@ func TestAddCommentReactionSuccess(t *testing.T) {
 }
 
 func TestAddCommentReactionValidationErrors(t *testing.T) {
+	runtime := testConnectorsRuntime(t)
 	cases := []struct {
 		name   string
 		params map[string]any
@@ -294,7 +308,7 @@ func TestAddCommentReactionValidationErrors(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			_, err := addGitHubComment(context.Background(), workflow.NodeContext{
+			_, err := runtime.addGitHubComment(context.Background(), workflow.NodeContext{
 				Node:    models.WorkflowNode{Params: tc.params},
 				Account: githubAccount("token"),
 			})
@@ -305,11 +319,11 @@ func TestAddCommentReactionValidationErrors(t *testing.T) {
 	}
 
 	t.Run("provider error", func(t *testing.T) {
-		setupGitHubServer(t, http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		runtime := setupGitHubServer(t, http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 			w.WriteHeader(http.StatusNotFound)
 			_, _ = fmt.Fprint(w, `{"message":"Not Found"}`)
 		}))
-		_, err := addGitHubComment(context.Background(), workflow.NodeContext{
+		_, err := runtime.addGitHubComment(context.Background(), workflow.NodeContext{
 			Node:    models.WorkflowNode{Params: map[string]any{"repo": "octo/hello", "issue_number": "42", "body": "x"}},
 			Account: githubAccount("token"),
 		})
@@ -501,7 +515,7 @@ func TestGitHubPushWebhook(t *testing.T) {
 
 func TestGitHubWebhookLifecycleMatchesRepositoryCaseInsensitively(t *testing.T) {
 	var calls []string
-	setupGitHubServer(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	runtime := setupGitHubServer(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		calls = append(calls, r.Method+" "+r.URL.Path)
 		if r.Method != http.MethodPatch || r.URL.Path != "/repos/octo/hello/hooks/123" {
 			t.Errorf("unexpected request %s %s", r.Method, r.URL.Path)
@@ -512,7 +526,7 @@ func TestGitHubWebhookLifecycleMatchesRepositoryCaseInsensitively(t *testing.T) 
 		_, _ = fmt.Fprint(w, `{}`)
 	}))
 
-	lifecycle := githubProviderWebhookLifecycle{}
+	lifecycle := githubProviderWebhookLifecycle{runtime: runtime}
 	metadata, err := lifecycle.SyncWebhook(context.Background(), workflow.ProviderWebhookSyncRequest{
 		AccountToken:     "hook-token",
 		TriggerName:      "new_issue",
@@ -536,7 +550,7 @@ func TestGitHubWebhookLifecycleMatchesRepositoryCaseInsensitively(t *testing.T) 
 
 func TestGitHubWebhookLifecycleRecreatesMissingHook(t *testing.T) {
 	var calls []string
-	setupGitHubServer(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	runtime := setupGitHubServer(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		calls = append(calls, r.Method+" "+r.URL.Path)
 		w.Header().Set("Content-Type", "application/json")
 		switch {
@@ -552,7 +566,7 @@ func TestGitHubWebhookLifecycleRecreatesMissingHook(t *testing.T) {
 		}
 	}))
 
-	metadata, err := githubProviderWebhookLifecycle{}.SyncWebhook(context.Background(), workflow.ProviderWebhookSyncRequest{
+	metadata, err := githubProviderWebhookLifecycle{runtime: runtime}.SyncWebhook(context.Background(), workflow.ProviderWebhookSyncRequest{
 		AccountToken:     "hook-token",
 		TriggerName:      "new_issue",
 		Params:           map[string]any{"repo": "octo/hello"},
@@ -583,13 +597,13 @@ func TestGitHubWebhookLifecycleRecreatesMissingHook(t *testing.T) {
 }
 
 func TestGitHubWebhookDeleteSignalsAuthorizationFailure(t *testing.T) {
-	setupGitHubServer(t, http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+	runtime := setupGitHubServer(t, http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		w.WriteHeader(http.StatusUnauthorized)
 		_, _ = fmt.Fprint(w, `{"message":"Bad credentials"}`)
 	}))
 
-	err := githubWebhookProvisioner{}.DeleteWebhook(context.Background(), githubWebhookRequest{
+	err := githubWebhookProvisioner{runtime: runtime}.DeleteWebhook(context.Background(), githubWebhookRequest{
 		AccountToken: "revoked-token",
 		Repo:         "octo/hello",
 		HookID:       123,
@@ -601,7 +615,7 @@ func TestGitHubWebhookDeleteSignalsAuthorizationFailure(t *testing.T) {
 
 func TestGitHubWebhookLifecycle(t *testing.T) {
 	var calls []string
-	setupGitHubServer(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	runtime := setupGitHubServer(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		calls = append(calls, r.Method+" "+r.URL.Path)
 		if got := r.Header.Get("Authorization"); got != "Bearer hook-token" {
 			t.Errorf("Authorization = %q", got)
@@ -651,7 +665,7 @@ func TestGitHubWebhookLifecycle(t *testing.T) {
 		}
 	}))
 
-	lifecycle := githubProviderWebhookLifecycle{}
+	lifecycle := githubProviderWebhookLifecycle{runtime: runtime}
 	metadata, err := lifecycle.SyncWebhook(context.Background(), workflow.ProviderWebhookSyncRequest{
 		AccountToken:  "hook-token",
 		PublicBaseURL: "https://example.com",
@@ -692,10 +706,11 @@ func TestGitHubWebhookLifecycle(t *testing.T) {
 	}
 
 	t.Run("delete missing hook is idempotent", func(t *testing.T) {
-		setupGitHubServer(t, http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		runtime := setupGitHubServer(t, http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 			w.WriteHeader(http.StatusNotFound)
 			_, _ = fmt.Fprint(w, `{"message":"Not Found"}`)
 		}))
+		lifecycle := githubProviderWebhookLifecycle{runtime: runtime}
 		if err := lifecycle.DeleteWebhook(context.Background(), workflow.ProviderWebhookRemoveRequest{
 			AccountToken: "hook-token",
 			Metadata:     encodeGitHubWebhookMetadata("octo/hello", 999),
@@ -705,11 +720,12 @@ func TestGitHubWebhookLifecycle(t *testing.T) {
 	})
 
 	t.Run("rate limit error", func(t *testing.T) {
-		setupGitHubServer(t, http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		runtime := setupGitHubServer(t, http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 			w.Header().Set("X-RateLimit-Remaining", "0")
 			w.WriteHeader(http.StatusForbidden)
 			_, _ = fmt.Fprint(w, `{"message":"API rate limit exceeded"}`)
 		}))
+		lifecycle := githubProviderWebhookLifecycle{runtime: runtime}
 		_, err := lifecycle.SyncWebhook(context.Background(), workflow.ProviderWebhookSyncRequest{
 			AccountToken: "hook-token", TriggerName: "new_issue", Params: map[string]any{"repo": "octo/hello"},
 			URL: "https://example.com/providers/github/webhooks/token", Secret: "secret", Enabled: true,

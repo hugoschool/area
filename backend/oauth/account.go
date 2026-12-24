@@ -9,7 +9,6 @@ import (
 	"golang.org/x/oauth2"
 	"gorm.io/gorm"
 
-	"github.com/hugoschool/area/backend/database"
 	"github.com/hugoschool/area/backend/models"
 )
 
@@ -24,11 +23,11 @@ var (
 	ErrInvalidProfile = errors.New("oauth: provider profile has no identifier")
 )
 
-// LinkAccount links a provider identity to an existing local user and stores
-// the exchanged OAuth token when one is provided. It never creates a user.
-func LinkAccount(ctx context.Context, userID int64, providerID string, profile Profile, token *oauth2.Token) error {
-	db := database.DB().WithContext(ctx)
-	return db.Transaction(func(tx *gorm.DB) error {
+// LinkAccount links a provider identity to an existing local user using db and
+// stores the exchanged OAuth token when one is provided. It never creates a
+// user.
+func LinkAccount(ctx context.Context, db *gorm.DB, userID int64, providerID string, profile Profile, token *oauth2.Token) error {
+	return db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		return LinkAccountInTx(tx, userID, providerID, profile, token)
 	})
 }
@@ -108,10 +107,10 @@ func LinkAccountInTx(db *gorm.DB, userID int64, providerID string, profile Profi
 	return fmt.Errorf("oauth: linking account: %w", err)
 }
 
-// SaveToken stores the provider token of an account. An empty refresh token
-// keeps the stored one: Google only sends it on the first consent.
-func SaveToken(ctx context.Context, accountID int64, token *oauth2.Token) error {
-	return saveToken(database.DB().WithContext(ctx), accountID, token)
+// SaveToken stores the provider token of an account using db. An empty refresh
+// token keeps the stored one: Google only sends it on the first consent.
+func SaveToken(ctx context.Context, db *gorm.DB, accountID int64, token *oauth2.Token) error {
+	return saveToken(db.WithContext(ctx), accountID, token)
 }
 
 func saveToken(db *gorm.DB, accountID int64, token *oauth2.Token) error {

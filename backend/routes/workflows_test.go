@@ -13,7 +13,6 @@ import (
 
 	"github.com/gin-gonic/gin"
 
-	"github.com/hugoschool/area/backend/database"
 	"github.com/hugoschool/area/backend/models"
 	"github.com/hugoschool/area/backend/routes"
 	"github.com/hugoschool/area/backend/workflow"
@@ -25,9 +24,16 @@ func newWorkflowRouter(t *testing.T) (*gin.Engine, *workflow.Service) {
 	// The test reaction servers listen on loopback, which the SSRF guard blocks
 	// by default.
 	t.Setenv("WEBHOOK_ALLOW_PRIVATE_TARGETS", "true")
-	service := routes.NewWorkflowService(true)
+	cfg := testConfig()
+	registry := testRegistry(cfg)
+	service := routes.NewWorkflowService(testDB(t), registry, cfg, true)
 	router := gin.New()
-	routes.RegisterRoutes(router, routes.WithWorkflowService(service))
+	routes.RegisterRoutes(router, routes.Dependencies{
+		DB:        testDB(t),
+		Config:    cfg,
+		Registry:  registry,
+		Workflows: service,
+	})
 	return router, service
 }
 
@@ -342,11 +348,11 @@ func TestCreateRunIfAbsentIsAtomicAndDeduplicates(t *testing.T) {
 		Edges: []workflow.EdgeInput{{Source: "trigger", Target: "node_2"}},
 	})
 	t.Cleanup(func() {
-		database.DB().Where("workflow_id = ?", view.ID).Delete(&models.WorkflowEventKey{})
-		database.DB().Where("workflow_id = ?", view.ID).Delete(&models.WorkflowRun{})
+		testDB(t).Where("workflow_id = ?", view.ID).Delete(&models.WorkflowEventKey{})
+		testDB(t).Where("workflow_id = ?", view.ID).Delete(&models.WorkflowRun{})
 	})
 
-	store := workflow.NewStore(database.DB())
+	store := workflow.NewStore(testDB(t))
 	ctx := context.Background()
 	triggerID := view.Nodes[0].ID
 	eventKey := "dedupe-" + testUsername(t)
@@ -389,7 +395,7 @@ func TestCreateRunIfAbsentIsAtomicAndDeduplicates(t *testing.T) {
 		t.Fatal("expected invalid run insert to fail")
 	}
 	var count int64
-	if err := database.DB().Model(&models.WorkflowEventKey{}).
+	if err := testDB(t).Model(&models.WorkflowEventKey{}).
 		Where("workflow_id = ? AND event_key = ?", view.ID, rollbackKey).
 		Count(&count).Error; err != nil {
 		t.Fatalf("count event keys: %v", err)
@@ -415,11 +421,11 @@ func TestFailExpiredRunsKeepsPendingAndFreshRunning(t *testing.T) {
 		Edges: []workflow.EdgeInput{{Source: "trigger", Target: "node_2"}},
 	})
 	t.Cleanup(func() {
-		database.DB().Where("workflow_id = ?", view.ID).Delete(&models.WorkflowEventKey{})
-		database.DB().Where("workflow_id = ?", view.ID).Delete(&models.WorkflowRun{})
+		testDB(t).Where("workflow_id = ?", view.ID).Delete(&models.WorkflowEventKey{})
+		testDB(t).Where("workflow_id = ?", view.ID).Delete(&models.WorkflowRun{})
 	})
 
-	store := workflow.NewStore(database.DB())
+	store := workflow.NewStore(testDB(t))
 	ctx := context.Background()
 	triggerID := view.Nodes[0].ID
 	newRun := func(prefix string) *models.WorkflowRun {
@@ -445,7 +451,7 @@ func TestFailExpiredRunsKeepsPendingAndFreshRunning(t *testing.T) {
 	if _, claimed, err := store.ClaimRun(ctx, expired.ID, "worker-expired", time.Minute); err != nil || !claimed {
 		t.Fatalf("claim expired run: claimed=%v err=%v", claimed, err)
 	}
-	if err := database.DB().Model(&models.WorkflowRun{}).
+	if err := testDB(t).Model(&models.WorkflowRun{}).
 		Where("id = ?", expired.ID).
 		Update("lease_expires_at", time.Now().Add(-time.Minute)).Error; err != nil {
 		t.Fatalf("expire lease: %v", err)
@@ -513,11 +519,11 @@ func TestServiceRecoversPendingRun(t *testing.T) {
 		Edges: []workflow.EdgeInput{{Source: "trigger", Target: "node_2"}},
 	})
 	t.Cleanup(func() {
-		database.DB().Where("workflow_id = ?", view.ID).Delete(&models.WorkflowEventKey{})
-		database.DB().Where("workflow_id = ?", view.ID).Delete(&models.WorkflowRun{})
+		testDB(t).Where("workflow_id = ?", view.ID).Delete(&models.WorkflowEventKey{})
+		testDB(t).Where("workflow_id = ?", view.ID).Delete(&models.WorkflowRun{})
 	})
 
-	store := workflow.NewStore(database.DB())
+	store := workflow.NewStore(testDB(t))
 	ctx := context.Background()
 	triggerID := view.Nodes[0].ID
 	run := &models.WorkflowRun{
@@ -532,7 +538,7 @@ func TestServiceRecoversPendingRun(t *testing.T) {
 		t.Fatalf("create pending run: %v", err)
 	}
 
-	service := routes.NewWorkflowService(false)
+	service := newTestWorkflowService(t, false)
 	service.Start(context.Background())
 	defer service.Stop()
 
@@ -714,7 +720,7 @@ func TestWorkflowRequiresLinkedAccountWithoutNodeAccountID(t *testing.T) {
 		Provider:       "google",
 		ProviderUserID: testUsername(t),
 	}
-	if err := database.DB().Create(&account).Error; err != nil {
+	if err := testDB(t).Create(&account).Error; err != nil {
 		t.Fatalf("creating google account: %v", err)
 	}
 
@@ -751,7 +757,7 @@ func TestWorkflowEnableRequiresLinkedAccountForService(t *testing.T) {
 		Provider:       "google",
 		ProviderUserID: testUsername(t),
 	}
-	if err := database.DB().Create(&account).Error; err != nil {
+	if err := testDB(t).Create(&account).Error; err != nil {
 		t.Fatalf("creating google account: %v", err)
 	}
 

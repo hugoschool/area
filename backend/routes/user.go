@@ -5,8 +5,8 @@ import (
 	"time"
 
 	"github.com/gin-gonic/gin"
+	"gorm.io/gorm"
 
-	"github.com/hugoschool/area/backend/database"
 	"github.com/hugoschool/area/backend/models"
 	"github.com/hugoschool/area/backend/providers"
 	"github.com/hugoschool/area/backend/workflow"
@@ -54,12 +54,12 @@ type userProvidersResponse struct {
 // @Failure 401 {object} errorResponse
 // @Failure 500 {object} errorResponse
 // @Router /users/me/providers [get]
-func UserProvidersHandler(registry *providers.Registry) gin.HandlerFunc {
+func UserProvidersHandler(db *gorm.DB, registry *providers.Registry) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		user := c.MustGet("user").(models.User)
 
 		var accounts []models.OAuthAccount
-		if err := database.DB().WithContext(c.Request.Context()).
+		if err := db.WithContext(c.Request.Context()).
 			Where("user_id = ?", user.ID).
 			Order("provider, id").
 			Find(&accounts).Error; err != nil {
@@ -95,7 +95,7 @@ func UserProvidersHandler(registry *providers.Registry) gin.HandlerFunc {
 // @Failure 404 {object} errorResponse
 // @Failure 500 {object} errorResponse
 // @Router /users/me/providers/{provider} [delete]
-func UserProviderUnlinkHandler(service *workflow.Service) gin.HandlerFunc {
+func UserProviderUnlinkHandler(db *gorm.DB, service *workflow.Service) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		user := c.MustGet("user").(models.User)
 		providerID := c.Param("provider")
@@ -107,7 +107,7 @@ func UserProviderUnlinkHandler(service *workflow.Service) gin.HandlerFunc {
 			}
 		}
 
-		result := database.DB().WithContext(c.Request.Context()).
+		result := db.WithContext(c.Request.Context()).
 			Where("user_id = ? AND provider = ?", user.ID, providerID).
 			Delete(&models.OAuthAccount{})
 		if result.Error != nil {

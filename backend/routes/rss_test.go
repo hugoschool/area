@@ -14,7 +14,6 @@ import (
 
 	"gorm.io/gorm"
 
-	"github.com/hugoschool/area/backend/database"
 	"github.com/hugoschool/area/backend/models"
 	"github.com/hugoschool/area/backend/workflow"
 )
@@ -70,7 +69,7 @@ func rssItemXML(id, title string) string {
 func loadTriggerState(t *testing.T, workflowID int64) (*models.WorkflowTriggerState, bool) {
 	t.Helper()
 	var state models.WorkflowTriggerState
-	err := database.DB().Where("workflow_id = ?", workflowID).First(&state).Error
+	err := testDB(t).Where("workflow_id = ?", workflowID).First(&state).Error
 	if err != nil {
 		if errors.Is(err, gorm.ErrRecordNotFound) {
 			return nil, false
@@ -83,7 +82,7 @@ func loadTriggerState(t *testing.T, workflowID int64) (*models.WorkflowTriggerSt
 func workflowRuns(t *testing.T, workflowID int64) []models.WorkflowRun {
 	t.Helper()
 	var runs []models.WorkflowRun
-	if err := database.DB().Where("workflow_id = ?", workflowID).Order("id").Find(&runs).Error; err != nil {
+	if err := testDB(t).Where("workflow_id = ?", workflowID).Order("id").Find(&runs).Error; err != nil {
 		t.Fatalf("list runs: %v", err)
 	}
 	return runs

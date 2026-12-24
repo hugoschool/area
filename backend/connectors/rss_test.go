@@ -14,7 +14,7 @@ import (
 
 func TestRegisterRSS(t *testing.T) {
 	catalog := workflow.NewCatalog()
-	if err := Register(catalog); err != nil {
+	if err := Register(catalog, NewRuntime(Dependencies{})); err != nil {
 		t.Fatalf("register connectors: %v", err)
 	}
 
@@ -55,6 +55,7 @@ func TestRegisterRSS(t *testing.T) {
 
 func TestFetchFeedRSS(t *testing.T) {
 	t.Setenv("WEBHOOK_ALLOW_PRIVATE_TARGETS", "true")
+	runtime := testConnectorsRuntime(t)
 
 	const body = `<?xml version="1.0" encoding="UTF-8"?>
 <rss version="2.0" xmlns:content="http://purl.org/rss/1.0/modules/content/" xmlns:dc="http://purl.org/dc/elements/1.1/">
@@ -87,7 +88,7 @@ func TestFetchFeedRSS(t *testing.T) {
 	}))
 	defer server.Close()
 
-	feed, err := FetchFeed(context.Background(), server.URL+"/feed.xml")
+	feed, err := runtime.FetchFeed(context.Background(), server.URL+"/feed.xml")
 	if err != nil {
 		t.Fatalf("fetch feed: %v", err)
 	}
@@ -123,6 +124,7 @@ func TestFetchFeedRSS(t *testing.T) {
 
 func TestFetchFeedAtom(t *testing.T) {
 	t.Setenv("WEBHOOK_ALLOW_PRIVATE_TARGETS", "true")
+	runtime := testConnectorsRuntime(t)
 
 	const body = `<?xml version="1.0" encoding="utf-8"?>
 <feed xmlns="http://www.w3.org/2005/Atom">
@@ -153,7 +155,7 @@ func TestFetchFeedAtom(t *testing.T) {
 	}))
 	defer server.Close()
 
-	feed, err := FetchFeed(context.Background(), server.URL+"/atom.xml")
+	feed, err := runtime.FetchFeed(context.Background(), server.URL+"/atom.xml")
 	if err != nil {
 		t.Fatalf("fetch feed: %v", err)
 	}
@@ -223,8 +225,9 @@ func TestParseFeedFallbackIDsAndErrors(t *testing.T) {
 
 func TestFetchFeedErrors(t *testing.T) {
 	t.Run("invalid URL", func(t *testing.T) {
+		runtime := testConnectorsRuntime(t)
 		for _, raw := range []string{"", "ftp://example.com/feed", "not a url", "https://example.com/{{ trigger.id }}"} {
-			if _, err := FetchFeed(context.Background(), raw); err == nil {
+			if _, err := runtime.FetchFeed(context.Background(), raw); err == nil {
 				t.Errorf("expected %q to be rejected", raw)
 			}
 		}
@@ -232,42 +235,46 @@ func TestFetchFeedErrors(t *testing.T) {
 
 	t.Run("non-2xx", func(t *testing.T) {
 		t.Setenv("WEBHOOK_ALLOW_PRIVATE_TARGETS", "true")
+		runtime := testConnectorsRuntime(t)
 		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 			w.WriteHeader(http.StatusServiceUnavailable)
 		}))
 		defer server.Close()
 
-		if _, err := FetchFeed(context.Background(), server.URL); err == nil || !strings.Contains(err.Error(), "503") {
+		if _, err := runtime.FetchFeed(context.Background(), server.URL); err == nil || !strings.Contains(err.Error(), "503") {
 			t.Fatalf("expected status error, got %v", err)
 		}
 	})
 
 	t.Run("oversized body", func(t *testing.T) {
 		t.Setenv("WEBHOOK_ALLOW_PRIVATE_TARGETS", "true")
+		runtime := testConnectorsRuntime(t)
 		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 			_, _ = w.Write(bytes.Repeat([]byte("a"), maxFeedBody+1))
 		}))
 		defer server.Close()
 
-		if _, err := FetchFeed(context.Background(), server.URL); err == nil || !strings.Contains(err.Error(), "exceeds") {
+		if _, err := runtime.FetchFeed(context.Background(), server.URL); err == nil || !strings.Contains(err.Error(), "exceeds") {
 			t.Fatalf("expected size limit error, got %v", err)
 		}
 	})
 
 	t.Run("blocked loopback", func(t *testing.T) {
 		t.Setenv("WEBHOOK_ALLOW_PRIVATE_TARGETS", "false")
+		runtime := testConnectorsRuntime(t)
 		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 			_, _ = w.Write([]byte(`<rss version="2.0"><channel/></rss>`))
 		}))
 		defer server.Close()
 
-		if _, err := FetchFeed(context.Background(), server.URL); err == nil {
+		if _, err := runtime.FetchFeed(context.Background(), server.URL); err == nil {
 			t.Fatal("expected loopback target to be blocked")
 		}
 	})
 
 	t.Run("context deadline", func(t *testing.T) {
 		t.Setenv("WEBHOOK_ALLOW_PRIVATE_TARGETS", "true")
+		runtime := testConnectorsRuntime(t)
 		server := httptest.NewServer(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
 			<-r.Context().Done()
 		}))
@@ -275,19 +282,20 @@ func TestFetchFeedErrors(t *testing.T) {
 
 		ctx, cancel := context.WithTimeout(context.Background(), 100*time.Millisecond)
 		defer cancel()
-		if _, err := FetchFeed(ctx, server.URL); err == nil {
+		if _, err := runtime.FetchFeed(ctx, server.URL); err == nil {
 			t.Fatal("expected context deadline error")
 		}
 	})
 
 	t.Run("malformed xml", func(t *testing.T) {
 		t.Setenv("WEBHOOK_ALLOW_PRIVATE_TARGETS", "true")
+		runtime := testConnectorsRuntime(t)
 		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 			_, _ = w.Write([]byte(`<rss><channel><item>`))
 		}))
 		defer server.Close()
 
-		if _, err := FetchFeed(context.Background(), server.URL); err == nil {
+		if _, err := runtime.FetchFeed(context.Background(), server.URL); err == nil {
 			t.Fatal("expected malformed feed error")
 		}
 	})

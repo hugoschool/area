@@ -9,9 +9,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/hugoschool/area/backend/database"
 	"github.com/hugoschool/area/backend/models"
-	"github.com/hugoschool/area/backend/routes"
 	"github.com/hugoschool/area/backend/workflow"
 )
 
@@ -33,8 +31,8 @@ func webhookWorkflowInput(name, reactionURL string) workflow.WorkflowInput {
 func cleanupWorkflowRuns(t *testing.T, workflowID int64) {
 	t.Helper()
 	t.Cleanup(func() {
-		database.DB().Where("workflow_id = ?", workflowID).Delete(&models.WorkflowEventKey{})
-		database.DB().Where("workflow_id = ?", workflowID).Delete(&models.WorkflowRun{})
+		testDB(t).Where("workflow_id = ?", workflowID).Delete(&models.WorkflowEventKey{})
+		testDB(t).Where("workflow_id = ?", workflowID).Delete(&models.WorkflowRun{})
 	})
 }
 
@@ -61,7 +59,7 @@ func TestClaimRunIsAtomicAcrossWorkers(t *testing.T) {
 	view := createWorkflow(t, router, token, webhookWorkflowInput("atomic claim", "http://127.0.0.1:1/never"))
 	cleanupWorkflowRuns(t, view.ID)
 
-	store := workflow.NewStore(database.DB())
+	store := workflow.NewStore(testDB(t))
 	ctx := context.Background()
 	run := newPendingRun(t, store, view, "atomic-"+testUsername(t))
 
@@ -116,7 +114,7 @@ func TestRunLeaseRenewalAndFinishOwnership(t *testing.T) {
 	view := createWorkflow(t, router, token, webhookWorkflowInput("lease renewal", "http://127.0.0.1:1/never"))
 	cleanupWorkflowRuns(t, view.ID)
 
-	store := workflow.NewStore(database.DB())
+	store := workflow.NewStore(testDB(t))
 	ctx := context.Background()
 	run := newPendingRun(t, store, view, "lease-"+testUsername(t))
 	if _, claimed, err := store.ClaimRun(ctx, run.ID, "worker-a", time.Minute); err != nil || !claimed {
@@ -137,7 +135,7 @@ func TestRunLeaseRenewalAndFinishOwnership(t *testing.T) {
 		t.Fatalf("expected renewed lease in the future, got %v", got.LeaseExpiresAt)
 	}
 
-	if err := database.DB().Model(&models.WorkflowRun{}).
+	if err := testDB(t).Model(&models.WorkflowRun{}).
 		Where("id = ?", run.ID).
 		Update("lease_expires_at", time.Now().Add(-time.Minute)).Error; err != nil {
 		t.Fatalf("expire lease: %v", err)
@@ -182,11 +180,11 @@ func TestConcurrentReplicaServicesExecuteRunOnce(t *testing.T) {
 	view := createWorkflow(t, router, token, webhookWorkflowInput("replica dedup", server.URL))
 	cleanupWorkflowRuns(t, view.ID)
 
-	store := workflow.NewStore(database.DB())
+	store := workflow.NewStore(testDB(t))
 	run := newPendingRun(t, store, view, "replica-"+testUsername(t))
 
-	serviceA := routes.NewWorkflowService(false)
-	serviceB := routes.NewWorkflowService(false)
+	serviceA := newTestWorkflowService(t, false)
+	serviceB := newTestWorkflowService(t, false)
 	defer serviceA.Stop()
 	defer serviceB.Stop()
 
@@ -225,14 +223,14 @@ func TestStartingReplicaKeepsLiveRun(t *testing.T) {
 	view := createWorkflow(t, router, token, webhookWorkflowInput("live run", "http://127.0.0.1:1/never"))
 	cleanupWorkflowRuns(t, view.ID)
 
-	store := workflow.NewStore(database.DB())
+	store := workflow.NewStore(testDB(t))
 	ctx := context.Background()
 	run := newPendingRun(t, store, view, "live-"+testUsername(t))
 	if _, claimed, err := store.ClaimRun(ctx, run.ID, "worker-a", time.Hour); err != nil || !claimed {
 		t.Fatalf("claim run: claimed=%v err=%v", claimed, err)
 	}
 
-	service := routes.NewWorkflowService(false)
+	service := newTestWorkflowService(t, false)
 	serviceCtx, cancel := context.WithCancel(context.Background())
 	service.Start(serviceCtx)
 	time.Sleep(100 * time.Millisecond)
@@ -266,11 +264,11 @@ func TestWorkflowReplacementWaitsForRunningReplica(t *testing.T) {
 	view := createWorkflow(t, router, token, input)
 	cleanupWorkflowRuns(t, view.ID)
 
-	store := workflow.NewStore(database.DB())
+	store := workflow.NewStore(testDB(t))
 	run := newPendingRun(t, store, view, "locked-"+testUsername(t))
 
-	serviceA := routes.NewWorkflowService(false)
-	serviceB := routes.NewWorkflowService(false)
+	serviceA := newTestWorkflowService(t, false)
+	serviceB := newTestWorkflowService(t, false)
 	defer serviceA.Stop()
 	defer serviceB.Stop()
 

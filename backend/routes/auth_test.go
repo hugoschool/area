@@ -17,16 +17,21 @@ import (
 
 	"github.com/gin-gonic/gin"
 	"github.com/joho/godotenv"
+	"gorm.io/gorm"
 
+	"github.com/hugoschool/area/backend/config"
 	"github.com/hugoschool/area/backend/database"
+	"github.com/hugoschool/area/backend/providers"
 	"github.com/hugoschool/area/backend/routes"
+	"github.com/hugoschool/area/backend/workflow"
 )
 
 const testPassword = "correct horse battery staple"
 
 var (
-	connectOnce sync.Once
-	connectErr  error
+	connectOnce  sync.Once
+	connectErr   error
+	testDatabase *gorm.DB
 )
 
 // setup sets the test environment and connects to the database pointed at by
@@ -47,16 +52,52 @@ func setup(t *testing.T) {
 		t.Fatal("TEST_DATABASE_URL not set")
 	}
 	connectOnce.Do(func() {
-		connectErr = database.Connect(url)
+		cfg := config.Load(os.Getenv)
+		testDatabase, connectErr = database.Connect(url, cfg.Database.Options())
 	})
 	if connectErr != nil {
 		t.Fatalf("test database: %v", connectErr)
 	}
 }
 
+func testDB(t *testing.T) *gorm.DB {
+	t.Helper()
+	if testDatabase == nil {
+		t.Fatal("test database is not initialized; call setup first")
+	}
+	return testDatabase
+}
+
+func testConfig() config.Config {
+	return config.Load(os.Getenv)
+}
+
+func testRegistry(cfg config.Config) *providers.Registry {
+	registry, err := providers.Load(cfg.OAuthProviders)
+	if err != nil {
+		panic(err)
+	}
+	return registry
+}
+
+func newTestWorkflowService(t *testing.T, sync bool) *workflow.Service {
+	t.Helper()
+	cfg := testConfig()
+	registry := testRegistry(cfg)
+	return routes.NewWorkflowService(testDB(t), registry, cfg, sync)
+}
+
 func newRouter() *gin.Engine {
+	cfg := testConfig()
+	registry := testRegistry(cfg)
+	service := routes.NewWorkflowService(testDatabase, registry, cfg, false)
 	r := gin.New()
-	routes.RegisterRoutes(r)
+	routes.RegisterRoutes(r, routes.Dependencies{
+		DB:        testDatabase,
+		Config:    cfg,
+		Registry:  registry,
+		Workflows: service,
+	})
 	return r
 }
 

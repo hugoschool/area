@@ -41,10 +41,10 @@ type catalogService struct {
 func TestCatalogIncludesTimerCapabilities(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 	catalog := workflow.NewCatalog()
-	if err := connectors.Register(catalog); err != nil {
+	if err := connectors.Register(catalog, connectors.NewRuntime(connectors.Dependencies{})); err != nil {
 		t.Fatalf("register connectors: %v", err)
 	}
-	registry, err := providers.Load(func(string) string { return "" })
+	registry, err := providers.Load(nil)
 	if err != nil {
 		t.Fatalf("load providers: %v", err)
 	}
@@ -127,12 +127,12 @@ func TestCatalogIncludesTimerCapabilities(t *testing.T) {
 func TestCatalogExposesGitHubCapabilities(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 
-	registry, err := providers.Load(func(string) string { return "" })
+	registry, err := providers.Load(nil)
 	if err != nil {
 		t.Fatalf("load providers: %v", err)
 	}
 	catalog := workflow.NewCatalog()
-	if err := connectors.Register(catalog); err != nil {
+	if err := connectors.Register(catalog, connectors.NewRuntime(connectors.Dependencies{})); err != nil {
 		t.Fatalf("register connectors: %v", err)
 	}
 
