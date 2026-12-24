@@ -1,8 +1,6 @@
 package routes
 
 import (
-	"errors"
-	"io"
 	"net/http"
 	"strconv"
 
@@ -29,32 +27,6 @@ type validationErrorResponse struct {
 	Details []string `json:"details"`
 }
 
-func workflowID(c *gin.Context) (int64, bool) {
-	id, err := strconv.ParseInt(c.Param("id"), 10, 64)
-	if err != nil || id <= 0 {
-		c.JSON(http.StatusBadRequest, errorResponse{Error: "invalid workflow id"})
-		return 0, false
-	}
-	return id, true
-}
-
-func writeWorkflowError(c *gin.Context, err error) {
-	var validation *workflow.ValidationError
-	switch {
-	case errors.As(err, &validation):
-		c.JSON(http.StatusBadRequest, validationErrorResponse{
-			Error:   "invalid workflow",
-			Details: validation.Problems,
-		})
-	case errors.Is(err, workflow.ErrNotFound):
-		c.JSON(http.StatusNotFound, errorResponse{Error: "workflow not found"})
-	case errors.Is(err, workflow.ErrDisabled):
-		c.JSON(http.StatusConflict, errorResponse{Error: "workflow is disabled"})
-	default:
-		c.JSON(http.StatusInternalServerError, errorResponse{Error: "internal error"})
-	}
-}
-
 // ListWorkflowsHandler godoc
 // @Summary List workflows
 // @Description Returns the workflows owned by the authenticated user.
@@ -66,9 +38,8 @@ func writeWorkflowError(c *gin.Context, err error) {
 // @Router /workflows [get]
 func ListWorkflowsHandler(service *workflow.Service) gin.HandlerFunc {
 	return func(c *gin.Context) {
-		user, ok := currentUser(c)
+		user, ok := requireUser(c)
 		if !ok {
-			c.JSON(http.StatusUnauthorized, errorResponse{Error: "missing bearer token"})
 			return
 		}
 		list, err := service.ListWorkflows(c.Request.Context(), user.ID)
@@ -94,14 +65,12 @@ func ListWorkflowsHandler(service *workflow.Service) gin.HandlerFunc {
 // @Router /workflows [post]
 func CreateWorkflowHandler(service *workflow.Service) gin.HandlerFunc {
 	return func(c *gin.Context) {
-		user, ok := currentUser(c)
+		user, ok := requireUser(c)
 		if !ok {
-			c.JSON(http.StatusUnauthorized, errorResponse{Error: "missing bearer token"})
 			return
 		}
 		var input workflow.WorkflowInput
-		if err := c.ShouldBindJSON(&input); err != nil {
-			c.JSON(http.StatusBadRequest, errorResponse{Error: "invalid request body"})
+		if !bindJSON(c, &input, "invalid request body") {
 			return
 		}
 		view, err := service.CreateWorkflow(c.Request.Context(), user.ID, input)
@@ -126,9 +95,8 @@ func CreateWorkflowHandler(service *workflow.Service) gin.HandlerFunc {
 // @Router /workflows/{id} [get]
 func GetWorkflowHandler(service *workflow.Service) gin.HandlerFunc {
 	return func(c *gin.Context) {
-		user, ok := currentUser(c)
+		user, ok := requireUser(c)
 		if !ok {
-			c.JSON(http.StatusUnauthorized, errorResponse{Error: "missing bearer token"})
 			return
 		}
 		id, ok := workflowID(c)
@@ -159,9 +127,8 @@ func GetWorkflowHandler(service *workflow.Service) gin.HandlerFunc {
 // @Router /workflows/{id} [put]
 func ReplaceWorkflowHandler(service *workflow.Service) gin.HandlerFunc {
 	return func(c *gin.Context) {
-		user, ok := currentUser(c)
+		user, ok := requireUser(c)
 		if !ok {
-			c.JSON(http.StatusUnauthorized, errorResponse{Error: "missing bearer token"})
 			return
 		}
 		id, ok := workflowID(c)
@@ -169,8 +136,7 @@ func ReplaceWorkflowHandler(service *workflow.Service) gin.HandlerFunc {
 			return
 		}
 		var input workflow.WorkflowInput
-		if err := c.ShouldBindJSON(&input); err != nil {
-			c.JSON(http.StatusBadRequest, errorResponse{Error: "invalid request body"})
+		if !bindJSON(c, &input, "invalid request body") {
 			return
 		}
 		view, err := service.ReplaceWorkflow(c.Request.Context(), user.ID, id, input)
@@ -202,9 +168,8 @@ type patchWorkflowRequest struct {
 // @Router /workflows/{id} [patch]
 func PatchWorkflowHandler(service *workflow.Service) gin.HandlerFunc {
 	return func(c *gin.Context) {
-		user, ok := currentUser(c)
+		user, ok := requireUser(c)
 		if !ok {
-			c.JSON(http.StatusUnauthorized, errorResponse{Error: "missing bearer token"})
 			return
 		}
 		id, ok := workflowID(c)
@@ -212,8 +177,11 @@ func PatchWorkflowHandler(service *workflow.Service) gin.HandlerFunc {
 			return
 		}
 		var input patchWorkflowRequest
-		if err := c.ShouldBindJSON(&input); err != nil || (input.Name == nil && input.Enabled == nil) {
-			c.JSON(http.StatusBadRequest, errorResponse{Error: "name or enabled is required"})
+		if !bindJSON(c, &input, "name or enabled is required") {
+			return
+		}
+		if input.Name == nil && input.Enabled == nil {
+			writeError(c, http.StatusBadRequest, "name or enabled is required")
 			return
 		}
 		if input.Name != nil {
@@ -249,9 +217,8 @@ func PatchWorkflowHandler(service *workflow.Service) gin.HandlerFunc {
 // @Router /workflows/{id} [delete]
 func DeleteWorkflowHandler(service *workflow.Service) gin.HandlerFunc {
 	return func(c *gin.Context) {
-		user, ok := currentUser(c)
+		user, ok := requireUser(c)
 		if !ok {
-			c.JSON(http.StatusUnauthorized, errorResponse{Error: "missing bearer token"})
 			return
 		}
 		id, ok := workflowID(c)
@@ -282,9 +249,8 @@ func DeleteWorkflowHandler(service *workflow.Service) gin.HandlerFunc {
 // @Router /workflows/{id}/runs [post]
 func ManualRunHandler(service *workflow.Service) gin.HandlerFunc {
 	return func(c *gin.Context) {
-		user, ok := currentUser(c)
+		user, ok := requireUser(c)
 		if !ok {
-			c.JSON(http.StatusUnauthorized, errorResponse{Error: "missing bearer token"})
 			return
 		}
 		id, ok := workflowID(c)
@@ -292,8 +258,7 @@ func ManualRunHandler(service *workflow.Service) gin.HandlerFunc {
 			return
 		}
 		payload := map[string]any{}
-		if err := c.ShouldBindJSON(&payload); err != nil && !errors.Is(err, io.EOF) {
-			c.JSON(http.StatusBadRequest, errorResponse{Error: "invalid request body"})
+		if !bindOptionalJSON(c, &payload, "invalid request body") {
 			return
 		}
 		run, err := service.ManualRun(c.Request.Context(), user.ID, id, payload)
@@ -322,9 +287,8 @@ type workflowRunResponse struct {
 // @Router /workflows/{id}/runs [get]
 func ListRunsHandler(service *workflow.Service) gin.HandlerFunc {
 	return func(c *gin.Context) {
-		user, ok := currentUser(c)
+		user, ok := requireUser(c)
 		if !ok {
-			c.JSON(http.StatusUnauthorized, errorResponse{Error: "missing bearer token"})
 			return
 		}
 		id, ok := workflowID(c)
@@ -335,7 +299,7 @@ func ListRunsHandler(service *workflow.Service) gin.HandlerFunc {
 		if raw := c.Query("limit"); raw != "" {
 			parsed, err := strconv.Atoi(raw)
 			if err != nil || parsed <= 0 {
-				c.JSON(http.StatusBadRequest, errorResponse{Error: "invalid limit"})
+				writeError(c, http.StatusBadRequest, "invalid limit")
 				return
 			}
 			limit = parsed
@@ -365,27 +329,21 @@ func ListRunsHandler(service *workflow.Service) gin.HandlerFunc {
 // @Router /workflows/{id}/runs/{runId} [get]
 func GetRunHandler(service *workflow.Service) gin.HandlerFunc {
 	return func(c *gin.Context) {
-		user, ok := currentUser(c)
+		user, ok := requireUser(c)
 		if !ok {
-			c.JSON(http.StatusUnauthorized, errorResponse{Error: "missing bearer token"})
 			return
 		}
 		id, ok := workflowID(c)
 		if !ok {
 			return
 		}
-		runID, err := strconv.ParseInt(c.Param("runId"), 10, 64)
-		if err != nil || runID <= 0 {
-			c.JSON(http.StatusBadRequest, errorResponse{Error: "invalid run id"})
+		runID, ok := parseRunID(c)
+		if !ok {
 			return
 		}
 		view, err := service.GetRun(c.Request.Context(), user.ID, id, runID)
 		if err != nil {
-			if errors.Is(err, workflow.ErrNotFound) {
-				c.JSON(http.StatusNotFound, errorResponse{Error: "run not found"})
-				return
-			}
-			writeWorkflowError(c, err)
+			writeRunError(c, err)
 			return
 		}
 		c.JSON(http.StatusOK, view)

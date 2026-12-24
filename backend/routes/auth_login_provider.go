@@ -6,7 +6,6 @@ import (
 	"net/http"
 	"sort"
 
-	"github.com/gin-gonic/gin"
 	"golang.org/x/oauth2"
 
 	"github.com/hugoschool/area/backend/identity"
@@ -51,15 +50,6 @@ func (e *loginProviderError) Error() string { return e.message }
 
 func newLoginProviderError(status int, message string) error {
 	return &loginProviderError{status: status, message: message}
-}
-
-func writeLoginProviderError(c *gin.Context, err error) {
-	var providerErr *loginProviderError
-	if errors.As(err, &providerErr) {
-		c.JSON(providerErr.status, errorResponse{Error: providerErr.message})
-		return
-	}
-	c.JSON(http.StatusInternalServerError, errorResponse{Error: "internal error"})
 }
 
 type oidcLoginProvider struct {

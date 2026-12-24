@@ -27,7 +27,10 @@ type meResponse struct {
 // @Failure 401 {object} errorResponse
 // @Router /users/me [get]
 func MeHandler(c *gin.Context) {
-	user := c.MustGet("user").(models.User)
+	user, ok := requireUser(c)
+	if !ok {
+		return
+	}
 	c.JSON(http.StatusOK, meResponse{
 		ID:        user.ID,
 		Username:  user.Username,
@@ -56,14 +59,17 @@ type userProvidersResponse struct {
 // @Router /users/me/providers [get]
 func UserProvidersHandler(db *gorm.DB, registry *providers.Registry) gin.HandlerFunc {
 	return func(c *gin.Context) {
-		user := c.MustGet("user").(models.User)
+		user, ok := requireUser(c)
+		if !ok {
+			return
+		}
 
 		var accounts []models.OAuthAccount
 		if err := db.WithContext(c.Request.Context()).
 			Where("user_id = ?", user.ID).
 			Order("provider, id").
 			Find(&accounts).Error; err != nil {
-			c.JSON(http.StatusInternalServerError, errorResponse{Error: "internal error"})
+			writeInternalError(c)
 			return
 		}
 
@@ -97,12 +103,15 @@ func UserProvidersHandler(db *gorm.DB, registry *providers.Registry) gin.Handler
 // @Router /users/me/providers/{provider} [delete]
 func UserProviderUnlinkHandler(db *gorm.DB, service *workflow.Service) gin.HandlerFunc {
 	return func(c *gin.Context) {
-		user := c.MustGet("user").(models.User)
+		user, ok := requireUser(c)
+		if !ok {
+			return
+		}
 		providerID := c.Param("provider")
 
 		if service != nil {
 			if err := service.CleanupProviderWebhooks(c.Request.Context(), user.ID, providerID); err != nil {
-				c.JSON(http.StatusInternalServerError, errorResponse{Error: "internal error"})
+				writeInternalError(c)
 				return
 			}
 		}
@@ -111,11 +120,11 @@ func UserProviderUnlinkHandler(db *gorm.DB, service *workflow.Service) gin.Handl
 			Where("user_id = ? AND provider = ?", user.ID, providerID).
 			Delete(&models.OAuthAccount{})
 		if result.Error != nil {
-			c.JSON(http.StatusInternalServerError, errorResponse{Error: "internal error"})
+			writeInternalError(c)
 			return
 		}
 		if result.RowsAffected == 0 {
-			c.JSON(http.StatusNotFound, errorResponse{Error: "provider is not linked"})
+			writeError(c, http.StatusNotFound, "provider is not linked")
 			return
 		}
 

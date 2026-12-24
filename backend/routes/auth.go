@@ -72,30 +72,29 @@ func parseToken(signed, secret string) (int64, error) {
 func RegisterHandler(db *gorm.DB, jwtSecret string) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		var creds credentials
-		if err := c.ShouldBindJSON(&creds); err != nil {
-			c.JSON(http.StatusBadRequest, errorResponse{Error: "username and password are required"})
+		if !bindJSON(c, &creds, "username and password are required") {
 			return
 		}
 
 		hash, err := bcrypt.GenerateFromPassword([]byte(creds.Password), bcrypt.DefaultCost)
 		if err != nil {
-			c.JSON(http.StatusInternalServerError, errorResponse{Error: "internal error"})
+			writeInternalError(c)
 			return
 		}
 
 		user := models.User{Username: creds.Username, PasswordHash: string(hash)}
 		if err := db.WithContext(c.Request.Context()).Create(&user).Error; err != nil {
 			if errors.Is(err, gorm.ErrDuplicatedKey) {
-				c.JSON(http.StatusConflict, errorResponse{Error: "username already taken"})
+				writeError(c, http.StatusConflict, "username already taken")
 				return
 			}
-			c.JSON(http.StatusInternalServerError, errorResponse{Error: "internal error"})
+			writeInternalError(c)
 			return
 		}
 
 		token, err := makeToken(user.ID, jwtSecret)
 		if err != nil {
-			c.JSON(http.StatusInternalServerError, errorResponse{Error: "internal error"})
+			writeInternalError(c)
 			return
 		}
 		c.JSON(http.StatusCreated, tokenResponse{Token: token})
@@ -116,29 +115,28 @@ func RegisterHandler(db *gorm.DB, jwtSecret string) gin.HandlerFunc {
 func LoginHandler(db *gorm.DB, jwtSecret string) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		var creds credentials
-		if err := c.ShouldBindJSON(&creds); err != nil {
-			c.JSON(http.StatusBadRequest, errorResponse{Error: "username and password are required"})
+		if !bindJSON(c, &creds, "username and password are required") {
 			return
 		}
 
 		var user models.User
 		if err := db.WithContext(c.Request.Context()).Where("username = ?", creds.Username).First(&user).Error; err != nil {
 			if errors.Is(err, gorm.ErrRecordNotFound) {
-				c.JSON(http.StatusUnauthorized, errorResponse{Error: "invalid credentials"})
+				writeError(c, http.StatusUnauthorized, "invalid credentials")
 				return
 			}
-			c.JSON(http.StatusInternalServerError, errorResponse{Error: "internal error"})
+			writeInternalError(c)
 			return
 		}
 
 		if bcrypt.CompareHashAndPassword([]byte(user.PasswordHash), []byte(creds.Password)) != nil {
-			c.JSON(http.StatusUnauthorized, errorResponse{Error: "invalid credentials"})
+			writeError(c, http.StatusUnauthorized, "invalid credentials")
 			return
 		}
 
 		token, err := makeToken(user.ID, jwtSecret)
 		if err != nil {
-			c.JSON(http.StatusInternalServerError, errorResponse{Error: "internal error"})
+			writeInternalError(c)
 			return
 		}
 		c.JSON(http.StatusOK, tokenResponse{Token: token})
@@ -150,19 +148,19 @@ func AuthMiddleware(db *gorm.DB, jwtSecret string) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		token, ok := strings.CutPrefix(c.GetHeader("Authorization"), "Bearer ")
 		if !ok {
-			c.AbortWithStatusJSON(http.StatusUnauthorized, errorResponse{Error: "missing bearer token"})
+			abortWithError(c, http.StatusUnauthorized, "missing bearer token")
 			return
 		}
 
 		userID, err := parseToken(token, jwtSecret)
 		if err != nil {
-			c.AbortWithStatusJSON(http.StatusUnauthorized, errorResponse{Error: "invalid token"})
+			abortWithError(c, http.StatusUnauthorized, "invalid token")
 			return
 		}
 
 		var user models.User
 		if err := db.WithContext(c.Request.Context()).First(&user, userID).Error; err != nil {
-			c.AbortWithStatusJSON(http.StatusUnauthorized, errorResponse{Error: "invalid token"})
+			abortWithError(c, http.StatusUnauthorized, "invalid token")
 			return
 		}
 

@@ -65,7 +65,7 @@ func WebhookHandler(service *workflow.Service) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		body, err := io.ReadAll(http.MaxBytesReader(c.Writer, c.Request.Body, maxWebhookBody))
 		if err != nil {
-			c.JSON(http.StatusBadRequest, errorResponse{Error: "request body is too large"})
+			writeError(c, http.StatusBadRequest, "request body is too large")
 			return
 		}
 
@@ -73,12 +73,12 @@ func WebhookHandler(service *workflow.Service) gin.HandlerFunc {
 		if len(body) > 0 {
 			var decoded any
 			if err := json.Unmarshal(body, &decoded); err != nil {
-				c.JSON(http.StatusBadRequest, errorResponse{Error: "request body must be valid JSON"})
+				writeError(c, http.StatusBadRequest, "request body must be valid JSON")
 				return
 			}
 			object, ok := decoded.(map[string]any)
 			if !ok {
-				c.JSON(http.StatusBadRequest, errorResponse{Error: "request body must be a JSON object"})
+				writeError(c, http.StatusBadRequest, "request body must be a JSON object")
 				return
 			}
 			payload = object
@@ -86,7 +86,7 @@ func WebhookHandler(service *workflow.Service) gin.HandlerFunc {
 
 		eventKey := strings.TrimSpace(c.GetHeader("X-AREA-Event-ID"))
 		if len(eventKey) > maxEventKeyLength {
-			c.JSON(http.StatusBadRequest, errorResponse{Error: "X-AREA-Event-ID is too long"})
+			writeError(c, http.StatusBadRequest, "X-AREA-Event-ID is too long")
 			return
 		}
 		if eventKey == "" {
