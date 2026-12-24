@@ -21,12 +21,12 @@ const (
 	rssTickBatch        = 100
 )
 
-func (s *Service) syncRSSState(ctx context.Context, graph *Graph, trigger *models.WorkflowNode) error {
+func (m *triggerManager) syncRSSState(ctx context.Context, graph *Graph, trigger *models.WorkflowNode) error {
 	feedURL := strings.TrimSpace(stringParamValue(trigger.Params, "url"))
 	interval := intervalFor(trigger)
 	now := time.Now()
 
-	existing, err := s.store.TriggerState(ctx, graph.Workflow.ID)
+	existing, err := m.store.TriggerState(ctx, graph.Workflow.ID)
 	if err != nil {
 		return err
 	}
@@ -52,7 +52,7 @@ func (s *Service) syncRSSState(ctx context.Context, graph *Graph, trigger *model
 				nextRun = &now
 			}
 		}
-		return s.store.SaveRSSTriggerState(ctx, &models.WorkflowTriggerState{
+		return m.store.SaveRSSTriggerState(ctx, &models.WorkflowTriggerState{
 			WorkflowID: graph.Workflow.ID,
 			NodeID:     trigger.ID,
 			Cursor:     cursor,
@@ -62,7 +62,7 @@ func (s *Service) syncRSSState(ctx context.Context, graph *Graph, trigger *model
 	}
 
 	nextRun := now
-	return s.store.SaveRSSTriggerState(ctx, &models.WorkflowTriggerState{
+	return m.store.SaveRSSTriggerState(ctx, &models.WorkflowTriggerState{
 		WorkflowID: graph.Workflow.ID,
 		NodeID:     trigger.ID,
 		Cursor: map[string]any{
@@ -79,7 +79,11 @@ func (s *Service) syncRSSState(ctx context.Context, graph *Graph, trigger *model
 // TickRSS polls enabled RSS workflows whose next poll time is due. A failing
 // feed is rescheduled instead of stopping the rest of the batch.
 func (s *Service) TickRSS(ctx context.Context, now time.Time) error {
-	due, err := s.store.DueRSS(ctx, now, rssTickBatch)
+	return s.triggers.tickRSS(ctx, now)
+}
+
+func (m *triggerManager) tickRSS(ctx context.Context, now time.Time) error {
+	due, err := m.store.DueRSS(ctx, now, rssTickBatch)
 	if err != nil {
 		return err
 	}
@@ -87,15 +91,15 @@ func (s *Service) TickRSS(ctx context.Context, now time.Time) error {
 		if ctx.Err() != nil {
 			return nil
 		}
-		s.pollRSS(ctx, state, now)
+		m.pollRSS(ctx, state, now)
 	}
 	return nil
 }
 
-func (s *Service) pollRSS(ctx context.Context, state models.WorkflowTriggerState, now time.Time) {
-	graph, err := s.store.GetWorkflowByID(ctx, state.WorkflowID)
+func (m *triggerManager) pollRSS(ctx context.Context, state models.WorkflowTriggerState, now time.Time) {
+	graph, err := m.store.GetWorkflowByID(ctx, state.WorkflowID)
 	if err != nil {
-		_ = s.store.DeleteTriggerStates(ctx, state.WorkflowID)
+		_ = m.store.DeleteTriggerStates(ctx, state.WorkflowID)
 		return
 	}
 	if !graph.Workflow.Enabled {
@@ -103,12 +107,12 @@ func (s *Service) pollRSS(ctx context.Context, state models.WorkflowTriggerState
 	}
 	node, ok := graph.NodeByID(state.NodeID)
 	if !ok || node.Kind != KindAction {
-		_ = s.store.DeleteTriggerStates(ctx, state.WorkflowID)
+		_ = m.store.DeleteTriggerStates(ctx, state.WorkflowID)
 		return
 	}
-	def, known := s.catalog.Action(node.Service, node.Name)
+	def, known := m.catalog.Action(node.Service, node.Name)
 	if !known || def.Trigger != TriggerRSS {
-		_ = s.store.DeleteTriggerStates(ctx, state.WorkflowID)
+		_ = m.store.DeleteTriggerStates(ctx, state.WorkflowID)
 		return
 	}
 
@@ -117,7 +121,7 @@ func (s *Service) pollRSS(ctx context.Context, state models.WorkflowTriggerState
 	nextRun := now.Add(interval)
 	reschedule := func() {
 		state.NextRunAt = &nextRun
-		if saveErr := s.store.SaveRSSTriggerState(ctx, &state); saveErr != nil {
+		if saveErr := m.store.SaveRSSTriggerState(ctx, &state); saveErr != nil {
 			log.Printf("workflow: rescheduling rss workflow %d: %v", state.WorkflowID, saveErr)
 		}
 	}
@@ -126,13 +130,13 @@ func (s *Service) pollRSS(ctx context.Context, state models.WorkflowTriggerState
 		reschedule()
 		return
 	}
-	if s.feedFetcher == nil {
+	if m.feedFetcher == nil {
 		log.Printf("workflow: rss fetcher is not configured; skipping workflow %d", state.WorkflowID)
 		reschedule()
 		return
 	}
 
-	feed, err := s.feedFetcher(ctx, feedURL)
+	feed, err := m.feedFetcher(ctx, feedURL)
 	if err != nil {
 		if ctx.Err() != nil {
 			return
@@ -176,7 +180,7 @@ func (s *Service) pollRSS(ctx context.Context, state models.WorkflowTriggerState
 		}
 		cursor[cursorRSSInitKey] = true
 		cursor[cursorRSSSeenKey] = trimSeen(baseline, maxTrackedFeedItems)
-		s.saveRSSState(ctx, &state, cursor, now, nextRun)
+		m.saveRSSState(ctx, &state, cursor, now, nextRun)
 		return
 	}
 
@@ -188,7 +192,7 @@ func (s *Service) pollRSS(ctx context.Context, state models.WorkflowTriggerState
 		}
 		eventKey := fmt.Sprintf("rss:%d:%s", node.ID, id)
 		payload := rssPayload(feed.Title, item, id)
-		if _, _, triggerErr := s.triggerGraph(ctx, graph, node, SourceRSS, eventKey, payload, true); triggerErr != nil {
+		if _, _, triggerErr := m.triggerRun(ctx, graph, node, SourceRSS, eventKey, payload, true); triggerErr != nil {
 			if ctx.Err() != nil {
 				return
 			}
@@ -199,14 +203,14 @@ func (s *Service) pollRSS(ctx context.Context, state models.WorkflowTriggerState
 		seen = append(seen, id)
 	}
 	cursor[cursorRSSSeenKey] = trimSeen(seen, maxTrackedFeedItems)
-	s.saveRSSState(ctx, &state, cursor, now, nextRun)
+	m.saveRSSState(ctx, &state, cursor, now, nextRun)
 }
 
-func (s *Service) saveRSSState(ctx context.Context, state *models.WorkflowTriggerState, cursor map[string]any, lastRun, nextRun time.Time) {
+func (m *triggerManager) saveRSSState(ctx context.Context, state *models.WorkflowTriggerState, cursor map[string]any, lastRun, nextRun time.Time) {
 	state.Cursor = cursor
 	state.LastRunAt = &lastRun
 	state.NextRunAt = &nextRun
-	if err := s.store.SaveRSSTriggerState(ctx, state); err != nil {
+	if err := m.store.SaveRSSTriggerState(ctx, state); err != nil {
 		log.Printf("workflow: saving rss state for workflow %d: %v", state.WorkflowID, err)
 	}
 }
