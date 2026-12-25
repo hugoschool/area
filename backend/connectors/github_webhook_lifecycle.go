@@ -74,9 +74,11 @@ func githubWebhookConfig(request githubWebhookRequest) map[string]any {
 	}
 }
 
-type githubWebhookProvisioner struct{}
+type githubWebhookProvisioner struct {
+	runtime *Runtime
+}
 
-func (githubWebhookProvisioner) CreateWebhook(ctx context.Context, request githubWebhookRequest) (int64, error) {
+func (p githubWebhookProvisioner) CreateWebhook(ctx context.Context, request githubWebhookRequest) (int64, error) {
 	owner, repo, _, err := parseGitHubRepo(request.Repo)
 	if err != nil {
 		return 0, err
@@ -91,7 +93,7 @@ func (githubWebhookProvisioner) CreateWebhook(ctx context.Context, request githu
 	if err != nil {
 		return 0, err
 	}
-	api, err := newGitHubAPI(request.AccountToken)
+	api, err := p.runtime.newGitHubAPI(request.AccountToken)
 	if err != nil {
 		return 0, err
 	}
@@ -116,7 +118,7 @@ func (githubWebhookProvisioner) CreateWebhook(ctx context.Context, request githu
 	return created.ID, nil
 }
 
-func (githubWebhookProvisioner) UpdateWebhook(ctx context.Context, request githubWebhookRequest) error {
+func (p githubWebhookProvisioner) UpdateWebhook(ctx context.Context, request githubWebhookRequest) error {
 	if request.HookID <= 0 {
 		return errors.New("github: webhook hook id is required")
 	}
@@ -128,7 +130,7 @@ func (githubWebhookProvisioner) UpdateWebhook(ctx context.Context, request githu
 	if err != nil {
 		return err
 	}
-	api, err := newGitHubAPI(request.AccountToken)
+	api, err := p.runtime.newGitHubAPI(request.AccountToken)
 	if err != nil {
 		return err
 	}
@@ -141,7 +143,7 @@ func (githubWebhookProvisioner) UpdateWebhook(ctx context.Context, request githu
 	return err
 }
 
-func (githubWebhookProvisioner) DeleteWebhook(ctx context.Context, request githubWebhookRequest) error {
+func (p githubWebhookProvisioner) DeleteWebhook(ctx context.Context, request githubWebhookRequest) error {
 	if request.HookID <= 0 {
 		return errors.New("github: webhook hook id is required")
 	}
@@ -149,7 +151,7 @@ func (githubWebhookProvisioner) DeleteWebhook(ctx context.Context, request githu
 	if err != nil {
 		return err
 	}
-	api, err := newGitHubAPI(request.AccountToken)
+	api, err := p.runtime.newGitHubAPI(request.AccountToken)
 	if err != nil {
 		return err
 	}
@@ -172,9 +174,11 @@ func (githubWebhookProvisioner) DeleteWebhook(ctx context.Context, request githu
 	return nil
 }
 
-type githubProviderWebhookLifecycle struct{}
+type githubProviderWebhookLifecycle struct {
+	runtime *Runtime
+}
 
-func (githubProviderWebhookLifecycle) SyncWebhook(ctx context.Context, request workflow.ProviderWebhookSyncRequest) (map[string]any, error) {
+func (l githubProviderWebhookLifecycle) SyncWebhook(ctx context.Context, request workflow.ProviderWebhookSyncRequest) (map[string]any, error) {
 	repo := strings.TrimSpace(stringParam(request.Params, "repo"))
 	if repo == "" {
 		return nil, workflow.ValidationErrorf("github %q requires a repository", request.TriggerName)
@@ -183,7 +187,7 @@ func (githubProviderWebhookLifecycle) SyncWebhook(ctx context.Context, request w
 	if err != nil {
 		return nil, workflow.ValidationErrorf("%v", err)
 	}
-	provisioner := githubWebhookProvisioner{}
+	provisioner := githubWebhookProvisioner(l)
 	hookRequest := githubWebhookRequest{
 		AccountToken: request.AccountToken,
 		Repo:         full,
@@ -238,12 +242,12 @@ func (githubProviderWebhookLifecycle) SyncWebhook(ctx context.Context, request w
 	return encodeGitHubWebhookMetadata(full, metadata.HookID), nil
 }
 
-func (githubProviderWebhookLifecycle) DeleteWebhook(ctx context.Context, request workflow.ProviderWebhookRemoveRequest) error {
+func (l githubProviderWebhookLifecycle) DeleteWebhook(ctx context.Context, request workflow.ProviderWebhookRemoveRequest) error {
 	metadata, err := decodeGitHubWebhookMetadata(request.Metadata)
 	if err != nil {
 		return err
 	}
-	return githubWebhookProvisioner{}.DeleteWebhook(ctx, githubWebhookRequest{
+	return githubWebhookProvisioner(l).DeleteWebhook(ctx, githubWebhookRequest{
 		AccountToken: request.AccountToken,
 		Repo:         metadata.Repo,
 		HookID:       metadata.HookID,

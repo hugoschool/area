@@ -11,7 +11,6 @@ import (
 	"log"
 	"os"
 	"strings"
-	"sync"
 	"time"
 
 	"gorm.io/gorm"
@@ -20,16 +19,12 @@ import (
 )
 
 const (
-	runRetention                 = 30 * 24 * time.Hour
-	eventRetention               = 7 * 24 * time.Hour
-	pendingRecoveryInterval      = 30 * time.Second
-	pendingRecoveryBatch         = 100
-	defaultLeaseDuration         = 30 * time.Second
-	defaultStaleRecoveryInterval = 30 * time.Second
-	defaultSchedulerInterval     = 10 * time.Second
-	defaultPurgeInterval         = 6 * time.Hour
-	timerLeaderLockKey           = "area:leader:timers"
-	purgeLeaderLockKey           = "area:leader:purge"
+	runRetention             = 30 * 24 * time.Hour
+	eventRetention           = 7 * 24 * time.Hour
+	defaultSchedulerInterval = 10 * time.Second
+	defaultPurgeInterval     = 6 * time.Hour
+	timerLeaderLockKey       = "area:leader:timers"
+	purgeLeaderLockKey       = "area:leader:purge"
 )
 
 type Options struct {
@@ -58,22 +53,11 @@ type TriggerRequest struct {
 type Service struct {
 	store   *Store
 	catalog *Catalog
-	engine  *Engine
 	db      *gorm.DB
 	opts    Options
 
-	queue     chan int64
-	startOnce sync.Once
-	started   bool
-	mu        sync.Mutex
-
-	stop     chan struct{}
-	stopOnce sync.Once
-	cancel   context.CancelFunc
-	wg       sync.WaitGroup
-
-	activeMu sync.Mutex
-	active   map[int64]bool
+	runner   *runner
+	triggers *triggerManager
 
 	// lockSlots bounds concurrent workflow lock holders so they cannot exhaust
 	// the database pool that their own queries need.
@@ -81,40 +65,6 @@ type Service struct {
 
 	timerKey string
 	purgeKey string
-
-	feedFetcher FeedFetcher
-}
-
-func (s *Service) activateRun(id int64) bool {
-	s.activeMu.Lock()
-	defer s.activeMu.Unlock()
-	if s.active[id] {
-		return false
-	}
-	s.active[id] = true
-	return true
-}
-
-func (s *Service) deactivateRun(id int64) {
-	s.activeMu.Lock()
-	delete(s.active, id)
-	s.activeMu.Unlock()
-}
-
-func (s *Service) activeRunSet() map[int64]bool {
-	s.activeMu.Lock()
-	defer s.activeMu.Unlock()
-	out := make(map[int64]bool, len(s.active))
-	for id := range s.active {
-		out[id] = true
-	}
-	return out
-}
-
-func (s *Service) clearActiveRuns() {
-	s.activeMu.Lock()
-	s.active = map[int64]bool{}
-	s.activeMu.Unlock()
 }
 
 func NewService(db *gorm.DB, catalog *Catalog, opts Options) *Service {
@@ -150,20 +100,19 @@ func NewService(db *gorm.DB, catalog *Catalog, opts Options) *Service {
 	}
 	opts.PublicBaseURL = strings.TrimRight(opts.PublicBaseURL, "/")
 	store := NewStore(db)
-	return &Service{
-		store:       store,
-		catalog:     catalog,
-		engine:      NewEngine(catalog, WithAccountResolver(store)),
-		db:          db,
-		opts:        opts,
-		queue:       make(chan int64, opts.QueueSize),
-		stop:        make(chan struct{}),
-		active:      map[int64]bool{},
-		lockSlots:   newAdvisoryLockSlots(db),
-		timerKey:    timerLeaderLockKey,
-		purgeKey:    purgeLeaderLockKey,
-		feedFetcher: opts.FeedFetcher,
+	engine := NewEngine(catalog, WithAccountResolver(store))
+	service := &Service{
+		store:     store,
+		catalog:   catalog,
+		db:        db,
+		opts:      opts,
+		lockSlots: newAdvisoryLockSlots(db),
+		timerKey:  timerLeaderLockKey,
+		purgeKey:  purgeLeaderLockKey,
 	}
+	service.runner = newRunner(store, catalog, engine, opts, service.lockWorkflow)
+	service.triggers = newTriggerManager(store, catalog, opts, service.triggerGraph)
+	return service
 }
 
 func defaultWorkerID() string {
@@ -183,91 +132,14 @@ func (s *Service) Catalog() *Catalog {
 }
 
 func (s *Service) Start(ctx context.Context) {
-	s.startOnce.Do(func() {
-		s.mu.Lock()
-		s.started = true
-		s.mu.Unlock()
-
-		if s.opts.Sync {
-			return
-		}
-
-		runCtx, cancel := context.WithCancel(ctx)
-		s.mu.Lock()
-		s.cancel = cancel
-		s.mu.Unlock()
-
-		// Close the stop channel as soon as the service context ends so any
-		// handler blocked on the queue can return instead of waiting for a
-		// worker that will never pick the run up.
-		go func() {
-			<-runCtx.Done()
-			s.markStopped()
-		}()
-
-		for index := 0; index < s.opts.Workers; index++ {
-			s.wg.Add(1)
-			go func() {
-				defer s.wg.Done()
-				s.worker(runCtx)
-			}()
-		}
-		s.wg.Add(1)
-		go func() {
-			defer s.wg.Done()
-			s.scheduler(runCtx)
-		}()
-		s.wg.Add(1)
-		go func() {
-			defer s.wg.Done()
-			s.purgeLoop(runCtx)
-		}()
-		s.wg.Add(1)
-		go func() {
-			defer s.wg.Done()
-			s.pendingLoop(runCtx)
-		}()
-		s.wg.Add(1)
-		go func() {
-			defer s.wg.Done()
-			s.leaseLoop(runCtx)
-		}()
-	})
+	s.runner.start(ctx, s.scheduler, s.purgeLoop)
 }
 
 // Stop signals in-flight dispatchers, cancels background work and waits for
 // the workers and periodic loops to return. Runs that were created but never
 // picked up stay pending and are recovered on the next Start.
 func (s *Service) Stop() {
-	s.markStopped()
-	s.mu.Lock()
-	cancel := s.cancel
-	s.mu.Unlock()
-	if cancel != nil {
-		cancel()
-	}
-	s.wg.Wait()
-	s.clearActiveRuns()
-}
-
-func (s *Service) markStopped() {
-	s.stopOnce.Do(func() {
-		close(s.stop)
-	})
-}
-
-func (s *Service) worker(ctx context.Context) {
-	for {
-		select {
-		case <-ctx.Done():
-			return
-		case runID := <-s.queue:
-			func() {
-				defer s.deactivateRun(runID)
-				_ = s.ProcessRun(ctx, runID)
-			}()
-		}
-	}
+	s.runner.stop()
 }
 
 func (s *Service) scheduler(ctx context.Context) {
@@ -344,63 +216,6 @@ func sleepContext(ctx context.Context, duration time.Duration) bool {
 	}
 }
 
-// pendingLoop re-dispatches runs that were persisted but never picked up by a
-// worker, for example because the request that created them was cancelled or
-// because the service was stopped. Runs already queued or executing are skipped,
-// and only older pending runs are retried so a run already waiting in the queue
-// is not enqueued again on every tick.
-func (s *Service) pendingLoop(ctx context.Context) {
-	s.recoverPending(ctx, time.Time{})
-	ticker := time.NewTicker(pendingRecoveryInterval)
-	defer ticker.Stop()
-	for {
-		select {
-		case <-ctx.Done():
-			return
-		case now := <-ticker.C:
-			s.recoverPending(ctx, now.Add(-pendingRecoveryInterval))
-		}
-	}
-}
-
-func (s *Service) recoverPending(ctx context.Context, createdBefore time.Time) {
-	active := s.activeRunSet()
-	ids, err := s.store.PendingRunIDs(ctx, createdBefore, pendingRecoveryBatch+len(active))
-	if err != nil {
-		log.Printf("workflow: recovering pending runs: %v", err)
-		return
-	}
-	for _, id := range ids {
-		if ctx.Err() != nil {
-			return
-		}
-		if active[id] {
-			continue
-		}
-		s.dispatch(ctx, id)
-	}
-}
-
-func (s *Service) leaseLoop(ctx context.Context) {
-	s.expireStaleRuns(ctx, time.Now())
-	ticker := time.NewTicker(s.opts.StaleRecoveryInterval)
-	defer ticker.Stop()
-	for {
-		select {
-		case <-ctx.Done():
-			return
-		case now := <-ticker.C:
-			s.expireStaleRuns(ctx, now)
-		}
-	}
-}
-
-func (s *Service) expireStaleRuns(ctx context.Context, now time.Time) {
-	if _, err := s.store.FailExpiredRuns(ctx, now, s.opts.LeaseDuration); err != nil && ctx.Err() == nil {
-		log.Printf("workflow: expiring stale runs: %v", err)
-	}
-}
-
 func (s *Service) ListWorkflows(ctx context.Context, userID int64) ([]WorkflowSummary, error) {
 	workflows, err := s.store.ListWorkflows(ctx, userID)
 	if err != nil {
@@ -446,8 +261,8 @@ func (s *Service) CreateWorkflow(ctx context.Context, userID int64, input Workfl
 	if err != nil {
 		return WorkflowView{}, err
 	}
-	if err := s.syncTriggerResources(ctx, graph); err != nil {
-		_ = s.store.DeleteWorkflow(ctx, userID, graph.Workflow.ID)
+	if err := s.triggers.syncResources(ctx, graph); err != nil {
+		s.triggers.rollbackCreatedWorkflow(ctx, userID, graph.Workflow.ID)
 		return WorkflowView{}, err
 	}
 	graph, err = s.store.GetWorkflowByID(ctx, graph.Workflow.ID)
@@ -478,11 +293,7 @@ func (s *Service) ReplaceWorkflow(ctx context.Context, userID, workflowID int64,
 	if err != nil {
 		return WorkflowView{}, err
 	}
-	previousToken, err := s.store.WebhookTokenRecord(ctx, workflowID)
-	if err != nil {
-		return WorkflowView{}, err
-	}
-	previousStates, err := s.store.TriggerStates(ctx, workflowID)
+	snapshot, err := s.triggers.snapshotTriggers(ctx, workflowID)
 	if err != nil {
 		return WorkflowView{}, err
 	}
@@ -492,24 +303,8 @@ func (s *Service) ReplaceWorkflow(ctx context.Context, userID, workflowID int64,
 	if err != nil {
 		return WorkflowView{}, err
 	}
-	if err := s.syncTriggerResources(ctx, graph); err != nil {
-		restoreInput := graphInput(previous)
-		restoreNodes, restoreEdges := buildModels(restoreInput)
-		if _, restoreErr := s.store.ReplaceWorkflow(ctx, userID, workflowID, previous.Workflow.Name, previous.Workflow.Enabled, restoreNodes, restoreEdges); restoreErr != nil {
-			log.Printf("workflow: restoring workflow %d after trigger sync failure: %v", workflowID, restoreErr)
-		} else {
-			if restoreErr := s.store.RestoreWebhookToken(ctx, workflowID, previousToken); restoreErr != nil {
-				log.Printf("workflow: restoring webhook token for workflow %d: %v", workflowID, restoreErr)
-			}
-			if restoreErr := s.store.RestoreTriggerStates(ctx, workflowID, previousStates); restoreErr != nil {
-				log.Printf("workflow: restoring trigger states for workflow %d: %v", workflowID, restoreErr)
-			}
-			if restored, getErr := s.store.GetWorkflowByID(ctx, workflowID); getErr != nil {
-				log.Printf("workflow: reloading restored workflow %d after trigger sync failure: %v", workflowID, getErr)
-			} else if syncErr := s.reconcileProviderWebhook(ctx, restored); syncErr != nil {
-				log.Printf("workflow: reconciling provider webhook for restored workflow %d: %v", workflowID, syncErr)
-			}
-		}
+	if err := s.triggers.syncResources(ctx, graph); err != nil {
+		s.triggers.restoreReplacedWorkflow(ctx, userID, workflowID, previous, snapshot)
 		return WorkflowView{}, err
 	}
 	graph, err = s.store.GetWorkflowByID(ctx, graph.Workflow.ID)
@@ -543,15 +338,9 @@ func (s *Service) SetEnabled(ctx context.Context, userID, workflowID int64, enab
 	if err != nil {
 		return WorkflowView{}, err
 	}
-	if err := s.syncTriggerResources(ctx, graph); err != nil {
+	if err := s.triggers.syncResources(ctx, graph); err != nil {
 		if previousEnabled != enabled {
-			if _, restoreErr := s.store.SetEnabled(ctx, userID, workflowID, previousEnabled); restoreErr != nil {
-				log.Printf("workflow: restoring enabled state of workflow %d after trigger sync failure: %v", workflowID, restoreErr)
-			} else if restored, getErr := s.store.GetWorkflowByID(ctx, workflowID); getErr != nil {
-				log.Printf("workflow: reloading workflow %d after restoring enabled state: %v", workflowID, getErr)
-			} else if syncErr := s.syncTriggerResources(ctx, restored); syncErr != nil {
-				log.Printf("workflow: reconciling triggers for workflow %d after restoring enabled state: %v", workflowID, syncErr)
-			}
+			s.triggers.restoreEnabledState(ctx, userID, workflowID, previousEnabled)
 		}
 		return WorkflowView{}, err
 	}
@@ -583,7 +372,7 @@ func (s *Service) DeleteWorkflow(ctx context.Context, userID, workflowID int64) 
 	if err != nil {
 		return err
 	}
-	if err := s.removeProviderWebhook(ctx, graph); err != nil {
+	if err := s.triggers.removeProviderWebhook(ctx, graph); err != nil {
 		return err
 	}
 	return s.store.DeleteWorkflow(ctx, userID, workflowID)
@@ -724,213 +513,23 @@ func (s *Service) triggerGraph(ctx context.Context, graph *Graph, trigger *model
 	}
 
 	if s.opts.Sync {
-		_ = s.ProcessRun(ctx, run.ID)
+		_ = s.runner.processRun(ctx, run.ID)
 		finished, err := s.store.GetRunByID(ctx, run.ID)
 		if err != nil {
 			return nil, false, err
 		}
 		return finished, false, nil
 	}
-	s.dispatch(ctx, run.ID)
+	s.runner.dispatch(ctx, run.ID)
 	return run, false, nil
 }
 
-func (s *Service) dispatch(ctx context.Context, runID int64) {
-	s.mu.Lock()
-	started := s.started
-	s.mu.Unlock()
-	if !started {
-		// The worker pool has not been started (for example in tests that use
-		// Sync mode). Process in the background so the caller is not blocked.
-		go func() {
-			_ = s.ProcessRun(context.Background(), runID)
-		}()
-		return
-	}
-	select {
-	case <-ctx.Done():
-		return
-	case <-s.stop:
-		return
-	default:
-	}
-	if !s.activateRun(runID) {
-		return
-	}
-	// Block until a worker can take the run instead of spawning one goroutine
-	// per overflow event. This applies backpressure and keeps the number of
-	// concurrent database workers bounded. A cancelled request or a stopped
-	// service leaves the run pending; pendingLoop or the next Start recovers it.
-	select {
-	case s.queue <- runID:
-	case <-ctx.Done():
-		s.deactivateRun(runID)
-	case <-s.stop:
-		s.deactivateRun(runID)
-	}
-}
-
 func (s *Service) ProcessRun(ctx context.Context, runID int64) error {
-	run, claimed, err := s.store.ClaimRun(ctx, runID, s.opts.WorkerID, s.opts.LeaseDuration)
-	if err != nil {
-		return err
-	}
-	if !claimed {
-		return nil
-	}
-
-	runCtx, cancelRun := context.WithCancel(ctx)
-	heartbeatDone := make(chan struct{})
-	leaseUntil := time.Time{}
-	if run.LeaseExpiresAt != nil {
-		leaseUntil = *run.LeaseExpiresAt
-	}
-	go func() {
-		defer close(heartbeatDone)
-		s.heartbeatRun(runCtx, cancelRun, run.ID, leaseUntil)
-	}()
-
-	err = s.processClaimedRun(runCtx, run)
-	cancelRun()
-	<-heartbeatDone
-	return err
-}
-
-func (s *Service) heartbeatRun(ctx context.Context, cancel context.CancelFunc, runID int64, leaseUntil time.Time) {
-	if leaseUntil.IsZero() {
-		leaseUntil = time.Now().Add(s.opts.LeaseDuration)
-	}
-	ticker := time.NewTicker(s.opts.HeartbeatInterval)
-	defer ticker.Stop()
-
-	for {
-		select {
-		case <-ctx.Done():
-			return
-		case <-ticker.C:
-			renewStart := time.Now()
-			owned, err := s.store.RenewRunLease(ctx, runID, s.opts.WorkerID, s.opts.LeaseDuration)
-			if err != nil {
-				if ctx.Err() != nil {
-					return
-				}
-				log.Printf("workflow: renewing lease for run %d: %v", runID, err)
-				// Retry on the next heartbeat only if it will still land before
-				// the lease expires; otherwise stop before the lease is lost.
-				if !time.Now().Add(s.opts.HeartbeatInterval).Before(leaseUntil) {
-					cancel()
-					return
-				}
-				continue
-			}
-			if !owned {
-				cancel()
-				return
-			}
-			// RenewRunLease writes expiration from a timestamp taken after
-			// renewStart, so this local deadline is never later than the stored
-			// lease.
-			leaseUntil = renewStart.Add(s.opts.LeaseDuration)
-		}
-	}
-}
-
-func (s *Service) processClaimedRun(ctx context.Context, claimed *models.WorkflowRun) error {
-	release, err := s.lockWorkflow(ctx, claimed.WorkflowID)
-	if err != nil {
-		_ = s.store.FinishRun(context.WithoutCancel(ctx), claimed.ID, s.opts.WorkerID, models.RunFailed, err.Error())
-		return err
-	}
-	defer release()
-
-	// Recording the final status must still happen when shutdown cancels the
-	// run context, otherwise the row is left in "running".
-	finalCtx := context.WithoutCancel(ctx)
-
-	run, err := s.store.GetRunByID(ctx, claimed.ID)
-	if err != nil {
-		if errors.Is(err, ErrNotFound) {
-			return nil
-		}
-		return err
-	}
-	if run.Status != models.RunRunning || run.WorkerID != s.opts.WorkerID {
-		return nil
-	}
-
-	graph, err := s.store.GetWorkflowByID(ctx, run.WorkflowID)
-	if err != nil {
-		_ = s.store.FinishRun(finalCtx, run.ID, s.opts.WorkerID, models.RunFailed, "workflow no longer exists")
-		return nil
-	}
-	if !graph.Workflow.Enabled {
-		_ = s.store.FinishRun(finalCtx, run.ID, s.opts.WorkerID, models.RunFailed, "workflow is disabled")
-		return nil
-	}
-	if err := s.validateGraph(graph, true); err != nil {
-		_ = s.store.FinishRun(finalCtx, run.ID, s.opts.WorkerID, models.RunFailed, err.Error())
-		return nil
-	}
-
-	triggerID := int64(0)
-	if run.TriggerNodeID != nil {
-		triggerID = *run.TriggerNodeID
-	} else if trigger, ok := graph.TriggerNode(); ok {
-		triggerID = trigger.ID
-	}
-	if triggerID == 0 {
-		_ = s.store.FinishRun(finalCtx, run.ID, s.opts.WorkerID, models.RunFailed, "workflow has no trigger")
-		return nil
-	}
-
-	err = s.engine.Execute(ctx, ExecutionInput{
-		WorkflowID:    graph.Workflow.ID,
-		RunID:         run.ID,
-		UserID:        graph.Workflow.UserID,
-		TriggerNodeID: triggerID,
-		Event: Event{
-			Payload:    cloneMap(run.Payload),
-			ReceivedAt: run.CreatedAt,
-			EventKey:   run.EventKey,
-			Source:     run.TriggerSource,
-		},
-		Graph: graph,
-	}, s.store)
-	if err != nil {
-		_ = s.store.FinishRun(finalCtx, run.ID, s.opts.WorkerID, models.RunFailed, err.Error())
-		return err
-	}
-	_ = s.store.FinishRun(finalCtx, run.ID, s.opts.WorkerID, models.RunSucceeded, "")
-	return nil
+	return s.runner.processRun(ctx, runID)
 }
 
 func (s *Service) TickTimers(ctx context.Context, now time.Time) error {
-	due, err := s.store.DueTimers(ctx, now, 100)
-	if err != nil {
-		return err
-	}
-	for _, timer := range due {
-		graph, err := s.store.GetWorkflowByID(ctx, timer.WorkflowID)
-		if err != nil {
-			_ = s.store.DeleteTriggerStates(ctx, timer.WorkflowID)
-			continue
-		}
-		node, ok := graph.NodeByID(timer.NodeID)
-		if !ok || node.Kind != KindAction {
-			_ = s.store.DeleteTriggerStates(ctx, timer.WorkflowID)
-			continue
-		}
-		eventKey := fmt.Sprintf("timer:%d:%d", node.ID, timer.NextRunAt.Unix())
-		_, _, _ = s.triggerGraph(ctx, graph, node, SourceTimer, eventKey, timerPayload(node, timer.NextRunAt), true)
-		next, err := nextTimerRun(node, now)
-		if err != nil {
-			log.Printf("workflow: scheduling timer for workflow %d node %d: %v", timer.WorkflowID, timer.NodeID, err)
-			_ = s.store.DeleteTriggerStates(ctx, timer.WorkflowID)
-			continue
-		}
-		_ = s.store.AdvanceTimer(ctx, timer.WorkflowID, timer.NodeID, timer.NextRunAt, now, next)
-	}
-	return nil
+	return s.triggers.tickTimers(ctx, now)
 }
 
 func (s *Service) ListRuns(ctx context.Context, userID, workflowID int64, limit int) ([]models.WorkflowRun, error) {
@@ -1036,67 +635,6 @@ func (s *Service) normalizeInput(input WorkflowInput) WorkflowInput {
 		edge.Branch = strings.TrimSpace(edge.Branch)
 	}
 	return input
-}
-
-func (s *Service) syncTriggerResources(ctx context.Context, graph *Graph) error {
-	trigger, ok := graph.TriggerNode()
-	if !ok {
-		_ = s.store.DeleteWebhookToken(ctx, graph.Workflow.ID)
-		_ = s.store.DeleteTriggerStates(ctx, graph.Workflow.ID)
-		return s.removeProviderWebhook(ctx, graph)
-	}
-
-	def, known := s.catalog.Action(trigger.Service, trigger.Name)
-	_, hasWebhookHandler := s.catalog.ActionWebhookHandler(trigger.Service, trigger.Name)
-	providerWebhook := known && def.Trigger == TriggerWebhook && hasWebhookHandler
-
-	if known && def.Trigger == TriggerWebhook && !hasWebhookHandler {
-		if _, err := s.store.EnsureWebhookToken(ctx, graph.Workflow.ID, trigger.ID); err != nil {
-			return err
-		}
-	} else if err := s.store.DeleteWebhookToken(ctx, graph.Workflow.ID); err != nil {
-		return err
-	}
-
-	switch {
-	case known && def.Trigger == TriggerTimer:
-		next, err := nextTimerRun(trigger, time.Now())
-		if err != nil {
-			return invalid("timer trigger %q: %v", trigger.NodeRef, err)
-		}
-		if err := s.store.ReplaceTriggerStates(ctx, graph.Workflow.ID, trigger.ID, next); err != nil {
-			return err
-		}
-	case known && def.Trigger == TriggerRSS:
-		if !graph.Workflow.Enabled {
-			return s.store.DeleteTriggerStates(ctx, graph.Workflow.ID)
-		}
-		if err := s.syncRSSState(ctx, graph, trigger); err != nil {
-			return err
-		}
-	default:
-		if err := s.store.DeleteTriggerStates(ctx, graph.Workflow.ID); err != nil {
-			return err
-		}
-	}
-
-	if providerWebhook {
-		return s.syncProviderWebhook(ctx, graph, trigger)
-	}
-	return s.removeProviderWebhook(ctx, graph)
-}
-
-func (s *Service) reconcileProviderWebhook(ctx context.Context, graph *Graph) error {
-	trigger, ok := graph.TriggerNode()
-	if !ok {
-		return s.removeProviderWebhook(ctx, graph)
-	}
-	def, known := s.catalog.Action(trigger.Service, trigger.Name)
-	_, hasWebhookHandler := s.catalog.ActionWebhookHandler(trigger.Service, trigger.Name)
-	if known && def.Trigger == TriggerWebhook && hasWebhookHandler {
-		return s.syncProviderWebhook(ctx, graph, trigger)
-	}
-	return s.removeProviderWebhook(ctx, graph)
 }
 
 func graphInput(graph *Graph) WorkflowInput {

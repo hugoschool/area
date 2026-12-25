@@ -2,99 +2,99 @@ package routes
 
 import (
 	"net/http"
-	"os"
 
 	"github.com/gin-gonic/gin"
 	swaggerFiles "github.com/swaggo/files"
 	ginSwagger "github.com/swaggo/gin-swagger"
+	"gorm.io/gorm"
 
+	"github.com/hugoschool/area/backend/config"
 	"github.com/hugoschool/area/backend/connectors"
-	"github.com/hugoschool/area/backend/database"
 	"github.com/hugoschool/area/backend/providers"
 	"github.com/hugoschool/area/backend/workflow"
 )
 
-type routeOptions struct {
-	workflows *workflow.Service
+// Dependencies are the explicit runtime dependencies of the HTTP routes.
+type Dependencies struct {
+	DB        *gorm.DB
+	Config    config.Config
+	Registry  *providers.Registry
+	Workflows *workflow.Service
 }
 
-type Option func(*routeOptions)
-
-func WithWorkflowService(service *workflow.Service) Option {
-	return func(options *routeOptions) {
-		options.workflows = service
-	}
-}
-
-func NewWorkflowService(sync bool) *workflow.Service {
+func NewWorkflowService(db *gorm.DB, registry *providers.Registry, cfg config.Config, sync bool) *workflow.Service {
 	catalog := workflow.NewCatalog()
-	if err := connectors.Register(catalog); err != nil {
+	runtime := connectors.NewRuntime(connectors.Dependencies{
+		DB:                  db,
+		Providers:           registry,
+		GitHubAPIBaseURL:    cfg.Connectors.GitHubAPIBaseURL,
+		AllowPrivateTargets: cfg.Connectors.AllowPrivateTargets,
+	})
+	if err := connectors.Register(catalog, runtime); err != nil {
 		panic(err)
 	}
-	return workflow.NewService(database.DB(), catalog, workflow.Options{
+	return workflow.NewService(db, catalog, workflow.Options{
 		Sync:          sync,
-		PublicBaseURL: os.Getenv("PUBLIC_BASE_URL"),
-		FeedFetcher:   connectors.FetchFeed,
+		PublicBaseURL: cfg.Auth.PublicBaseURL,
+		FeedFetcher:   runtime.FetchFeed,
 	})
 }
 
-func RegisterRoutes(router gin.IRouter, options ...Option) {
-	settings := &routeOptions{}
-	for _, option := range options {
-		option(settings)
-	}
-	if settings.workflows == nil {
-		settings.workflows = NewWorkflowService(false)
+func RegisterRoutes(router gin.IRouter, deps Dependencies) {
+	if deps.DB == nil || deps.Registry == nil || deps.Workflows == nil {
+		panic("routes: DB, registry and workflow service are required")
 	}
 
-	registry := providers.Default()
-	oauthHandler := NewOAuthHandler(registry)
-	authHandler := NewAuthHandler(registry)
+	registry := deps.Registry
+	jwtSecret := deps.Config.Auth.JWTSecret
+	auth := AuthMiddleware(deps.DB, jwtSecret)
+	oauthHandler := NewOAuthHandler(registry, deps.DB, deps.Config)
+	authHandler := NewAuthHandler(registry, deps.DB, deps.Config)
 
 	// System
 	router.GET("/ping", PingHandler)
-	router.GET("/health", HealthHandler)
+	router.GET("/health", HealthHandler(deps.DB))
 	router.GET("/version", VersionHandler)
 
 	// Auth
-	router.POST("/login", LoginHandler)
-	router.POST("/register", RegisterHandler)
+	router.POST("/login", LoginHandler(deps.DB, jwtSecret))
+	router.POST("/register", RegisterHandler(deps.DB, jwtSecret))
 	router.GET("/auth/providers", authHandler.Providers)
 	router.GET("/auth/providers/:provider/login", authHandler.Login)
 	router.POST("/auth/providers/:provider/login", authHandler.LoginRequest)
-	router.POST("/auth/providers/:provider/link", AuthMiddleware(), authHandler.Link)
+	router.POST("/auth/providers/:provider/link", auth, authHandler.Link)
 	router.GET("/auth/providers/:provider/callback", authHandler.Callback)
-	router.POST("/auth/exchange", AuthExchangeHandler)
+	router.POST("/auth/exchange", AuthExchangeHandler(deps.DB, jwtSecret))
 
 	// Users
-	router.GET("/users/me", AuthMiddleware(), MeHandler)
-	router.GET("/users/me/providers", AuthMiddleware(), UserProvidersHandler(registry))
-	router.DELETE("/users/me/providers/:provider", AuthMiddleware(), UserProviderUnlinkHandler(settings.workflows))
+	router.GET("/users/me", auth, MeHandler)
+	router.GET("/users/me/providers", auth, UserProvidersHandler(deps.DB, registry))
+	router.DELETE("/users/me/providers/:provider", auth, UserProviderUnlinkHandler(deps.DB, deps.Workflows))
 
 	// Providers
 	router.GET("/providers", ProvidersHandler(registry))
 	router.GET("/providers/:provider/callback", oauthHandler.Callback)
-	router.POST("/providers/:provider/link", AuthMiddleware(), oauthHandler.Link)
+	router.POST("/providers/:provider/link", auth, oauthHandler.Link)
 
 	// Catalog
-	router.GET("/catalog", CatalogHandler(registry, settings.workflows.Catalog()))
+	router.GET("/catalog", CatalogHandler(registry, deps.Workflows.Catalog()))
 
 	// Workflows
-	router.GET("/workflows", AuthMiddleware(), ListWorkflowsHandler(settings.workflows))
-	router.POST("/workflows", AuthMiddleware(), CreateWorkflowHandler(settings.workflows))
-	router.DELETE("/workflows/:id", AuthMiddleware(), DeleteWorkflowHandler(settings.workflows))
-	router.GET("/workflows/:id", AuthMiddleware(), GetWorkflowHandler(settings.workflows))
-	router.PATCH("/workflows/:id", AuthMiddleware(), PatchWorkflowHandler(settings.workflows))
-	router.PUT("/workflows/:id", AuthMiddleware(), ReplaceWorkflowHandler(settings.workflows))
+	router.GET("/workflows", auth, ListWorkflowsHandler(deps.Workflows))
+	router.POST("/workflows", auth, CreateWorkflowHandler(deps.Workflows))
+	router.DELETE("/workflows/:id", auth, DeleteWorkflowHandler(deps.Workflows))
+	router.GET("/workflows/:id", auth, GetWorkflowHandler(deps.Workflows))
+	router.PATCH("/workflows/:id", auth, PatchWorkflowHandler(deps.Workflows))
+	router.PUT("/workflows/:id", auth, ReplaceWorkflowHandler(deps.Workflows))
 
 	// Runs
-	router.GET("/workflows/:id/runs", AuthMiddleware(), ListRunsHandler(settings.workflows))
-	router.POST("/workflows/:id/runs", AuthMiddleware(), ManualRunHandler(settings.workflows))
-	router.GET("/workflows/:id/runs/:runId", AuthMiddleware(), GetRunHandler(settings.workflows))
+	router.GET("/workflows/:id/runs", auth, ListRunsHandler(deps.Workflows))
+	router.POST("/workflows/:id/runs", auth, ManualRunHandler(deps.Workflows))
+	router.GET("/workflows/:id/runs/:runId", auth, GetRunHandler(deps.Workflows))
 
 	// Webhooks
-	router.POST("/providers/:provider/webhooks/:token", ProviderWebhookHandler(settings.workflows))
-	router.POST("/webhooks/:token", WebhookHandler(settings.workflows))
+	router.POST("/providers/:provider/webhooks/:token", ProviderWebhookHandler(deps.Workflows))
+	router.POST("/webhooks/:token", WebhookHandler(deps.Workflows))
 }
 
 func RegisterDocs(router gin.IRouter) {

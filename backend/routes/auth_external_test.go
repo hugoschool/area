@@ -16,7 +16,6 @@ import (
 	"github.com/gin-gonic/gin"
 	"github.com/golang-jwt/jwt/v5"
 
-	"github.com/hugoschool/area/backend/database"
 	"github.com/hugoschool/area/backend/models"
 	"github.com/hugoschool/area/backend/oauth"
 	"github.com/hugoschool/area/backend/oidc"
@@ -59,7 +58,7 @@ func newAuthTestHandler(t *testing.T, tokenURL string, fetcher oauth.Fetcher) *r
 	}); err != nil {
 		t.Fatalf("register google: %v", err)
 	}
-	handler := routes.NewAuthHandler(registry)
+	handler := routes.NewAuthHandler(registry, testDatabase, testConfig())
 	handler.PublicBaseURL = "http://localhost:8080"
 	handler.FrontendURL = "http://frontend.example"
 	handler.CookieSecure = false
@@ -73,15 +72,16 @@ func newAuthTestHandler(t *testing.T, tokenURL string, fetcher oauth.Fetcher) *r
 
 func newAuthTestRouter(handler *routes.AuthHandler) *gin.Engine {
 	router := gin.New()
+	auth := routes.AuthMiddleware(handler.DB, handler.JWTSecret)
 	router.GET("/auth/providers", handler.Providers)
 	router.GET("/auth/providers/:provider/login", handler.Login)
 	router.POST("/auth/providers/:provider/login", handler.LoginRequest)
-	router.POST("/auth/providers/:provider/link", routes.AuthMiddleware(), handler.Link)
+	router.POST("/auth/providers/:provider/link", auth, handler.Link)
 	router.GET("/auth/providers/:provider/callback", handler.Callback)
-	router.POST("/auth/exchange", routes.AuthExchangeHandler)
-	router.GET("/users/me", routes.AuthMiddleware(), routes.MeHandler)
-	router.GET("/users/me/providers", routes.AuthMiddleware(), routes.UserProvidersHandler(handler.Registry))
-	router.DELETE("/users/me/providers/:provider", routes.AuthMiddleware(), routes.UserProviderUnlinkHandler(nil))
+	router.POST("/auth/exchange", routes.AuthExchangeHandler(handler.DB, handler.JWTSecret))
+	router.GET("/users/me", auth, routes.MeHandler)
+	router.GET("/users/me/providers", auth, routes.UserProvidersHandler(handler.DB, handler.Registry))
+	router.DELETE("/users/me/providers/:provider", auth, routes.UserProviderUnlinkHandler(handler.DB, nil))
 	return router
 }
 
@@ -224,7 +224,7 @@ func TestAuthLoginRegisterAndExchange(t *testing.T) {
 	}
 
 	var before int64
-	if err := database.DB().Model(&models.User{}).Count(&before).Error; err != nil {
+	if err := testDB(t).Model(&models.User{}).Count(&before).Error; err != nil {
 		t.Fatalf("count users: %v", err)
 	}
 	code := finishAuthCallback(t, router, "github", state, cookie.Value)
@@ -256,7 +256,7 @@ func TestAuthLoginRegisterAndExchange(t *testing.T) {
 	}
 
 	var after int64
-	if err := database.DB().Model(&models.User{}).Count(&after).Error; err != nil {
+	if err := testDB(t).Model(&models.User{}).Count(&after).Error; err != nil {
 		t.Fatalf("count users: %v", err)
 	}
 	if after != before+1 {
@@ -264,21 +264,21 @@ func TestAuthLoginRegisterAndExchange(t *testing.T) {
 	}
 
 	var identity models.UserIdentity
-	if err := database.DB().Where("issuer = ? AND subject = ?", "github", providerUserID).First(&identity).Error; err != nil {
+	if err := testDB(t).Where("issuer = ? AND subject = ?", "github", providerUserID).First(&identity).Error; err != nil {
 		t.Fatalf("load identity: %v", err)
 	}
 	if identity.UserID != userRes.ID || identity.Provider != "github" || identity.Email != profileEmail || identity.Username != profileUsername {
 		t.Errorf("unexpected identity: %+v", identity)
 	}
 	var user models.User
-	if err := database.DB().First(&user, userRes.ID).Error; err != nil {
+	if err := testDB(t).First(&user, userRes.ID).Error; err != nil {
 		t.Fatalf("load user: %v", err)
 	}
 	if user.PasswordHash != "" {
 		t.Errorf("OIDC-created user has password hash %q", user.PasswordHash)
 	}
 	var providerLink models.OAuthAccount
-	if err := database.DB().Where("user_id = ? AND provider = ?", userRes.ID, "github").First(&providerLink).Error; err != nil {
+	if err := testDB(t).Where("user_id = ? AND provider = ?", userRes.ID, "github").First(&providerLink).Error; err != nil {
 		t.Fatalf("load automatically linked provider: %v", err)
 	}
 	if providerLink.ProviderUserID != providerUserID || providerLink.AccessToken != "test-access-token" || providerLink.RefreshToken != "test-refresh-token" {
@@ -316,7 +316,7 @@ func TestAuthLoginRegisterAndExchange(t *testing.T) {
 		t.Errorf("repeat login created user %d, want %d", userRes2.ID, userRes.ID)
 	}
 	var identityCount int64
-	if err := database.DB().Model(&models.UserIdentity{}).Where("issuer = ? AND subject = ?", "github", providerUserID).Count(&identityCount).Error; err != nil {
+	if err := testDB(t).Model(&models.UserIdentity{}).Where("issuer = ? AND subject = ?", "github", providerUserID).Count(&identityCount).Error; err != nil {
 		t.Fatalf("count identities: %v", err)
 	}
 	if identityCount != 1 {
@@ -423,11 +423,11 @@ func TestAuthLoginGoogle(t *testing.T) {
 		t.Fatalf("google exchange: %d: %s", w.Code, w.Body.String())
 	}
 	var identity models.UserIdentity
-	if err := database.DB().Where("issuer = ? AND subject = ?", "google", providerUserID).First(&identity).Error; err != nil {
+	if err := testDB(t).Where("issuer = ? AND subject = ?", "google", providerUserID).First(&identity).Error; err != nil {
 		t.Fatalf("google identity: %v", err)
 	}
 	var providerLink models.OAuthAccount
-	if err := database.DB().Where("user_id = ? AND provider = ?", identity.UserID, "google").First(&providerLink).Error; err != nil {
+	if err := testDB(t).Where("user_id = ? AND provider = ?", identity.UserID, "google").First(&providerLink).Error; err != nil {
 		t.Fatalf("google automatic provider link: %v", err)
 	}
 	if providerLink.ProviderUserID != providerUserID ||
@@ -534,14 +534,14 @@ func TestAuthLinkIdentity(t *testing.T) {
 		t.Fatalf("link callback: %d location=%q body=%s", w.Code, w.Header().Get("Location"), w.Body.String())
 	}
 	var identity models.UserIdentity
-	if err := database.DB().Where("issuer = ? AND subject = ?", "github", providerUserID).First(&identity).Error; err != nil {
+	if err := testDB(t).Where("issuer = ? AND subject = ?", "github", providerUserID).First(&identity).Error; err != nil {
 		t.Fatalf("load linked identity: %v", err)
 	}
 	if identity.UserID != localUserID {
 		t.Errorf("linked user = %d, want %d", identity.UserID, localUserID)
 	}
 	var providerLink models.OAuthAccount
-	if err := database.DB().Where("user_id = ? AND provider = ?", localUserID, "github").First(&providerLink).Error; err != nil {
+	if err := testDB(t).Where("user_id = ? AND provider = ?", localUserID, "github").First(&providerLink).Error; err != nil {
 		t.Fatalf("load automatically linked provider: %v", err)
 	}
 	if providerLink.ProviderUserID != providerUserID || providerLink.AccessToken != "test-access-token" || providerLink.RefreshToken != "test-refresh-token" {
@@ -620,7 +620,7 @@ func TestAuthLoginExpiredCode(t *testing.T) {
 
 	_, state, cookie, _ := authStart(t, router, "github")
 	code := finishAuthCallback(t, router, "github", state, cookie.Value)
-	if err := database.DB().Model(&models.LoginCode{}).Where("1 = 1").Update("expires_at", time.Now().Add(-time.Minute)).Error; err != nil {
+	if err := testDB(t).Model(&models.LoginCode{}).Where("1 = 1").Update("expires_at", time.Now().Add(-time.Minute)).Error; err != nil {
 		t.Fatalf("expire code: %v", err)
 	}
 	if w := exchangeLoginCode(t, router, code); w.Code != http.StatusBadRequest {
@@ -748,14 +748,14 @@ func TestAuthLoginOIDCProvider(t *testing.T) {
 		t.Fatalf("me: %d %s", me.Code, me.Body.String())
 	}
 	var identity models.UserIdentity
-	if err := database.DB().Where("issuer = ? AND subject = ?", idp.issuer, idp.subject).First(&identity).Error; err != nil {
+	if err := testDB(t).Where("issuer = ? AND subject = ?", idp.issuer, idp.subject).First(&identity).Error; err != nil {
 		t.Fatalf("load oidc identity: %v", err)
 	}
 	if identity.Issuer != idp.issuer || identity.Provider != "oidc" {
 		t.Errorf("unexpected oidc identity: %+v", identity)
 	}
 	var providerLinks int64
-	if err := database.DB().Model(&models.OAuthAccount{}).
+	if err := testDB(t).Model(&models.OAuthAccount{}).
 		Where("user_id = ? AND provider = ?", identity.UserID, "oidc").
 		Count(&providerLinks).Error; err != nil {
 		t.Fatalf("count oidc provider links: %v", err)
@@ -768,7 +768,7 @@ func TestAuthLoginOIDCProvider(t *testing.T) {
 func TestAuthExchangeRejectsMissingCode(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 	router := gin.New()
-	router.POST("/auth/exchange", routes.AuthExchangeHandler)
+	router.POST("/auth/exchange", routes.AuthExchangeHandler(nil, "test-secret"))
 	w := exchangeLoginCode(t, router, "")
 	if w.Code != http.StatusBadRequest {
 		t.Errorf("expected %d, got %d: %s", http.StatusBadRequest, w.Code, w.Body.String())
@@ -806,7 +806,7 @@ func TestAuthLoginOIDCDistinguishesIssuers(t *testing.T) {
 	}
 
 	var identities []models.UserIdentity
-	if err := database.DB().Where("provider = ? AND subject = ?", "oidc", sharedSubject).
+	if err := testDB(t).Where("provider = ? AND subject = ?", "oidc", sharedSubject).
 		Order("issuer").Find(&identities).Error; err != nil {
 		t.Fatalf("load oidc identities: %v", err)
 	}
@@ -865,7 +865,7 @@ func TestAuthLoginReusesLegacyProviderLink(t *testing.T) {
 		RefreshToken:   "legacy-refresh",
 		TokenType:      "bearer",
 	}
-	if err := database.DB().Create(&legacy).Error; err != nil {
+	if err := testDB(t).Create(&legacy).Error; err != nil {
 		t.Fatalf("create legacy provider link: %v", err)
 	}
 
@@ -904,14 +904,14 @@ func TestAuthLoginReusesLegacyProviderLink(t *testing.T) {
 	}
 
 	var identity models.UserIdentity
-	if err := database.DB().Where("issuer = ? AND subject = ?", "github", providerUserID).First(&identity).Error; err != nil {
+	if err := testDB(t).Where("issuer = ? AND subject = ?", "github", providerUserID).First(&identity).Error; err != nil {
 		t.Fatalf("load adopted identity: %v", err)
 	}
 	if identity.UserID != localUserID {
 		t.Errorf("adopted identity user = %d, want %d", identity.UserID, localUserID)
 	}
 	var account models.OAuthAccount
-	if err := database.DB().Where("provider = ? AND provider_user_id = ?", "github", providerUserID).First(&account).Error; err != nil {
+	if err := testDB(t).Where("provider = ? AND provider_user_id = ?", "github", providerUserID).First(&account).Error; err != nil {
 		t.Fatalf("load legacy provider link: %v", err)
 	}
 	if account.ID != legacy.ID || account.UserID != localUserID || account.AccessToken != "test-access-token" {
@@ -921,7 +921,7 @@ func TestAuthLoginReusesLegacyProviderLink(t *testing.T) {
 		t.Errorf("refresh token = %q, want preserved %q", account.RefreshToken, "legacy-refresh")
 	}
 	var count int64
-	if err := database.DB().Model(&models.OAuthAccount{}).
+	if err := testDB(t).Model(&models.OAuthAccount{}).
 		Where("provider = ? AND provider_user_id = ?", "github", providerUserID).
 		Count(&count).Error; err != nil {
 		t.Fatalf("count provider links: %v", err)
@@ -944,7 +944,7 @@ func TestAuthLinkIdentityRollsBackOnProviderConflict(t *testing.T) {
 		ProviderUserID: providerUserID,
 		AccessToken:    "existing-token",
 	}
-	if err := database.DB().Create(&existing).Error; err != nil {
+	if err := testDB(t).Create(&existing).Error; err != nil {
 		t.Fatalf("create existing provider link: %v", err)
 	}
 
@@ -984,7 +984,7 @@ func TestAuthLinkIdentityRollsBackOnProviderConflict(t *testing.T) {
 		t.Fatalf("conflicting link: expected %d, got %d: %s", http.StatusConflict, w.Code, w.Body.String())
 	}
 	var identityCount int64
-	if err := database.DB().Model(&models.UserIdentity{}).
+	if err := testDB(t).Model(&models.UserIdentity{}).
 		Where("issuer = ? AND subject = ?", "github", providerUserID).
 		Count(&identityCount).Error; err != nil {
 		t.Fatalf("count identities: %v", err)
@@ -993,7 +993,7 @@ func TestAuthLinkIdentityRollsBackOnProviderConflict(t *testing.T) {
 		t.Errorf("failed link left %d identity rows, want 0", identityCount)
 	}
 	var account models.OAuthAccount
-	if err := database.DB().First(&account, existing.ID).Error; err != nil {
+	if err := testDB(t).First(&account, existing.ID).Error; err != nil {
 		t.Fatalf("reload existing provider link: %v", err)
 	}
 	if account.UserID != userBID || account.AccessToken != "existing-token" {
@@ -1049,14 +1049,14 @@ func TestAuthLinkOIDCIdentityDoesNotCreateProviderLink(t *testing.T) {
 		t.Fatalf("link callback: %d location=%q body=%s", w.Code, w.Header().Get("Location"), w.Body.String())
 	}
 	var identity models.UserIdentity
-	if err := database.DB().Where("issuer = ? AND subject = ?", idp.issuer, idp.subject).First(&identity).Error; err != nil {
+	if err := testDB(t).Where("issuer = ? AND subject = ?", idp.issuer, idp.subject).First(&identity).Error; err != nil {
 		t.Fatalf("load linked oidc identity: %v", err)
 	}
 	if identity.UserID != userID {
 		t.Errorf("linked oidc user = %d, want %d", identity.UserID, userID)
 	}
 	var links int64
-	if err := database.DB().Model(&models.OAuthAccount{}).
+	if err := testDB(t).Model(&models.OAuthAccount{}).
 		Where("user_id = ? AND provider = ?", userID, "oidc").
 		Count(&links).Error; err != nil {
 		t.Fatalf("count oidc provider links: %v", err)
@@ -1116,7 +1116,7 @@ func TestAuthGoogleReloginPreservesRefreshToken(t *testing.T) {
 
 	userID := login()
 	var account models.OAuthAccount
-	if err := database.DB().Where("user_id = ? AND provider = ?", userID, "google").First(&account).Error; err != nil {
+	if err := testDB(t).Where("user_id = ? AND provider = ?", userID, "google").First(&account).Error; err != nil {
 		t.Fatalf("load google link: %v", err)
 	}
 	if account.AccessToken != "test-access-token" || account.RefreshToken != "google-refresh" {
@@ -1126,14 +1126,14 @@ func TestAuthGoogleReloginPreservesRefreshToken(t *testing.T) {
 	if secondID := login(); secondID != userID {
 		t.Fatalf("google relogin user = %d, want %d", secondID, userID)
 	}
-	if err := database.DB().First(&account, account.ID).Error; err != nil {
+	if err := testDB(t).First(&account, account.ID).Error; err != nil {
 		t.Fatalf("reload google link: %v", err)
 	}
 	if account.RefreshToken != "google-refresh" {
 		t.Errorf("google refresh token = %q, want preserved google-refresh", account.RefreshToken)
 	}
 	var count int64
-	if err := database.DB().Model(&models.OAuthAccount{}).
+	if err := testDB(t).Model(&models.OAuthAccount{}).
 		Where("user_id = ? AND provider = ?", userID, "google").
 		Count(&count).Error; err != nil {
 		t.Fatalf("count google links: %v", err)
@@ -1182,7 +1182,7 @@ func TestAuthUnlinkKeepsIdentityAndRelinksOnNextLogin(t *testing.T) {
 		t.Fatalf("unlink: expected %d, got %d: %s", http.StatusNoContent, w.Code, w.Body.String())
 	}
 	var links int64
-	if err := database.DB().Model(&models.OAuthAccount{}).
+	if err := testDB(t).Model(&models.OAuthAccount{}).
 		Where("user_id = ? AND provider = ?", userID, "github").
 		Count(&links).Error; err != nil {
 		t.Fatalf("count provider links after unlink: %v", err)
@@ -1191,7 +1191,7 @@ func TestAuthUnlinkKeepsIdentityAndRelinksOnNextLogin(t *testing.T) {
 		t.Fatalf("unlink left %d oauth_accounts rows", links)
 	}
 	var identities int64
-	if err := database.DB().Model(&models.UserIdentity{}).
+	if err := testDB(t).Model(&models.UserIdentity{}).
 		Where("user_id = ? AND provider = ?", userID, "github").
 		Count(&identities).Error; err != nil {
 		t.Fatalf("count identities after unlink: %v", err)
@@ -1204,7 +1204,7 @@ func TestAuthUnlinkKeepsIdentityAndRelinksOnNextLogin(t *testing.T) {
 	if secondID != userID {
 		t.Fatalf("login after unlink resolved user %d, want %d", secondID, userID)
 	}
-	if err := database.DB().Model(&models.OAuthAccount{}).
+	if err := testDB(t).Model(&models.OAuthAccount{}).
 		Where("user_id = ? AND provider = ? AND provider_user_id = ?", userID, "github", providerUserID).
 		Count(&links).Error; err != nil {
 		t.Fatalf("count relinked provider: %v", err)

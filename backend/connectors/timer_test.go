@@ -15,7 +15,7 @@ import (
 func timerTestCatalog(t *testing.T) *workflow.Catalog {
 	t.Helper()
 	catalog := workflow.NewCatalog()
-	if err := Register(catalog); err != nil {
+	if err := Register(catalog, NewRuntime(Dependencies{})); err != nil {
 		t.Fatalf("register connectors: %v", err)
 	}
 	return catalog

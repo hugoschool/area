@@ -86,14 +86,13 @@ func TestGuardDialContextBlocksLoopback(t *testing.T) {
 		_ = listener.Close()
 	}()
 
-	if conn, err := guardDialContext(context.Background(), "tcp", listener.Addr().String()); err == nil {
+	if conn, err := guardDialContext(context.Background(), "tcp", listener.Addr().String(), false); err == nil {
 		_ = conn.Close()
 		t.Fatal("expected loopback dial to be blocked")
 	}
 }
 
 func TestGuardDialContextAllowsLoopbackWhenExplicitlyEnabled(t *testing.T) {
-	t.Setenv("WEBHOOK_ALLOW_PRIVATE_TARGETS", "true")
 	listener, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		t.Fatalf("listen: %v", err)
@@ -102,7 +101,7 @@ func TestGuardDialContextAllowsLoopbackWhenExplicitlyEnabled(t *testing.T) {
 		_ = listener.Close()
 	}()
 
-	conn, err := guardDialContext(context.Background(), "tcp", listener.Addr().String())
+	conn, err := guardDialContext(context.Background(), "tcp", listener.Addr().String(), true)
 	if err != nil {
 		t.Fatalf("expected loopback dial to be allowed: %v", err)
 	}

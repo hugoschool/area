@@ -5,8 +5,8 @@ import (
 	"time"
 
 	"github.com/gin-gonic/gin"
+	"gorm.io/gorm"
 
-	"github.com/hugoschool/area/backend/database"
 	"github.com/hugoschool/area/backend/models"
 	"github.com/hugoschool/area/backend/providers"
 	"github.com/hugoschool/area/backend/workflow"
@@ -27,7 +27,10 @@ type meResponse struct {
 // @Failure 401 {object} errorResponse
 // @Router /users/me [get]
 func MeHandler(c *gin.Context) {
-	user := c.MustGet("user").(models.User)
+	user, ok := requireUser(c)
+	if !ok {
+		return
+	}
 	c.JSON(http.StatusOK, meResponse{
 		ID:        user.ID,
 		Username:  user.Username,
@@ -54,16 +57,19 @@ type userProvidersResponse struct {
 // @Failure 401 {object} errorResponse
 // @Failure 500 {object} errorResponse
 // @Router /users/me/providers [get]
-func UserProvidersHandler(registry *providers.Registry) gin.HandlerFunc {
+func UserProvidersHandler(db *gorm.DB, registry *providers.Registry) gin.HandlerFunc {
 	return func(c *gin.Context) {
-		user := c.MustGet("user").(models.User)
+		user, ok := requireUser(c)
+		if !ok {
+			return
+		}
 
 		var accounts []models.OAuthAccount
-		if err := database.DB().WithContext(c.Request.Context()).
+		if err := db.WithContext(c.Request.Context()).
 			Where("user_id = ?", user.ID).
 			Order("provider, id").
 			Find(&accounts).Error; err != nil {
-			c.JSON(http.StatusInternalServerError, errorResponse{Error: "internal error"})
+			writeInternalError(c)
 			return
 		}
 
@@ -95,27 +101,30 @@ func UserProvidersHandler(registry *providers.Registry) gin.HandlerFunc {
 // @Failure 404 {object} errorResponse
 // @Failure 500 {object} errorResponse
 // @Router /users/me/providers/{provider} [delete]
-func UserProviderUnlinkHandler(service *workflow.Service) gin.HandlerFunc {
+func UserProviderUnlinkHandler(db *gorm.DB, service *workflow.Service) gin.HandlerFunc {
 	return func(c *gin.Context) {
-		user := c.MustGet("user").(models.User)
+		user, ok := requireUser(c)
+		if !ok {
+			return
+		}
 		providerID := c.Param("provider")
 
 		if service != nil {
 			if err := service.CleanupProviderWebhooks(c.Request.Context(), user.ID, providerID); err != nil {
-				c.JSON(http.StatusInternalServerError, errorResponse{Error: "internal error"})
+				writeInternalError(c)
 				return
 			}
 		}
 
-		result := database.DB().WithContext(c.Request.Context()).
+		result := db.WithContext(c.Request.Context()).
 			Where("user_id = ? AND provider = ?", user.ID, providerID).
 			Delete(&models.OAuthAccount{})
 		if result.Error != nil {
-			c.JSON(http.StatusInternalServerError, errorResponse{Error: "internal error"})
+			writeInternalError(c)
 			return
 		}
 		if result.RowsAffected == 0 {
-			c.JSON(http.StatusNotFound, errorResponse{Error: "provider is not linked"})
+			writeError(c, http.StatusNotFound, "provider is not linked")
 			return
 		}
 

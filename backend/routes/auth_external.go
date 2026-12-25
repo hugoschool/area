@@ -12,7 +12,6 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
-	"os"
 	"strings"
 	"time"
 
@@ -20,7 +19,7 @@ import (
 	"golang.org/x/oauth2"
 	"gorm.io/gorm"
 
-	"github.com/hugoschool/area/backend/database"
+	"github.com/hugoschool/area/backend/config"
 	"github.com/hugoschool/area/backend/identity"
 	"github.com/hugoschool/area/backend/models"
 	"github.com/hugoschool/area/backend/oauth"
@@ -41,6 +40,8 @@ const (
 // identity resolution, one-time exchange code and application JWT issuance.
 type AuthHandler struct {
 	Registry      *providers.Registry
+	DB            *gorm.DB
+	JWTSecret     string
 	PublicBaseURL string
 	FrontendURL   string
 	CookieSecure  bool
@@ -48,15 +49,17 @@ type AuthHandler struct {
 	OIDCProviders []*oidc.Client
 }
 
-// NewAuthHandler builds the handler from the process environment.
-func NewAuthHandler(registry *providers.Registry) *AuthHandler {
+// NewAuthHandler builds the handler from explicit dependencies.
+func NewAuthHandler(registry *providers.Registry, db *gorm.DB, cfg config.Config) *AuthHandler {
 	return &AuthHandler{
 		Registry:      registry,
-		PublicBaseURL: strings.TrimRight(os.Getenv("PUBLIC_BASE_URL"), "/"),
-		FrontendURL:   strings.TrimRight(os.Getenv("FRONTEND_URL"), "/"),
-		CookieSecure:  oauthCookieSecure(),
-		Fetchers:      defaultFetchers(),
-		OIDCProviders: []*oidc.Client{oidc.NewClientFromEnv(os.Getenv)},
+		DB:            db,
+		JWTSecret:     cfg.Auth.JWTSecret,
+		PublicBaseURL: cfg.Auth.PublicBaseURL,
+		FrontendURL:   cfg.Auth.FrontendURL,
+		CookieSecure:  cfg.Auth.CookieSecure,
+		Fetchers:      defaultFetchers(cfg),
+		OIDCProviders: []*oidc.Client{oidc.NewClient(cfg.OIDC)},
 	}
 }
 
@@ -151,35 +154,34 @@ func (h *AuthHandler) start(c *gin.Context, link bool) {
 
 	var userID int64
 	if link {
-		user, ok := currentUser(c)
+		user, ok := requireUser(c)
 		if !ok {
-			c.JSON(http.StatusUnauthorized, errorResponse{Error: "missing bearer token"})
 			return
 		}
 		userID = user.ID
 	}
 
 	if h.PublicBaseURL == "" || h.FrontendURL == "" {
-		c.JSON(http.StatusInternalServerError, errorResponse{Error: "oauth is not configured"})
+		writeError(c, http.StatusInternalServerError, "oauth is not configured")
 		return
 	}
 
 	redirectURL := h.callbackURL(metadata.ID)
 	state, err := newAuthRandom()
 	if err != nil {
-		c.JSON(http.StatusInternalServerError, errorResponse{Error: "internal error"})
+		writeInternalError(c)
 		return
 	}
 	verifier, err := newAuthRandom()
 	if err != nil {
-		c.JSON(http.StatusInternalServerError, errorResponse{Error: "internal error"})
+		writeInternalError(c)
 		return
 	}
 	var nonce string
 	if provider.NeedsNonce() {
 		nonce, err = newAuthRandom()
 		if err != nil {
-			c.JSON(http.StatusInternalServerError, errorResponse{Error: "internal error"})
+			writeInternalError(c)
 			return
 		}
 	}
@@ -204,9 +206,9 @@ func (h *AuthHandler) start(c *gin.Context, link bool) {
 		Verifier:  verifier,
 		ExpiresAt: time.Now().Add(authStateTTL).Unix(),
 	}
-	signed, err := signAuthState(metadata.ID, payload)
+	signed, err := signAuthState(metadata.ID, payload, h.JWTSecret)
 	if err != nil {
-		c.JSON(http.StatusInternalServerError, errorResponse{Error: "internal error"})
+		writeInternalError(c)
 		return
 	}
 	setAuthStateCookie(c.Writer, metadata.ID, signed, h.stateCookiePath(metadata.ID), h.CookieSecure)
@@ -247,26 +249,26 @@ func (h *AuthHandler) Callback(c *gin.Context) {
 	}
 
 	if c.Query("error") != "" {
-		c.JSON(http.StatusBadRequest, errorResponse{Error: "external authentication denied"})
+		writeError(c, http.StatusBadRequest, "external authentication denied")
 		return
 	}
 	code := c.Query("code")
 	state := c.Query("state")
 	if code == "" || state == "" || cookieErr != nil {
-		c.JSON(http.StatusBadRequest, errorResponse{Error: "invalid oauth state"})
+		writeError(c, http.StatusBadRequest, "invalid oauth state")
 		return
 	}
-	payload, err := parseAuthState(providerID, cookieState)
+	payload, err := parseAuthState(providerID, cookieState, h.JWTSecret)
 	if err != nil || subtle.ConstantTimeCompare([]byte(state), []byte(payload.State)) != 1 {
-		c.JSON(http.StatusBadRequest, errorResponse{Error: "invalid oauth state"})
+		writeError(c, http.StatusBadRequest, "invalid oauth state")
 		return
 	}
 	if payload.Intent != authIntentLogin && payload.Intent != authIntentLink {
-		c.JSON(http.StatusBadRequest, errorResponse{Error: "invalid oauth state"})
+		writeError(c, http.StatusBadRequest, "invalid oauth state")
 		return
 	}
 	if h.PublicBaseURL == "" || h.FrontendURL == "" {
-		c.JSON(http.StatusInternalServerError, errorResponse{Error: "oauth is not configured"})
+		writeError(c, http.StatusInternalServerError, "oauth is not configured")
 		return
 	}
 
@@ -284,40 +286,25 @@ func (h *AuthHandler) Callback(c *gin.Context) {
 
 	if payload.Intent == authIntentLink {
 		if payload.UserID <= 0 {
-			c.JSON(http.StatusBadRequest, errorResponse{Error: "invalid oauth state"})
+			writeError(c, http.StatusBadRequest, "invalid oauth state")
 			return
 		}
-		if err := linkExternalIdentity(ctx, provider, payload.UserID, identityProfile, providerToken); err != nil {
-			switch {
-			case errors.Is(err, identity.ErrIdentityLinked):
-				c.JSON(http.StatusConflict, errorResponse{Error: "external identity is already linked to another user"})
-			case errors.Is(err, oauth.ErrAccountLinked):
-				c.JSON(http.StatusConflict, errorResponse{Error: "provider account is already linked to another user"})
-			case errors.Is(err, identity.ErrProviderAlreadyLinked), errors.Is(err, oauth.ErrProviderAlreadyLinked):
-				c.JSON(http.StatusConflict, errorResponse{Error: "another identity is already linked for this provider"})
-			case errors.Is(err, identity.ErrInvalidProfile), errors.Is(err, oauth.ErrInvalidProfile):
-				c.JSON(http.StatusBadGateway, errorResponse{Error: "oauth profile request failed"})
-			default:
-				c.JSON(http.StatusInternalServerError, errorResponse{Error: "internal error"})
-			}
+		if err := linkExternalIdentity(ctx, h.DB, provider, payload.UserID, identityProfile, providerToken); err != nil {
+			writeExternalLinkError(c, err)
 			return
 		}
 		c.Redirect(http.StatusSeeOther, h.profileURL())
 		return
 	}
 
-	user, err := resolveExternalLogin(ctx, provider, identityProfile, providerToken)
+	user, err := resolveExternalLogin(ctx, h.DB, provider, identityProfile, providerToken)
 	if err != nil {
-		if errors.Is(err, identity.ErrInvalidProfile) || errors.Is(err, oauth.ErrInvalidProfile) {
-			c.JSON(http.StatusBadGateway, errorResponse{Error: "oauth profile request failed"})
-			return
-		}
-		c.JSON(http.StatusInternalServerError, errorResponse{Error: "internal error"})
+		writeExternalLoginError(c, err)
 		return
 	}
-	loginCode, err := identity.IssueLoginCode(ctx, user.ID)
+	loginCode, err := identity.IssueLoginCode(ctx, h.DB, user.ID)
 	if err != nil {
-		c.JSON(http.StatusInternalServerError, errorResponse{Error: "internal error"})
+		writeInternalError(c)
 		return
 	}
 	c.Redirect(http.StatusSeeOther, h.frontendLoginCallbackURL(loginCode))
@@ -327,9 +314,9 @@ func (h *AuthHandler) Callback(c *gin.Context) {
 // local user. For workflow OAuth 2.0 providers the matching provider
 // connection is created or updated in the same transaction; generic OIDC only
 // records the login identity.
-func linkExternalIdentity(ctx context.Context, provider loginProvider, userID int64, profile identity.Profile, token *oauth2.Token) error {
+func linkExternalIdentity(ctx context.Context, db *gorm.DB, provider loginProvider, userID int64, profile identity.Profile, token *oauth2.Token) error {
 	metadata := provider.Metadata()
-	return database.DB().WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+	return db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		if err := identity.LinkAccountInTx(tx, userID, metadata.ID, provider.Issuer(), profile); err != nil {
 			return err
 		}
@@ -345,12 +332,12 @@ func linkExternalIdentity(ctx context.Context, provider loginProvider, userID in
 // connection in the same transaction. Legacy oauth_accounts links created
 // before login identities existed are adopted by linking their identity row to
 // the same local user.
-func resolveExternalLogin(ctx context.Context, provider loginProvider, profile identity.Profile, token *oauth2.Token) (models.User, error) {
+func resolveExternalLogin(ctx context.Context, db *gorm.DB, provider loginProvider, profile identity.Profile, token *oauth2.Token) (models.User, error) {
 	metadata := provider.Metadata()
 	issuer := provider.Issuer()
 	linksProviderAccount := provider.LinksProviderAccount()
 	var user models.User
-	err := database.DB().WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+	err := db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		if linksProviderAccount {
 			accountUserID, ok, err := findLinkedProviderUser(tx, metadata.ID, profile.ID)
 			if err != nil {
@@ -426,38 +413,43 @@ type loginCodeRequest struct {
 // @Failure 400 {object} errorResponse
 // @Failure 500 {object} errorResponse
 // @Router /auth/exchange [post]
-func AuthExchangeHandler(c *gin.Context) {
-	var request loginCodeRequest
-	if err := c.ShouldBindJSON(&request); err != nil || strings.TrimSpace(request.Code) == "" {
-		c.JSON(http.StatusBadRequest, errorResponse{Error: "login code is required"})
-		return
-	}
-
-	ctx, cancel := context.WithTimeout(c.Request.Context(), authRequestTimeout)
-	defer cancel()
-
-	userID, err := identity.ConsumeLoginCode(ctx, request.Code)
-	if err != nil {
-		if errors.Is(err, identity.ErrInvalidLoginCode) {
-			c.JSON(http.StatusBadRequest, errorResponse{Error: "invalid or expired login code"})
+func AuthExchangeHandler(db *gorm.DB, jwtSecret string) gin.HandlerFunc {
+	return func(c *gin.Context) {
+		var request loginCodeRequest
+		if !bindJSON(c, &request, "login code is required") {
 			return
 		}
-		c.JSON(http.StatusInternalServerError, errorResponse{Error: "internal error"})
-		return
-	}
+		if strings.TrimSpace(request.Code) == "" {
+			writeError(c, http.StatusBadRequest, "login code is required")
+			return
+		}
 
-	var user models.User
-	if err := database.DB().WithContext(ctx).First(&user, userID).Error; err != nil {
-		c.JSON(http.StatusBadRequest, errorResponse{Error: "invalid or expired login code"})
-		return
-	}
+		ctx, cancel := context.WithTimeout(c.Request.Context(), authRequestTimeout)
+		defer cancel()
 
-	token, err := makeToken(user.ID)
-	if err != nil {
-		c.JSON(http.StatusInternalServerError, errorResponse{Error: "internal error"})
-		return
+		userID, err := identity.ConsumeLoginCode(ctx, db, request.Code)
+		if err != nil {
+			if errors.Is(err, identity.ErrInvalidLoginCode) {
+				writeError(c, http.StatusBadRequest, "invalid or expired login code")
+				return
+			}
+			writeInternalError(c)
+			return
+		}
+
+		var user models.User
+		if err := db.WithContext(ctx).First(&user, userID).Error; err != nil {
+			writeError(c, http.StatusBadRequest, "invalid or expired login code")
+			return
+		}
+
+		token, err := makeToken(user.ID, jwtSecret)
+		if err != nil {
+			writeInternalError(c)
+			return
+		}
+		c.JSON(http.StatusOK, tokenResponse{Token: token})
 	}
-	c.JSON(http.StatusOK, tokenResponse{Token: token})
 }
 
 func authProviderID(c *gin.Context, registry loginProviderRegistry) string {
@@ -470,7 +462,7 @@ func authProviderID(c *gin.Context, registry loginProviderRegistry) string {
 func lookupLoginProvider(c *gin.Context, providerID string, registry loginProviderRegistry) (loginProvider, bool) {
 	provider, ok := registry.lookup(providerID)
 	if !ok {
-		c.JSON(http.StatusBadRequest, errorResponse{Error: "unsupported provider"})
+		writeError(c, http.StatusBadRequest, "unsupported provider")
 		return nil, false
 	}
 	return provider, true
@@ -543,8 +535,7 @@ func newAuthRandom() (string, error) {
 	return base64.RawURLEncoding.EncodeToString(raw[:]), nil
 }
 
-func signAuthState(providerID string, payload authStatePayload) (string, error) {
-	secret := os.Getenv("JWT_SECRET")
+func signAuthState(providerID string, payload authStatePayload, secret string) (string, error) {
 	if secret == "" {
 		return "", errors.New("auth: JWT_SECRET is not set")
 	}
@@ -558,12 +549,11 @@ func signAuthState(providerID string, payload authStatePayload) (string, error) 
 	return value + "." + base64.RawURLEncoding.EncodeToString(mac.Sum(nil)), nil
 }
 
-func parseAuthState(providerID, value string) (authStatePayload, error) {
+func parseAuthState(providerID, value, secret string) (authStatePayload, error) {
 	parts := strings.Split(value, ".")
 	if len(parts) != 2 {
 		return authStatePayload{}, errors.New("auth: invalid state cookie")
 	}
-	secret := os.Getenv("JWT_SECRET")
 	if secret == "" {
 		return authStatePayload{}, errors.New("auth: JWT_SECRET is not set")
 	}

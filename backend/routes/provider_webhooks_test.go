@@ -11,7 +11,6 @@ import (
 
 	"github.com/gin-gonic/gin"
 
-	"github.com/hugoschool/area/backend/database"
 	"github.com/hugoschool/area/backend/models"
 	"github.com/hugoschool/area/backend/routes"
 	"github.com/hugoschool/area/backend/workflow"
@@ -20,7 +19,7 @@ import (
 func cleanupWorkflow(t *testing.T, workflowID int64) {
 	t.Helper()
 	t.Cleanup(func() {
-		database.DB().Where("id = ?", workflowID).Delete(&models.Workflow{})
+		testDB(t).Where("id = ?", workflowID).Delete(&models.Workflow{})
 	})
 }
 
@@ -106,9 +105,16 @@ func TestProviderWebhookRouteDispatchesToRegisteredProvider(t *testing.T) {
 		t.Fatalf("register lifecycle: %v", err)
 	}
 
-	service := workflow.NewService(database.DB(), catalog, workflow.Options{Sync: true, PublicBaseURL: "https://example.com"})
+	service := workflow.NewService(testDB(t), catalog, workflow.Options{Sync: true, PublicBaseURL: "https://example.com"})
+	cfg := testConfig()
+	registry := testRegistry(cfg)
 	router := gin.New()
-	routes.RegisterRoutes(router, routes.WithWorkflowService(service))
+	routes.RegisterRoutes(router, routes.Dependencies{
+		DB:        testDB(t),
+		Config:    cfg,
+		Registry:  registry,
+		Workflows: service,
+	})
 	token, userID := registerLocalUser(t)
 
 	view := createWorkflow(t, router, token, workflow.WorkflowInput{
@@ -123,10 +129,10 @@ func TestProviderWebhookRouteDispatchesToRegisteredProvider(t *testing.T) {
 	cleanupWorkflow(t, view.ID)
 
 	var trigger models.WorkflowNode
-	if err := database.DB().Where("workflow_id = ? AND kind = ?", view.ID, workflow.KindAction).First(&trigger).Error; err != nil {
+	if err := testDB(t).Where("workflow_id = ? AND kind = ?", view.ID, workflow.KindAction).First(&trigger).Error; err != nil {
 		t.Fatalf("load trigger node: %v", err)
 	}
-	if err := database.DB().Create(&models.WorkflowProviderWebhook{
+	if err := testDB(t).Create(&models.WorkflowProviderWebhook{
 		WorkflowID: view.ID,
 		NodeID:     trigger.ID,
 		Provider:   "test",
@@ -136,7 +142,7 @@ func TestProviderWebhookRouteDispatchesToRegisteredProvider(t *testing.T) {
 	}).Error; err != nil {
 		t.Fatalf("create provider webhook: %v", err)
 	}
-	if err := database.DB().Model(&models.Workflow{}).Where("id = ?", view.ID).Update("enabled", true).Error; err != nil {
+	if err := testDB(t).Model(&models.Workflow{}).Where("id = ?", view.ID).Update("enabled", true).Error; err != nil {
 		t.Fatalf("enable workflow: %v", err)
 	}
 

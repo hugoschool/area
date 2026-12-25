@@ -7,7 +7,6 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
-	"strings"
 	"syscall"
 	"time"
 
@@ -17,7 +16,9 @@ import (
 
 	_ "github.com/hugoschool/area/backend/docs"
 
+	"github.com/hugoschool/area/backend/config"
 	"github.com/hugoschool/area/backend/database"
+	"github.com/hugoschool/area/backend/providers"
 	"github.com/hugoschool/area/backend/routes"
 )
 
@@ -48,12 +49,20 @@ func main() {
 		log.Printf("Error loading .env file")
 	}
 
-	if err := database.Connect(os.Getenv("DATABASE_URL")); err != nil {
+	cfg := config.Load(os.Getenv)
+
+	db, err := database.Connect(cfg.Database.URL, cfg.Database.Options())
+	if err != nil {
 		panic(err)
 	}
 
-	if os.Getenv("JWT_SECRET") == "" {
+	if cfg.Auth.JWTSecret == "" {
 		panic("JWT_SECRET environment variable is not set")
+	}
+
+	registry, err := providers.Load(cfg.OAuthProviders)
+	if err != nil {
+		panic(err)
 	}
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
@@ -65,18 +74,18 @@ func main() {
 	defer cancelWorkers()
 
 	router := gin.Default()
-	router.Use(cors.New(corsConfig()))
-	workflowService := routes.NewWorkflowService(false)
+	router.Use(cors.New(corsConfig(cfg)))
+	workflowService := routes.NewWorkflowService(db, registry, cfg, false)
 	workflowService.Start(workerCtx)
-	routes.RegisterRoutes(router, routes.WithWorkflowService(workflowService))
+	routes.RegisterRoutes(router, routes.Dependencies{
+		DB:        db,
+		Config:    cfg,
+		Registry:  registry,
+		Workflows: workflowService,
+	})
 	routes.RegisterDocs(router)
 
-	// Uses PORT env by default
-	// See Gin's deployment docs
-	addr := ":8080"
-	if port := os.Getenv("PORT"); port != "" {
-		addr = ":" + port
-	}
+	addr := ":" + cfg.Server.Port
 	server := &http.Server{
 		Addr:              addr,
 		Handler:           router,
@@ -105,24 +114,9 @@ func main() {
 	cancelWorkers()
 }
 
-func corsConfig() cors.Config {
-	origins := []string{
-		"http://localhost:5173", // local web dev server
-		"http://localhost:3000", // docker web dev server
-		"http://localhost",      // Capacitor Android (http scheme)
-		"https://localhost",     // Capacitor Android (default https scheme)
-	}
-	if raw := os.Getenv("CORS_ALLOWED_ORIGINS"); raw != "" {
-		origins = nil
-		for _, origin := range strings.Split(raw, ",") {
-			if origin = strings.TrimSpace(origin); origin != "" {
-				origins = append(origins, origin)
-			}
-		}
-	}
-
+func corsConfig(cfg config.Config) cors.Config {
 	return cors.Config{
-		AllowOrigins:     origins,
+		AllowOrigins:     cfg.Server.CORSAllowedOrigins,
 		AllowMethods:     []string{"GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"},
 		AllowHeaders:     []string{"Origin", "Content-Type", "Authorization"},
 		AllowCredentials: true, // required for the OAuth account-link state cookie

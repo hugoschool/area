@@ -5,16 +5,18 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
-	"encoding/xml"
-	"errors"
 	"fmt"
 	"io"
 	"net/http"
 	"net/url"
+	"sort"
 	"strings"
 	"time"
 
 	"github.com/hugoschool/area/backend/workflow"
+	"github.com/mmcdole/gofeed"
+	gofeedext "github.com/mmcdole/gofeed/extensions"
+	gorss "github.com/mmcdole/gofeed/rss"
 )
 
 const maxFeedBody = 1 << 20
@@ -60,8 +62,8 @@ func registerRSS(catalog *workflow.Catalog) error {
 }
 
 // FetchFeed retrieves and parses an RSS 2.0 or Atom feed. Outbound HTTP uses
-// the guarded client so timeouts, size limits and SSRF checks apply.
-func FetchFeed(ctx context.Context, feedURL string) (*workflow.Feed, error) {
+// the runtime's guarded client so timeouts, size limits and SSRF checks apply.
+func (r *Runtime) FetchFeed(ctx context.Context, feedURL string) (*workflow.Feed, error) {
 	feedURL = strings.TrimSpace(feedURL)
 	if feedURL == "" {
 		return nil, fmt.Errorf("rss: feed URL is required")
@@ -79,7 +81,7 @@ func FetchFeed(ctx context.Context, feedURL string) (*workflow.Feed, error) {
 	}
 	request.Header.Set("Accept", "application/rss+xml, application/atom+xml, application/xml, text/xml;q=0.9, */*;q=0.8")
 
-	response, err := outboundClient.Do(request)
+	response, err := r.client.Do(request)
 	if err != nil {
 		return nil, fmt.Errorf("rss: request failed: %w", err)
 	}
@@ -109,71 +111,98 @@ func FetchFeed(ctx context.Context, feedURL string) (*workflow.Feed, error) {
 }
 
 func parseFeed(data []byte) (*workflow.Feed, error) {
-	data = bytes.TrimPrefix(data, []byte{0xEF, 0xBB, 0xBF})
-	decoder := xml.NewDecoder(bytes.NewReader(data))
-
-	var start xml.StartElement
-	for {
-		token, err := decoder.Token()
-		if err != nil {
-			if errors.Is(err, io.EOF) {
-				return nil, fmt.Errorf("rss: feed is empty")
-			}
-			return nil, fmt.Errorf("rss: parsing feed: %w", err)
+	trimmed := bytes.TrimSpace(bytes.TrimPrefix(data, []byte{0xEF, 0xBB, 0xBF}))
+	if len(trimmed) == 0 {
+		return nil, fmt.Errorf("rss: feed is empty")
+	}
+	parser := gofeed.NewParser()
+	parser.KeepOriginalFeed = true
+	parser.RSSTranslator = &gofeed.DefaultRSSTranslator{DisableContentImageScan: true}
+	parsed, err := parser.Parse(bytes.NewReader(data))
+	if err != nil {
+		return nil, fmt.Errorf("rss: parsing feed: %w", err)
+	}
+	if parsed == nil {
+		return nil, fmt.Errorf("rss: parsing feed: empty result")
+	}
+	switch parsed.FeedType {
+	case "rss":
+		original, ok := parsed.OriginalFeed().(*gorss.Feed)
+		if !ok || original == nil {
+			return nil, fmt.Errorf("rss: parsing feed: missing original RSS feed")
 		}
-		element, ok := token.(xml.StartElement)
-		if !ok {
+		return convertRSSFeed(original), nil
+	case "atom":
+		return convertAtomFeed(parsed), nil
+	default:
+		return nil, fmt.Errorf("rss: parsing feed: unsupported feed type %q", parsed.FeedType)
+	}
+}
+
+func convertRSSFeed(parsed *gorss.Feed) *workflow.Feed {
+	title := firstNonEmpty(parsed.Title, rssExtensionText(parsed.Extensions, "title"))
+	feed := &workflow.Feed{Title: cleanText(title)}
+	for _, item := range parsed.Items {
+		if item == nil {
 			continue
 		}
-		start = element
-		break
-	}
-
-	switch strings.ToLower(start.Name.Local) {
-	case "rss":
-		var document rssDocument
-		if err := decoder.DecodeElement(&document, &start); err != nil {
-			return nil, fmt.Errorf("rss: parsing RSS feed: %w", err)
-		}
-		return document.feed(), nil
-	case "feed":
-		var document atomDocument
-		if err := decoder.DecodeElement(&document, &start); err != nil {
-			return nil, fmt.Errorf("rss: parsing Atom feed: %w", err)
-		}
-		return document.feed(), nil
-	default:
-		return nil, fmt.Errorf("rss: unsupported feed root element <%s>", start.Name.Local)
-	}
-}
-
-type rssDocument struct {
-	Channel rssChannel `xml:"channel"`
-}
-
-type rssChannel struct {
-	Title string    `xml:"title"`
-	Items []rssItem `xml:"item"`
-}
-
-type rssItem struct {
-	Title       string `xml:"title"`
-	Link        string `xml:"link"`
-	Description string `xml:"description"`
-	Content     string `xml:"encoded"`
-	Author      string `xml:"author"`
-	Creator     string `xml:"creator"`
-	GUID        string `xml:"guid"`
-	PubDate     string `xml:"pubDate"`
-}
-
-func (d rssDocument) feed() *workflow.Feed {
-	feed := &workflow.Feed{Title: cleanText(d.Channel.Title)}
-	for _, item := range d.Channel.Items {
+		itemTitle := firstNonEmpty(item.Title, rssExtensionText(item.Extensions, "title"))
+		description := firstNonEmpty(item.Description, rssExtensionText(item.Extensions, "description"))
+		author := firstNonEmpty(
+			item.Author,
+			rssExtensionText(item.Extensions, "author"),
+			rssExtensionText(item.Extensions, "creator"),
+		)
 		link := cleanText(item.Link)
+		guid := ""
+		if item.GUID != nil {
+			guid = cleanText(item.GUID.Value)
+		}
+		id := firstNonEmpty(guid, link)
+		if id == "" {
+			id = fallbackItemID(itemTitle, link, item.PubDate, description)
+		}
+		feed.Items = append(feed.Items, workflow.FeedItem{
+			ID:          id,
+			Title:       cleanText(itemTitle),
+			Link:        link,
+			Description: cleanText(description),
+			Content:     cleanText(item.Content),
+			Author:      cleanText(author),
+			PublishedAt: normalizeFeedTimestamp(item.PubDate),
+		})
+	}
+	return feed
+}
+
+func convertAtomFeed(parsed *gofeed.Feed) *workflow.Feed {
+	feed := &workflow.Feed{Title: cleanText(parsed.Title)}
+	feedAuthor := ""
+	if parsed.Author != nil {
+		feedAuthor = cleanText(parsed.Author.Name)
+	}
+	for _, item := range parsed.Items {
+		if item == nil {
+			continue
+		}
+		link := cleanText(item.Link)
+		if link == "" {
+			for _, candidate := range item.Links {
+				if href := cleanText(candidate); href != "" {
+					link = href
+					break
+				}
+			}
+		}
+		author := feedAuthor
+		if item.Author != nil {
+			if name := cleanText(item.Author.Name); name != "" {
+				author = name
+			}
+		}
 		id := firstNonEmpty(item.GUID, link)
 		if id == "" {
-			id = fallbackItemID(item.Title, link, item.PubDate, item.Description)
+			id = fallbackItemID(item.Title, link, item.Published, item.Description)
 		}
 		feed.Items = append(feed.Items, workflow.FeedItem{
 			ID:          id,
@@ -181,84 +210,72 @@ func (d rssDocument) feed() *workflow.Feed {
 			Link:        link,
 			Description: cleanText(item.Description),
 			Content:     cleanText(item.Content),
-			Author:      cleanText(firstNonEmpty(item.Author, item.Creator)),
-			PublishedAt: normalizeTimestamp(item.PubDate),
+			Author:      cleanText(author),
+			PublishedAt: normalizeFeedTimestamp(item.Published),
 		})
 	}
 	return feed
 }
 
-type atomDocument struct {
-	Title   string      `xml:"title"`
-	Author  atomPerson  `xml:"author"`
-	Entries []atomEntry `xml:"entry"`
-}
+var rssExtensionPrefixes = []string{"dc", "itunes", "media", "atom"}
 
-type atomEntry struct {
-	Title     string       `xml:"title"`
-	ID        string       `xml:"id"`
-	Links     []atomLink   `xml:"link"`
-	Summary   string       `xml:"summary"`
-	Content   string       `xml:"content"`
-	Published string       `xml:"published"`
-	Updated   string       `xml:"updated"`
-	Authors   []atomPerson `xml:"author"`
-}
-
-type atomPerson struct {
-	Name string `xml:"name"`
-}
-
-type atomLink struct {
-	Href string `xml:"href,attr"`
-	Rel  string `xml:"rel,attr"`
-}
-
-func (d atomDocument) feed() *workflow.Feed {
-	feedTitle := cleanText(d.Title)
-	feedAuthor := cleanText(d.Author.Name)
-	feed := &workflow.Feed{Title: feedTitle}
-	for _, entry := range d.Entries {
-		link := atomEntryLink(entry.Links)
-		id := firstNonEmpty(entry.ID, link)
-		if id == "" {
-			id = fallbackItemID(entry.Title, link, firstNonEmpty(entry.Published, entry.Updated), entry.Summary)
-		}
-		author := feedAuthor
-		if len(entry.Authors) > 0 {
-			if name := cleanText(entry.Authors[0].Name); name != "" {
-				author = name
-			}
-		}
-		feed.Items = append(feed.Items, workflow.FeedItem{
-			ID:          id,
-			Title:       cleanText(entry.Title),
-			Link:        link,
-			Description: cleanText(entry.Summary),
-			Content:     cleanText(entry.Content),
-			Author:      author,
-			PublishedAt: normalizeTimestamp(firstNonEmpty(entry.Published, entry.Updated)),
-		})
+func rssExtensionText(extensions gofeedext.Extensions, localName string) string {
+	if len(extensions) == 0 {
+		return ""
 	}
-	return feed
-}
-
-func atomEntryLink(links []atomLink) string {
-	var fallback string
-	for _, link := range links {
-		href := cleanText(link.Href)
-		if href == "" {
-			continue
-		}
-		rel := cleanText(link.Rel)
-		if rel == "" || rel == "alternate" || strings.HasSuffix(rel, "/alternate") {
-			return href
-		}
-		if fallback == "" {
-			fallback = href
+	visited := make(map[string]bool, len(rssExtensionPrefixes))
+	for _, prefix := range rssExtensionPrefixes {
+		visited[prefix] = true
+		if value := lastRSSExtensionValue(extensions[prefix], localName); value != "" {
+			return value
 		}
 	}
-	return fallback
+	remaining := make([]string, 0, len(extensions))
+	for prefix := range extensions {
+		if !visited[prefix] {
+			remaining = append(remaining, prefix)
+		}
+	}
+	sort.Strings(remaining)
+	for _, prefix := range remaining {
+		if value := lastRSSExtensionValue(extensions[prefix], localName); value != "" {
+			return value
+		}
+	}
+	return ""
+}
+
+func lastRSSExtensionValue(group map[string][]gofeedext.Extension, localName string) string {
+	values := group[localName]
+	for index := len(values) - 1; index >= 0; index-- {
+		if value := cleanText(values[index].Value); value != "" {
+			return value
+		}
+	}
+	return ""
+}
+
+func normalizeFeedTimestamp(raw string) string {
+	raw = cleanText(raw)
+	if raw == "" {
+		return ""
+	}
+	layouts := []string{
+		time.RFC3339Nano,
+		time.RFC3339,
+		time.RFC1123Z,
+		time.RFC1123,
+		time.RFC822Z,
+		time.RFC822,
+		time.RFC850,
+		time.ANSIC,
+	}
+	for _, layout := range layouts {
+		if parsed, err := time.Parse(layout, raw); err == nil {
+			return parsed.UTC().Format(time.RFC3339)
+		}
+	}
+	return raw
 }
 
 func resolveFeedLinks(feedURL string, feed *workflow.Feed) {
@@ -289,29 +306,6 @@ func fallbackItemID(title, link, published, description string) string {
 		strings.TrimSpace(description),
 	}, "\x00")))
 	return "sha256:" + hex.EncodeToString(sum[:])
-}
-
-func normalizeTimestamp(raw string) string {
-	raw = cleanText(raw)
-	if raw == "" {
-		return ""
-	}
-	layouts := []string{
-		time.RFC3339Nano,
-		time.RFC3339,
-		time.RFC1123Z,
-		time.RFC1123,
-		time.RFC822Z,
-		time.RFC822,
-		time.RFC850,
-		time.ANSIC,
-	}
-	for _, layout := range layouts {
-		if parsed, err := time.Parse(layout, raw); err == nil {
-			return parsed.UTC().Format(time.RFC3339)
-		}
-	}
-	return raw
 }
 
 func cleanText(value string) string {
