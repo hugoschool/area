@@ -526,14 +526,14 @@ func assertRoleGrantAudit(t *testing.T, router http.Handler, token string, userI
 	if err := json.Unmarshal(w.Body.Bytes(), &response); err != nil {
 		t.Fatalf("role grant audit logs: %v", err)
 	}
-	for _, entry := range response.AuditLogs {
-		if entry.ActorUserID != 0 || entry.ActorUsername != "system" || entry.CreatedAt.IsZero() {
-			t.Errorf("unexpected role grant audit actor: %+v", entry)
-		}
-		if got, _ := entry.Details["source"].(string); got != source {
-			t.Errorf("role grant audit source = %q, want %q", got, source)
-		}
-		return
+	if len(response.AuditLogs) == 0 {
+		t.Fatalf("role grant from %q was not audited: %+v", source, response.AuditLogs)
 	}
-	t.Fatalf("role grant from %q was not audited: %+v", source, response.AuditLogs)
+	entry := response.AuditLogs[0]
+	if entry.ActorUserID != 0 || entry.ActorUsername != "system" || entry.CreatedAt.IsZero() {
+		t.Errorf("unexpected role grant audit actor: %+v", entry)
+	}
+	if got, _ := entry.Details["source"].(string); got != source {
+		t.Errorf("role grant audit source = %q, want %q", got, source)
+	}
 }
