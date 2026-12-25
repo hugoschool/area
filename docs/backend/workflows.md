@@ -195,6 +195,13 @@ step timeout. The `timer` `wait` reaction accepts a delay from 0.1 to 120
 seconds (2 minutes), matching the step timeout; it honors context cancellation
 and fails its step if the step or run is cancelled while waiting.
 
+Triggers are refused when the workflow owner is disabled or any node in the
+workflow depends on a service disabled by an administrator. Creating,
+replacing or enabling a workflow that uses a disabled service is rejected, and
+provider webhook lifecycle calls are skipped while the provider is disabled.
+Pending runs that were persisted before the user or service was disabled fail
+when a worker picks them up. See [`docs/backend/admin.md`](admin.md).
+
 The `timer` `cron` action accepts standard five-field cron expressions
 (`minute hour day-of-month month day-of-week`) evaluated in UTC. It supports
 lists, ranges, steps, month and weekday names, `7` as Sunday, and the usual

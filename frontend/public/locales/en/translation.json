@@ -54,7 +54,8 @@
         "loading": "Loading profile…",
         "error": "Could not load your profile, try again.",
         "workflows": "My workflows",
-        "backHome": "Back to home"
+        "backHome": "Back to home",
+        "admin": "Administration"
     },
     "settings": {
         "link": "Settings",
@@ -367,5 +368,68 @@
                 "skipped": "Skipped"
             }
         }
+    },
+    "admin": {
+        "loading": "Loading administration area…",
+        "error": "Could not load the administration area, try again.",
+        "forbidden": "Administrator access required.",
+        "backProfile": "Back to profile",
+        "back": "Back to administration",
+        "retry": "Retry",
+        "title": "Administration",
+        "subtitle": "Manage users and services, and review audited actions.",
+        "users": "Users",
+        "services": "Services",
+        "noUsers": "No users registered.",
+        "noServices": "No services available.",
+        "accountId": "Account #{{id}}",
+        "active": "Active",
+        "disabled": "Disabled",
+        "enable": "Enable",
+        "disable": "Disable",
+        "enableUser": "Enable user",
+        "disableUser": "Disable user",
+        "saving": "Saving…",
+        "notConfigured": "Not configured",
+        "actionError": "Could not complete this administrative action.",
+        "refresh": "Refresh",
+        "auditError": "Could not load the audit log, try again.",
+        "roles": {
+            "user": "User",
+            "admin": "Administrator"
+        },
+        "audit": {
+            "title": "Audit log",
+            "time": "Time",
+            "actor": "Actor",
+            "action": "Action",
+            "target": "Target",
+            "details": "Details",
+            "empty": "No administrative actions recorded yet."
+        },
+        "user": {
+            "status": "Status",
+            "created": "Created",
+            "disabledAt": "Disabled at",
+            "workflows": "Workflows",
+            "noWorkflows": "This user has no workflows."
+        },
+        "providers": "Linked providers",
+        "noProviders": "No linked providers.",
+        "noTokens": "Third-party tokens are never shown by the administration area.",
+        "workflow": {
+            "nodes": "Graph",
+            "noNodes": "This workflow has no nodes.",
+            "notFound": "Workflow not found.",
+            "edges": "Connections",
+            "noEdges": "This workflow has no connections."
+        },
+        "workflowNotFound": "Workflow not found.",
+        "userNotFound": "User not found.",
+        "runNotFound": "Execution record not found.",
+        "executionRecords": "Execution records",
+        "executionRecord": "Execution record",
+        "backUser": "Back to user",
+        "backWorkflow": "Back to execution records"
     }
 }

@@ -445,4 +445,25 @@ describe("Profile", () => {
         });
         expect(unlinkButton).not.toBeInTheDocument();
     });
+
+    it("shows an administration link for administrators", async () => {
+        localStorage.setItem("token", "token-1");
+        server.use(
+            http.get(`${base}/users/me`, () =>
+                HttpResponse.json({ ...userResponse, role: "admin" }),
+            ),
+            http.get(`${base}/providers`, () =>
+                HttpResponse.json({ providers: [] }),
+            ),
+            http.get(`${base}/users/me/providers`, () =>
+                HttpResponse.json({ providers: [] }),
+            ),
+        );
+
+        renderProfile();
+
+        expect(
+            await screen.findByRole("link", { name: "Administration" }),
+        ).toHaveAttribute("href", "/admin");
+    });
 });

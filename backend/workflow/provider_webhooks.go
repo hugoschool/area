@@ -14,6 +14,7 @@ import (
 
 	"gorm.io/gorm"
 
+	"github.com/hugoschool/area/backend/admin"
 	"github.com/hugoschool/area/backend/models"
 )
 
@@ -142,7 +143,7 @@ func (s *Service) HandleProviderWebhook(ctx context.Context, provider, token str
 	}
 	for _, event := range events {
 		if _, _, err := s.triggerGraph(ctx, graph, node, provider, event.EventKey, event.Payload, true); err != nil {
-			if errors.Is(err, ErrDisabled) {
+			if errors.Is(err, ErrDisabled) || errors.Is(err, ErrServiceDisabled) || errors.Is(err, ErrUserDisabled) {
 				continue
 			}
 			return nil, err
@@ -179,6 +180,13 @@ func (s *Service) providerAccessToken(ctx context.Context, userID int64, service
 }
 
 func (s *Service) syncProviderWebhook(ctx context.Context, graph *Graph, trigger *models.WorkflowNode) error {
+	disabled, err := admin.IsServiceDisabled(ctx, trigger.Service)
+	if err != nil {
+		return err
+	}
+	if disabled {
+		return nil
+	}
 	lifecycle, ok := s.catalog.ProviderWebhookLifecycle(trigger.Service)
 	if !ok {
 		return fmt.Errorf("workflow: webhook lifecycle for %s is not configured", trigger.Service)
@@ -308,6 +316,13 @@ func (s *Service) removeProviderWebhook(ctx context.Context, graph *Graph) error
 		}
 		return err
 	}
+	disabled, err := admin.IsServiceDisabled(ctx, existing.Provider)
+	if err != nil {
+		return err
+	}
+	if disabled {
+		return s.store.DeleteProviderWebhook(ctx, graph.Workflow.ID)
+	}
 	lifecycle, ok := s.catalog.ProviderWebhookLifecycle(existing.Provider)
 	if ok {
 		token, tokenErr := s.providerAccessToken(ctx, graph.Workflow.UserID, existing.Provider)
@@ -335,6 +350,18 @@ func (s *Service) CleanupProviderWebhooks(ctx context.Context, userID int64, ser
 		return err
 	}
 	if len(records) == 0 {
+		return nil
+	}
+	disabled, err := admin.IsServiceDisabled(ctx, service)
+	if err != nil {
+		return err
+	}
+	if disabled {
+		for _, record := range records {
+			if err := s.store.DeleteProviderWebhook(ctx, record.WorkflowID); err != nil {
+				return err
+			}
+		}
 		return nil
 	}
 	account, _ := s.store.AccountForService(ctx, userID, service)

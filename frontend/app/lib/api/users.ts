@@ -1,14 +1,18 @@
 import { getApiUrl } from "./common";
 
+export type UserRole = "user" | "admin";
+
 interface MeResponse {
     id: number;
     username: string;
+    role?: string;
     created_at: string;
 }
 
 export interface User {
     id: number;
     username: string;
+    role?: UserRole;
     createdAt: Date;
 }
 
@@ -31,9 +35,12 @@ export async function getCurrentUser(token: string): Promise<User> {
     }
 
     const data = (await res.json()) as MeResponse;
+    const role: UserRole | undefined =
+        data.role === "admin" || data.role === "user" ? data.role : undefined;
     return {
         id: data.id,
         username: data.username,
+        ...(role ? { role } : {}),
         createdAt: new Date(data.created_at),
     };
 }

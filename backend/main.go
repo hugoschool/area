@@ -17,6 +17,7 @@ import (
 
 	_ "github.com/hugoschool/area/backend/docs"
 
+	"github.com/hugoschool/area/backend/admin"
 	"github.com/hugoschool/area/backend/database"
 	"github.com/hugoschool/area/backend/routes"
 )
@@ -41,6 +42,8 @@ import (
 // @tag.description Trigger and inspect workflow executions.
 // @tag.name Webhooks
 // @tag.description Receive events that trigger workflows.
+// @tag.name Admin
+// @tag.description Administration area for administrators.
 func main() {
 	err := godotenv.Load()
 	if err != nil {
@@ -50,6 +53,15 @@ func main() {
 
 	if err := database.Connect(os.Getenv("DATABASE_URL")); err != nil {
 		panic(err)
+	}
+
+	bootCtx, cancelBoot := context.WithTimeout(context.Background(), 10*time.Second)
+	promoted, err := admin.PromoteConfiguredAdmins(bootCtx, admin.ConfiguredAdminUsernames())
+	cancelBoot()
+	if err != nil {
+		log.Printf("admin: promoting configured administrators: %v", err)
+	} else if promoted > 0 {
+		log.Printf("admin: promoted %d configured administrator(s)", promoted)
 	}
 
 	if os.Getenv("JWT_SECRET") == "" {
