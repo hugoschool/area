@@ -217,6 +217,13 @@ definitions:
       error:
         type: string
     type: object
+  routes.versionResponse:
+    properties:
+      commit:
+        type: string
+      version:
+        type: string
+    type: object
   routes.webhookResponse:
     properties:
       duplicate:
@@ -1028,6 +1035,20 @@ paths:
       summary: Unlink provider
       tags:
       - Users
+  /version:
+    get:
+      description: Reports the deployed release version and the commit the server
+        was built from.
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/routes.versionResponse'
+      summary: Product version
+      tags:
+      - System
   /webhooks/{token}:
     post:
       consumes:

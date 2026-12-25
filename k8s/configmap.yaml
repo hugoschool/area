@@ -6,6 +6,7 @@ metadata:
 data:
   POSTGRES_USER: area
   POSTGRES_DB: area
+  APP_VERSION: "dev"
   PORT: "8080"
   PUBLIC_BASE_URL: http://api.area.local
   FRONTEND_URL: http://area.local

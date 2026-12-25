@@ -17,6 +17,10 @@ spec:
     metadata:
       labels:
         app: frontend
+      annotations:
+        area.hugoschool.dev/release: "dev"
+        area.hugoschool.dev/commit: "dev"
+        area.hugoschool.dev/deployed-at: "dev"
     spec:
       topologySpreadConstraints:
         - maxSkew: 1
@@ -27,8 +31,8 @@ spec:
               app: frontend
       containers:
         - name: frontend
-          image: area-frontend:local
-          imagePullPolicy: Never
+          image: ghcr.io/hugoschool/area-frontend:latest
+          imagePullPolicy: IfNotPresent
           ports:
             - name: http
               containerPort: 3000

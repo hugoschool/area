@@ -821,6 +821,26 @@
                 }
             }
         },
+        "/version": {
+            "get": {
+                "description": "Reports the deployed release version and the commit the server was built from.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "System"
+                ],
+                "summary": "Product version",
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/routes.versionResponse"
+                        }
+                    }
+                }
+            }
+        },
         "/webhooks/{token}": {
             "post": {
                 "description": "Starts every workflow bound to this webhook token. The JSON body becomes the trigger payload.",
@@ -1648,6 +1668,17 @@
                     }
                 },
                 "error": {
+                    "type": "string"
+                }
+            }
+        },
+        "routes.versionResponse": {
+            "type": "object",
+            "properties": {
+                "commit": {
+                    "type": "string"
+                },
+                "version": {
                     "type": "string"
                 }
             }

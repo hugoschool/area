@@ -1,5 +1,7 @@
 interface RuntimeConfig {
     apiUrl?: string;
+    version?: string;
+    commit?: string;
 }
 
 declare global {

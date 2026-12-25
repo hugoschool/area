@@ -16,6 +16,9 @@ workflows:
         - 'docker/login-action@v4.8.0'
         - 'docker/setup-buildx-action@v4.4.1'
         - 'pnpm/setup@v3.2.0'
+    '.github/workflows/k8s.yml':
+        - 'actions/checkout@v7.0.1'
+        - 'azure/setup-kubectl@v4.0.1'
     '.github/workflows/lockfile.yml':
         - 'actions/checkout@v7.0.1'
     '.github/workflows/mirror.yml':
@@ -46,6 +49,11 @@ dependencies:
         commit: 'sha1-d8cbb8045d7f43706b9177cceb36c1f91a6644d5'
         owner_id: 44036562
         repo_id: 192624594
+    'azure/setup-kubectl@v4.0.1':
+        ref: 'v4.0.1'
+        commit: 'sha1-776406bce94f63e41d621b960d78ee25c8b76ede'
+        owner_id: 6844498
+        repo_id: 206293378
     'docker/build-push-action@v7.4.0':
         ref: 'v7.4.0'
         commit: 'sha1-c3c9e263c25d99ce0380d002d59b67737d91b0dc'
