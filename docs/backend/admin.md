@@ -49,17 +49,18 @@ All routes below are protected by the administrator role.
 Administrators inspect the same stored workflows and execution records that
 owners use; run history and steps are not duplicated. Workflow views returned
 by the admin routes omit the generic webhook URL token and redact node
-parameters declared secret in the catalogue. User detail only selects linked
-provider identities (`provider`, `provider_user_id`, `created_at`). OAuth
-access tokens, refresh tokens, token types and expiries are never selected or
-returned by the administration API.
+parameters declared secret in the catalogue. User detail combines login
+identities from `user_identities` with linked workflow provider accounts from
+`oauth_accounts`, selecting only provider, provider user ID/subject and
+timestamps. OAuth access tokens, refresh tokens, token types and expiries are
+never selected or returned by the administration API.
 
 ## Disabled users
 
 Disabling a user:
 
-- prevents new logins with `POST /login` and existing bearer tokens from
-  authenticating;
+- prevents new logins through `POST /login` and external provider flows, and
+  existing bearer tokens from authenticating;
 - blocks OAuth account linking and callbacks for that user;
 - stops their workflows from triggering, whether fired by webhook, provider
   webhook, timer, RSS poll or manual run.
