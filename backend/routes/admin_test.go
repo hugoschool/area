@@ -93,6 +93,17 @@ func TestAdminCanInspectUserAreaWithoutTokens(t *testing.T) {
 	if err := database.DB().Create(&account).Error; err != nil {
 		t.Fatalf("creating oauth account: %v", err)
 	}
+	oidcSubject := "oidc-" + providerUserID
+	legacyIdentitySubject := "legacy-" + providerUserID
+	for _, identity := range []models.UserIdentity{
+		{UserID: userID, Provider: "github", Subject: legacyIdentitySubject, Issuer: "github"},
+		{UserID: userID, Provider: "oidc", Subject: oidcSubject, Issuer: "https://id.example"},
+	} {
+		identity := identity
+		if err := database.DB().Create(&identity).Error; err != nil {
+			t.Fatalf("creating user identity: %v", err)
+		}
+	}
 
 	view := createWorkflow(t, router, userToken, workflow.WorkflowInput{
 		Name:    "Inspectable workflow",
@@ -141,8 +152,17 @@ func TestAdminCanInspectUserAreaWithoutTokens(t *testing.T) {
 	if err := json.Unmarshal(w.Body.Bytes(), &detail); err != nil {
 		t.Fatalf("user detail: %v", err)
 	}
-	if detail.Username != userName || len(detail.LinkedProviders) != 1 || detail.LinkedProviders[0].ProviderUserID != providerUserID {
+	if detail.Username != userName || len(detail.LinkedProviders) != 3 {
 		t.Fatalf("unexpected user detail: %+v", detail)
+	}
+	providers := make(map[string]bool, len(detail.LinkedProviders))
+	for _, provider := range detail.LinkedProviders {
+		providers[provider.ID+":"+provider.ProviderUserID] = true
+	}
+	if !providers["github:"+providerUserID] ||
+		!providers["github:"+legacyIdentitySubject] ||
+		!providers["oidc:"+oidcSubject] {
+		t.Fatalf("unexpected linked providers: %+v", detail.LinkedProviders)
 	}
 
 	w = doRequest(router, http.MethodGet, "/admin/users/"+idString(userID)+"/workflows/"+idString(view.ID), adminToken, nil)

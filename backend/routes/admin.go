@@ -3,6 +3,7 @@ package routes
 import (
 	"errors"
 	"net/http"
+	"sort"
 	"strconv"
 	"time"
 
@@ -163,19 +164,50 @@ func AdminGetUserHandler(registry *providers.Registry) gin.HandlerFunc {
 			c.JSON(http.StatusInternalServerError, errorResponse{Error: "internal error"})
 			return
 		}
-		linked := make([]adminLinkedProviderResponse, 0, len(accounts))
-		for _, account := range accounts {
-			item := adminLinkedProviderResponse{
-				ID:             account.Provider,
-				Name:           account.Provider,
-				ProviderUserID: account.ProviderUserID,
-				LinkedAt:       account.CreatedAt,
+		var identities []models.UserIdentity
+		if err := database.DB().WithContext(c.Request.Context()).
+			Select("provider", "subject", "created_at").
+			Where("user_id = ?", id).
+			Order("provider, id").
+			Find(&identities).Error; err != nil {
+			c.JSON(http.StatusInternalServerError, errorResponse{Error: "internal error"})
+			return
+		}
+		linked := make([]adminLinkedProviderResponse, 0, len(accounts)+len(identities))
+		type providerKey struct {
+			providerID     string
+			providerUserID string
+		}
+		seen := make(map[providerKey]bool, len(accounts)+len(identities))
+		add := func(providerID, providerUserID string, linkedAt time.Time) {
+			key := providerKey{providerID: providerID, providerUserID: providerUserID}
+			if seen[key] {
+				return
 			}
-			if provider, found := registry.Get(account.Provider); found {
+			seen[key] = true
+			item := adminLinkedProviderResponse{
+				ID:             providerID,
+				Name:           providerID,
+				ProviderUserID: providerUserID,
+				LinkedAt:       linkedAt,
+			}
+			if provider, found := registry.Get(providerID); found {
 				item.Name = provider.Name
 			}
 			linked = append(linked, item)
 		}
+		for _, account := range accounts {
+			add(account.Provider, account.ProviderUserID, account.CreatedAt)
+		}
+		for _, identity := range identities {
+			add(identity.Provider, identity.Subject, identity.CreatedAt)
+		}
+		sort.Slice(linked, func(i, j int) bool {
+			if linked[i].ID != linked[j].ID {
+				return linked[i].ID < linked[j].ID
+			}
+			return linked[i].ProviderUserID < linked[j].ProviderUserID
+		})
 
 		c.JSON(http.StatusOK, adminUserDetailResponse{
 			adminUserResponse: adminUserView(user),
