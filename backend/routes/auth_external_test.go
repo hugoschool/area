@@ -114,6 +114,39 @@ func authStart(t *testing.T, router http.Handler, providerID string) (*url.URL, 
 	return authURL, authURL.Query().Get("state"), cookie, w.Code
 }
 
+func authLinkStart(t *testing.T, router http.Handler, token, providerID string) (string, *http.Cookie) {
+	t.Helper()
+	w := doRequest(router, http.MethodPost, "/auth/providers/"+providerID+"/link", token, nil)
+	if w.Code != http.StatusOK {
+		t.Fatalf("link start: expected %d, got %d: %s", http.StatusOK, w.Code, w.Body.String())
+	}
+	var res struct {
+		URL string `json:"url"`
+	}
+	if err := json.Unmarshal(w.Body.Bytes(), &res); err != nil || res.URL == "" {
+		t.Fatalf("invalid link response %q: %v", w.Body.String(), err)
+	}
+	authURL, err := url.Parse(res.URL)
+	if err != nil {
+		t.Fatalf("parse link URL: %v", err)
+	}
+	state := authURL.Query().Get("state")
+	if state == "" {
+		t.Fatal("link URL has no state")
+	}
+	var cookie *http.Cookie
+	for _, item := range w.Result().Cookies() {
+		if item.Name == "auth_state_"+providerID {
+			cookie = item
+			break
+		}
+	}
+	if cookie == nil {
+		t.Fatalf("missing state cookie; cookies=%v", w.Result().Cookies())
+	}
+	return state, cookie
+}
+
 func authCallbackRequest(router http.Handler, providerID, code, state, cookieValue string) *httptest.ResponseRecorder {
 	query := url.Values{"code": {code}, "state": {state}}
 	req := httptest.NewRequest(http.MethodGet, "/auth/providers/"+providerID+"/callback?"+query.Encode(), nil)
@@ -1212,6 +1245,159 @@ func TestAuthUnlinkKeepsIdentityAndRelinksOnNextLogin(t *testing.T) {
 	if links != 1 {
 		t.Errorf("expected provider auto-relink after login, got %d rows", links)
 	}
+}
+
+func TestAuthLoginRejectsDisabledUser(t *testing.T) {
+	setup(t)
+	gin.SetMode(gin.TestMode)
+	tokenServer := oauthTokenServer(t)
+	providerUserID := testUsername(t)
+	handler := newAuthTestHandler(t, tokenServer.URL+"/token", &fakeFetcher{
+		profile: oauth.Profile{
+			ID:       providerUserID,
+			Username: "disabled-" + uniqueSuffix(t),
+			Email:    "disabled@example.com",
+		},
+	})
+	router := newAuthTestRouter(handler)
+
+	_, state, cookie, _ := authStart(t, router, "github")
+	code := finishAuthCallback(t, router, "github", state, cookie.Value)
+
+	var identity models.UserIdentity
+	if err := database.DB().Where("issuer = ? AND subject = ?", "github", providerUserID).First(&identity).Error; err != nil {
+		t.Fatalf("load identity: %v", err)
+	}
+	if err := database.DB().Model(&models.User{}).
+		Where("id = ?", identity.UserID).
+		Updates(map[string]any{"disabled": true, "disabled_at": time.Now().UTC()}).Error; err != nil {
+		t.Fatalf("disable user: %v", err)
+	}
+
+	if w := exchangeLoginCode(t, router, code); w.Code != http.StatusForbidden {
+		t.Fatalf("disabled exchange: expected %d, got %d: %s", http.StatusForbidden, w.Code, w.Body.String())
+	}
+	if err := database.DB().Model(&models.OAuthAccount{}).
+		Where("user_id = ? AND provider = ?", identity.UserID, "github").
+		Update("access_token", "stale-token").Error; err != nil {
+		t.Fatalf("reset provider token: %v", err)
+	}
+
+	_, nextState, nextCookie, _ := authStart(t, router, "github")
+	if w := authCallbackRequest(router, "github", "test-code", nextState, nextCookie.Value); w.Code != http.StatusForbidden {
+		t.Fatalf("disabled login callback: expected %d, got %d: %s", http.StatusForbidden, w.Code, w.Body.String())
+	}
+	var account models.OAuthAccount
+	if err := database.DB().Where("user_id = ? AND provider = ?", identity.UserID, "github").First(&account).Error; err != nil {
+		t.Fatalf("load provider link: %v", err)
+	}
+	if account.AccessToken != "stale-token" {
+		t.Errorf("disabled login refreshed provider token to %q", account.AccessToken)
+	}
+}
+
+func TestAuthLinkRejectsDisabledServiceAndUser(t *testing.T) {
+	now := time.Now().UTC()
+	clearDisabledService := func(t *testing.T) {
+		t.Helper()
+		if err := database.DB().Where("service = ?", "github").Delete(&models.DisabledService{}).Error; err != nil {
+			t.Fatalf("clear disabled service: %v", err)
+		}
+	}
+
+	t.Run("disabled service at link start", func(t *testing.T) {
+		setup(t)
+		clearDisabledService(t)
+		t.Cleanup(func() { clearDisabledService(t) })
+		localToken, _ := registerLocalUser(t)
+		handler := newAuthTestHandler(t, "https://github.example/token", &fakeFetcher{})
+		router := newAuthTestRouter(handler)
+		if err := database.DB().Create(&models.DisabledService{Service: "github", DisabledAt: now}).Error; err != nil {
+			t.Fatalf("disable github: %v", err)
+		}
+		w := doRequest(router, http.MethodPost, "/auth/providers/github/link", localToken, nil)
+		if w.Code != http.StatusForbidden {
+			t.Fatalf("link disabled provider: expected %d, got %d: %s", http.StatusForbidden, w.Code, w.Body.String())
+		}
+	})
+
+	t.Run("disabled service at link callback", func(t *testing.T) {
+		setup(t)
+		clearDisabledService(t)
+		t.Cleanup(func() { clearDisabledService(t) })
+		localToken, localUserID := registerLocalUser(t)
+		providerUserID := testUsername(t)
+		fetcher := &fakeFetcher{profile: oauth.Profile{ID: providerUserID, Username: "linked"}}
+		handler := newAuthTestHandler(t, "https://github.example/token", fetcher)
+		router := newAuthTestRouter(handler)
+		state, cookie := authLinkStart(t, router, localToken, "github")
+		if err := database.DB().Create(&models.DisabledService{Service: "github", DisabledAt: now}).Error; err != nil {
+			t.Fatalf("disable github: %v", err)
+		}
+		w := authCallbackRequest(router, "github", "test-code", state, cookie.Value)
+		if w.Code != http.StatusForbidden {
+			t.Fatalf("link callback disabled provider: expected %d, got %d: %s", http.StatusForbidden, w.Code, w.Body.String())
+		}
+		if fetcher.calls != 0 {
+			t.Errorf("disabled service callback fetched profile %d times", fetcher.calls)
+		}
+		var identities int64
+		if err := database.DB().Model(&models.UserIdentity{}).
+			Where("user_id = ? AND provider = ?", localUserID, "github").Count(&identities).Error; err != nil {
+			t.Fatalf("count identities: %v", err)
+		}
+		if identities != 0 {
+			t.Errorf("disabled service callback linked %d identities", identities)
+		}
+	})
+
+	t.Run("disabled user at link start", func(t *testing.T) {
+		setup(t)
+		clearDisabledService(t)
+		localToken, localUserID := registerLocalUser(t)
+		handler := newAuthTestHandler(t, "https://github.example/token", &fakeFetcher{})
+		router := newAuthTestRouter(handler)
+		if err := database.DB().Model(&models.User{}).
+			Where("id = ?", localUserID).
+			Updates(map[string]any{"disabled": true, "disabled_at": now}).Error; err != nil {
+			t.Fatalf("disable user: %v", err)
+		}
+		w := doRequest(router, http.MethodPost, "/auth/providers/github/link", localToken, nil)
+		if w.Code != http.StatusForbidden {
+			t.Fatalf("link as disabled user: expected %d, got %d: %s", http.StatusForbidden, w.Code, w.Body.String())
+		}
+	})
+
+	t.Run("disabled user at link callback", func(t *testing.T) {
+		setup(t)
+		clearDisabledService(t)
+		localToken, localUserID := registerLocalUser(t)
+		providerUserID := testUsername(t)
+		fetcher := &fakeFetcher{profile: oauth.Profile{ID: providerUserID, Username: "linked"}}
+		handler := newAuthTestHandler(t, "https://github.example/token", fetcher)
+		router := newAuthTestRouter(handler)
+		state, cookie := authLinkStart(t, router, localToken, "github")
+		if err := database.DB().Model(&models.User{}).
+			Where("id = ?", localUserID).
+			Updates(map[string]any{"disabled": true, "disabled_at": now}).Error; err != nil {
+			t.Fatalf("disable user: %v", err)
+		}
+		w := authCallbackRequest(router, "github", "test-code", state, cookie.Value)
+		if w.Code != http.StatusForbidden {
+			t.Fatalf("link callback disabled user: expected %d, got %d: %s", http.StatusForbidden, w.Code, w.Body.String())
+		}
+		if fetcher.calls != 0 {
+			t.Errorf("disabled user callback fetched profile %d times", fetcher.calls)
+		}
+		var identities int64
+		if err := database.DB().Model(&models.UserIdentity{}).
+			Where("user_id = ? AND provider = ?", localUserID, "github").Count(&identities).Error; err != nil {
+			t.Fatalf("count identities: %v", err)
+		}
+		if identities != 0 {
+			t.Errorf("disabled user callback linked %d identities", identities)
+		}
+	})
 }
 
 func TestAuthOIDCProviderIDCannotShadowProviders(t *testing.T) {

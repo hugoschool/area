@@ -124,6 +124,12 @@ func IsServiceDisabled(ctx context.Context, service string) (bool, error) {
 	return count > 0, err
 }
 
+// LockService serializes service state changes with other transactions using
+// the same service key.
+func LockService(tx *gorm.DB, service string) error {
+	return tx.Exec("SELECT pg_advisory_xact_lock(hashtextextended(?, 0))", "area:service:"+service).Error
+}
+
 // DisabledServicesIn returns the subset of services that are disabled.
 func DisabledServicesIn(ctx context.Context, services []string) ([]string, error) {
 	unique := make([]string, 0, len(services))
@@ -242,6 +248,9 @@ func SetServiceDisabled(ctx context.Context, actor models.User, service string, 
 	status := ServiceStatus{Service: service, Disabled: disabled}
 
 	err := database.DB().WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		if err := LockService(tx, service); err != nil {
+			return err
+		}
 		now := time.Now().UTC()
 
 		if disabled {
