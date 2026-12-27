@@ -129,6 +129,9 @@ func UserProviderUnlinkHandler(db *gorm.DB, service *workflow.Service) gin.Handl
 			writeError(c, http.StatusNotFound, "provider is not linked")
 			return
 		}
+		if service != nil {
+			service.NotifyProviderAccountUnlinked(user.ID, providerID)
+		}
 
 		c.Status(http.StatusNoContent)
 	}

@@ -57,6 +57,10 @@ func (m *triggerManager) classifyTrigger(trigger *models.WorkflowNode) triggerCl
 }
 
 func (m *triggerManager) syncResources(ctx context.Context, graph *Graph) error {
+	if err := m.validateProviderNodes(ctx, graph); err != nil {
+		return err
+	}
+
 	trigger, ok := graph.TriggerNode()
 	if !ok {
 		_ = m.store.DeleteWebhookToken(ctx, graph.Workflow.ID)
@@ -104,6 +108,24 @@ func (m *triggerManager) syncResources(ctx context.Context, graph *Graph) error 
 	return m.removeProviderWebhook(ctx, graph)
 }
 
+func (m *triggerManager) validateProviderNodes(ctx context.Context, graph *Graph) error {
+	for index := range graph.Nodes {
+		node := &graph.Nodes[index]
+		validator, ok := m.catalog.ProviderNodeValidator(node.Service)
+		if !ok {
+			continue
+		}
+		if err := validator.ValidateNode(ctx, ProviderNodeValidationRequest{
+			UserID:  graph.Workflow.UserID,
+			Node:    *node,
+			Enabled: graph.Workflow.Enabled,
+		}); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 func (m *triggerManager) reconcileProviderWebhook(ctx context.Context, graph *Graph) error {
 	trigger, ok := graph.TriggerNode()
 	if !ok {
@@ -133,45 +155,53 @@ func (m *triggerManager) snapshotTriggers(ctx context.Context, workflowID int64)
 }
 
 func (m *triggerManager) restoreReplacedWorkflow(ctx context.Context, userID, workflowID int64, previous *Graph, snapshot triggerSnapshot) {
+	rollbackCtx, cancel := rollbackContext(ctx)
+	defer cancel()
+
 	restoreInput := graphInput(previous)
 	restoreNodes, restoreEdges := buildModels(restoreInput)
-	if _, err := m.store.ReplaceWorkflow(ctx, userID, workflowID, previous.Workflow.Name, previous.Workflow.Enabled, restoreNodes, restoreEdges); err != nil {
+	if _, err := m.store.ReplaceWorkflow(rollbackCtx, userID, workflowID, previous.Workflow.Name, previous.Workflow.Enabled, restoreNodes, restoreEdges); err != nil {
 		log.Printf("workflow: restoring workflow %d after trigger sync failure: %v", workflowID, err)
 		return
 	}
-	if err := m.store.RestoreWebhookToken(ctx, workflowID, snapshot.webhookToken); err != nil {
+	if err := m.store.RestoreWebhookToken(rollbackCtx, workflowID, snapshot.webhookToken); err != nil {
 		log.Printf("workflow: restoring webhook token for workflow %d: %v", workflowID, err)
 	}
-	if err := m.store.RestoreTriggerStates(ctx, workflowID, snapshot.triggerStates); err != nil {
+	if err := m.store.RestoreTriggerStates(rollbackCtx, workflowID, snapshot.triggerStates); err != nil {
 		log.Printf("workflow: restoring trigger states for workflow %d: %v", workflowID, err)
 	}
-	restored, err := m.store.GetWorkflowByID(ctx, workflowID)
+	restored, err := m.store.GetWorkflowByID(rollbackCtx, workflowID)
 	if err != nil {
 		log.Printf("workflow: reloading restored workflow %d after trigger sync failure: %v", workflowID, err)
 		return
 	}
-	if err := m.reconcileProviderWebhook(ctx, restored); err != nil {
+	if err := m.reconcileProviderWebhook(rollbackCtx, restored); err != nil {
 		log.Printf("workflow: reconciling provider webhook for restored workflow %d: %v", workflowID, err)
 	}
 }
 
 func (m *triggerManager) restoreEnabledState(ctx context.Context, userID, workflowID int64, previousEnabled bool) {
-	if _, err := m.store.SetEnabled(ctx, userID, workflowID, previousEnabled); err != nil {
+	rollbackCtx, cancel := rollbackContext(ctx)
+	defer cancel()
+
+	if _, err := m.store.SetEnabled(rollbackCtx, userID, workflowID, previousEnabled); err != nil {
 		log.Printf("workflow: restoring enabled state of workflow %d after trigger sync failure: %v", workflowID, err)
 		return
 	}
-	restored, err := m.store.GetWorkflowByID(ctx, workflowID)
+	restored, err := m.store.GetWorkflowByID(rollbackCtx, workflowID)
 	if err != nil {
 		log.Printf("workflow: reloading workflow %d after restoring enabled state: %v", workflowID, err)
 		return
 	}
-	if err := m.syncResources(ctx, restored); err != nil {
+	if err := m.syncResources(rollbackCtx, restored); err != nil {
 		log.Printf("workflow: reconciling triggers for workflow %d after restoring enabled state: %v", workflowID, err)
 	}
 }
 
 func (m *triggerManager) rollbackCreatedWorkflow(ctx context.Context, userID, workflowID int64) {
-	_ = m.store.DeleteWorkflow(ctx, userID, workflowID)
+	rollbackCtx, cancel := rollbackContext(ctx)
+	defer cancel()
+	_ = m.store.DeleteWorkflow(rollbackCtx, userID, workflowID)
 }
 
 func (m *triggerManager) tickTimers(ctx context.Context, now time.Time) error {

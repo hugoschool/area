@@ -91,6 +91,165 @@ func TestRegisterWebhookActionHandlerAndLifecycle(t *testing.T) {
 	}
 }
 
+func TestRegisterEventActionInfrastructure(t *testing.T) {
+	catalog := workflow.NewCatalog()
+	if err := catalog.RegisterAction(workflow.ActionDefinition{
+		Service:     "test",
+		Name:        "message",
+		DisplayName: "Message",
+		Trigger:     workflow.TriggerEvent,
+		Publishes:   []workflow.Publish{},
+	}); err != nil {
+		t.Fatalf("register event action: %v", err)
+	}
+	if _, ok := catalog.ActionEventHandler("test", "message"); ok {
+		t.Fatal("event handler should not exist before registration")
+	}
+
+	handler := workflow.ProviderEventHandlerFunc(func(_ context.Context, _ workflow.ProviderEventRequest) ([]workflow.ProviderEventMatch, error) {
+		return nil, nil
+	})
+	if err := catalog.RegisterActionEventHandler("test", "message", handler); err != nil {
+		t.Fatalf("register event handler: %v", err)
+	}
+	if _, ok := catalog.ActionEventHandler("test", "message"); !ok {
+		t.Fatal("event handler is missing after registration")
+	}
+	if err := catalog.RegisterActionEventHandler("test", "message", handler); err == nil {
+		t.Fatal("duplicate event handler registration should fail")
+	}
+	if err := catalog.RegisterActionEventHandler("test", "missing", handler); err == nil {
+		t.Fatal("unknown actions should not accept an event handler")
+	}
+	if err := catalog.RegisterActionEventHandler("test", "message", nil); err == nil {
+		t.Fatal("nil event handlers should be rejected")
+	}
+
+	if err := catalog.RegisterAction(workflow.ActionDefinition{
+		Service:     "test",
+		Name:        "hook",
+		DisplayName: "Hook",
+		Trigger:     workflow.TriggerWebhook,
+		Publishes:   []workflow.Publish{},
+	}); err != nil {
+		t.Fatalf("register webhook action: %v", err)
+	}
+	if err := catalog.RegisterActionEventHandler("test", "hook", handler); err == nil {
+		t.Fatal("non-event actions should not accept an event handler")
+	}
+
+	source := stubProviderEventSource{provider: "test"}
+	if err := catalog.RegisterProviderEventSource(source); err != nil {
+		t.Fatalf("register event source: %v", err)
+	}
+	sources := catalog.ProviderEventSources()
+	if len(sources) != 1 || sources[0].Provider() != "test" {
+		t.Fatalf("unexpected event sources: %+v", sources)
+	}
+	if err := catalog.RegisterProviderEventSource(source); err == nil {
+		t.Fatal("duplicate event source registration should fail")
+	}
+	if err := catalog.RegisterProviderEventSource(nil); err == nil {
+		t.Fatal("nil event source should be rejected")
+	}
+	if err := catalog.RegisterProviderEventSource(stubProviderEventSource{}); err == nil {
+		t.Fatal("event source with empty provider should be rejected")
+	}
+
+	validator := stubProviderNodeValidator{}
+	if err := catalog.RegisterProviderNodeValidator("test", validator); err != nil {
+		t.Fatalf("register node validator: %v", err)
+	}
+	if _, ok := catalog.ProviderNodeValidator("test"); !ok {
+		t.Fatal("node validator is missing after registration")
+	}
+	if err := catalog.RegisterProviderNodeValidator("test", validator); err == nil {
+		t.Fatal("duplicate node validator registration should fail")
+	}
+	if err := catalog.RegisterProviderNodeValidator("", validator); err == nil {
+		t.Fatal("node validator with empty service should be rejected")
+	}
+	if err := catalog.RegisterProviderNodeValidator("other", nil); err == nil {
+		t.Fatal("nil node validator should be rejected")
+	}
+
+	refresher := stubAccountTokenRefresher{}
+	if err := catalog.RegisterAccountTokenRefresher("test", refresher); err != nil {
+		t.Fatalf("register account refresher: %v", err)
+	}
+	if _, ok := catalog.AccountTokenRefresher("test"); !ok {
+		t.Fatal("account refresher is missing after registration")
+	}
+	if err := catalog.RegisterAccountTokenRefresher("test", refresher); err == nil {
+		t.Fatal("duplicate account refresher registration should fail")
+	}
+	if err := catalog.RegisterAccountTokenRefresher("", refresher); err == nil {
+		t.Fatal("account refresher with empty service should be rejected")
+	}
+	if err := catalog.RegisterAccountTokenRefresher("other", nil); err == nil {
+		t.Fatal("nil account refresher should be rejected")
+	}
+
+	unlinkHook := stubAccountUnlinkHook{}
+	if err := catalog.RegisterAccountUnlinkHook("test", unlinkHook); err != nil {
+		t.Fatalf("register account unlink hook: %v", err)
+	}
+	if _, ok := catalog.AccountUnlinkHook("test"); !ok {
+		t.Fatal("account unlink hook is missing")
+	}
+	if err := catalog.RegisterAccountUnlinkHook("test", unlinkHook); err == nil {
+		t.Fatal("duplicate account unlink hook registration should fail")
+	}
+	if err := catalog.RegisterAccountUnlinkHook("", unlinkHook); err == nil {
+		t.Fatal("account unlink hook with empty service should be rejected")
+	}
+	if err := catalog.RegisterAccountUnlinkHook("other", nil); err == nil {
+		t.Fatal("nil account unlink hook should be rejected")
+	}
+}
+
+func TestRegisterActionRejectsUnknownTrigger(t *testing.T) {
+	catalog := workflow.NewCatalog()
+	if err := catalog.RegisterAction(workflow.ActionDefinition{
+		Service: "test", Name: "bad", DisplayName: "Bad", Trigger: "unknown",
+	}); err == nil {
+		t.Fatal("expected unknown trigger to be rejected")
+	}
+	if err := catalog.RegisterAction(workflow.ActionDefinition{
+		Service: "test", Name: "event", DisplayName: "Event", Trigger: workflow.TriggerEvent,
+	}); err != nil {
+		t.Fatalf("register event action: %v", err)
+	}
+}
+
+type stubProviderEventSource struct {
+	provider string
+}
+
+func (s stubProviderEventSource) Provider() string { return s.provider }
+
+func (s stubProviderEventSource) Configured() bool { return true }
+
+func (s stubProviderEventSource) Run(context.Context, workflow.ProviderEventDispatcher) error {
+	return nil
+}
+
+type stubProviderNodeValidator struct{}
+
+func (stubProviderNodeValidator) ValidateNode(context.Context, workflow.ProviderNodeValidationRequest) error {
+	return nil
+}
+
+type stubAccountTokenRefresher struct{}
+
+func (stubAccountTokenRefresher) RefreshAccountToken(context.Context, int64, int64, string) (string, error) {
+	return "token", nil
+}
+
+type stubAccountUnlinkHook struct{}
+
+func (stubAccountUnlinkHook) AccountUnlinked(int64) {}
+
 type stubProviderWebhookLifecycle struct{}
 
 func (stubProviderWebhookLifecycle) SyncWebhook(context.Context, workflow.ProviderWebhookSyncRequest) (map[string]any, error) {

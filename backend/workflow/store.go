@@ -538,6 +538,30 @@ func (s *Store) AdvanceTimer(ctx context.Context, workflowID, nodeID int64, expe
 		}).Error
 }
 
+func (s *Store) EventKeySeen(ctx context.Context, workflowID, nodeID int64, eventKey string) (bool, error) {
+	var count int64
+	err := s.db.WithContext(ctx).
+		Model(&models.WorkflowEventKey{}).
+		Where("workflow_id = ? AND node_id = ? AND event_key = ?", workflowID, nodeID, eventKey).
+		Count(&count).Error
+	return count > 0, err
+}
+
+// EnabledWorkflowIDsByTriggerService returns enabled workflows whose action
+// trigger uses the given service. Event dispatch re-reads each graph before
+// triggering so disabled, replaced or deleted workflows are not executed.
+func (s *Store) EnabledWorkflowIDsByTriggerService(ctx context.Context, service string) ([]int64, error) {
+	var ids []int64
+	err := s.db.WithContext(ctx).
+		Table("workflow_nodes AS n").
+		Joins("JOIN workflows AS w ON w.id = n.workflow_id").
+		Where("w.enabled = ? AND n.kind = ? AND n.service = ?", true, KindAction, service).
+		Distinct("n.workflow_id").
+		Order("n.workflow_id").
+		Pluck("n.workflow_id", &ids).Error
+	return ids, err
+}
+
 func (s *Store) PurgeEvents(ctx context.Context, before time.Time) error {
 	return s.db.WithContext(ctx).
 		Where("first_seen_at < ?", before).
