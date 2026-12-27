@@ -6,6 +6,7 @@ interface ProviderResponse {
     description: string;
     auth: string;
     configured: boolean;
+    installable?: boolean;
     scopes?: string[];
 }
 
@@ -33,6 +34,7 @@ export interface Provider {
     description: string;
     auth: string;
     configured: boolean;
+    installable: boolean;
     scopes: string[];
 }
 
@@ -65,6 +67,7 @@ export async function getProviders(): Promise<Provider[]> {
         description: provider.description,
         auth: provider.auth,
         configured: provider.configured,
+        installable: provider.installable ?? false,
         scopes: provider.scopes ?? [],
     }));
 }
@@ -96,6 +99,26 @@ export async function linkProvider(
         {
             method: "POST",
             // The backend stores the OAuth state in a cookie.
+            credentials: "include",
+            headers: { Authorization: `Bearer ${token}` },
+        },
+    );
+    if (!res.ok) {
+        throw new ProviderError(res.status);
+    }
+
+    const data = (await res.json()) as LinkResponse;
+    return data.url;
+}
+
+export async function installProvider(
+    token: string,
+    providerId: string,
+): Promise<string> {
+    const res = await fetch(
+        `${getApiUrl()}/providers/${encodeURIComponent(providerId)}/install`,
+        {
+            method: "POST",
             credentials: "include",
             headers: { Authorization: `Bearer ${token}` },
         },

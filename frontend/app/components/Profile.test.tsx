@@ -21,6 +21,7 @@ const providersResponse = {
             description: "Code host",
             auth: "oauth2",
             configured: true,
+            installable: false,
             scopes: ["repo"],
         },
         {
@@ -29,6 +30,7 @@ const providersResponse = {
             description: "Other host",
             auth: "oauth2",
             configured: false,
+            installable: false,
         },
         {
             id: "bitbucket",
@@ -36,6 +38,16 @@ const providersResponse = {
             description: "Bitbucket host",
             auth: "oauth2",
             configured: false,
+            installable: false,
+        },
+        {
+            id: "discord",
+            name: "Discord",
+            description: "Messages and reactions in Discord channels.",
+            auth: "oauth2",
+            configured: true,
+            installable: true,
+            scopes: ["identify", "email", "guilds"],
         },
         {
             id: "basic",
@@ -43,6 +55,7 @@ const providersResponse = {
             description: "Not OAuth",
             auth: "api_key",
             configured: true,
+            installable: false,
         },
     ],
 };
@@ -175,6 +188,178 @@ describe("Profile", () => {
             expect(assign).toHaveBeenCalledWith("https://github.com/oauth");
         });
         expect(linkAuth).toBe("Bearer token-1");
+    });
+
+    it("adds an installable bot and redirects to the returned URL", async () => {
+        localStorage.setItem("token", "token-1");
+        const assign = stubLocation();
+        let installAuth: string | null = null;
+        server.use(
+            http.get(`${base}/users/me`, () => HttpResponse.json(userResponse)),
+            http.get(`${base}/providers`, () =>
+                HttpResponse.json(providersResponse),
+            ),
+            http.get(`${base}/users/me/providers`, () =>
+                HttpResponse.json(linkedResponse),
+            ),
+            http.post(`${base}/providers/discord/install`, ({ request }) => {
+                installAuth = request.headers.get("Authorization");
+                return HttpResponse.json({
+                    url: "https://discord.com/oauth2/authorize?client_id=123&scope=bot",
+                });
+            }),
+        );
+        const user = userEvent.setup();
+        renderProfile();
+
+        const installButtons = await screen.findAllByRole("button", {
+            name: /Add bot to server/,
+        });
+        expect(installButtons).toHaveLength(1);
+        expect(
+            screen.getByRole("button", { name: "Add bot to server Discord" }),
+        ).toBeInTheDocument();
+        await user.click(installButtons[0]);
+
+        await waitFor(() => {
+            expect(assign).toHaveBeenCalledWith(
+                "https://discord.com/oauth2/authorize?client_id=123&scope=bot",
+            );
+        });
+        expect(installAuth).toBe("Bearer token-1");
+    });
+
+    it("shows Add bot to server for an already-linked installable provider", async () => {
+        localStorage.setItem("token", "token-1");
+        server.use(
+            http.get(`${base}/users/me`, () => HttpResponse.json(userResponse)),
+            http.get(`${base}/providers`, () =>
+                HttpResponse.json(providersResponse),
+            ),
+            http.get(`${base}/users/me/providers`, () =>
+                HttpResponse.json({
+                    providers: [
+                        ...linkedResponse.providers,
+                        {
+                            id: "discord",
+                            name: "Discord",
+                            provider_user_id: "dc-7",
+                        },
+                    ],
+                }),
+            ),
+        );
+
+        renderProfile();
+
+        expect(
+            await screen.findByRole("button", { name: "Unlink Discord" }),
+        ).toBeInTheDocument();
+        expect(
+            screen.getByRole("button", {
+                name: "Add bot to server Discord",
+            }),
+        ).toBeInTheDocument();
+        expect(screen.getByText("Linked as dc-7")).toBeInTheDocument();
+    });
+
+    it("does not show Add bot to server for unconfigured or non-installable providers", async () => {
+        localStorage.setItem("token", "token-1");
+        server.use(
+            http.get(`${base}/users/me`, () => HttpResponse.json(userResponse)),
+            http.get(`${base}/providers`, () =>
+                HttpResponse.json({
+                    providers: [
+                        ...providersResponse.providers,
+                        {
+                            id: "unconfigured-bot",
+                            name: "Unconfigured Bot",
+                            description: "Needs credentials",
+                            auth: "oauth2",
+                            configured: false,
+                            installable: true,
+                        },
+                    ],
+                }),
+            ),
+            http.get(`${base}/users/me/providers`, () =>
+                HttpResponse.json(linkedResponse),
+            ),
+        );
+
+        renderProfile();
+
+        expect(
+            await screen.findByRole("button", {
+                name: "Add bot to server Discord",
+            }),
+        ).toBeInTheDocument();
+        expect(
+            screen.queryByRole("button", {
+                name: "Add bot to server GitHub",
+            }),
+        ).not.toBeInTheDocument();
+        expect(
+            screen.queryByRole("button", {
+                name: "Add bot to server Unconfigured Bot",
+            }),
+        ).not.toBeInTheDocument();
+        expect(screen.getByText("Needs credentials")).toBeInTheDocument();
+    });
+
+    it("shows an install error", async () => {
+        localStorage.setItem("token", "token-1");
+        server.use(
+            http.get(`${base}/users/me`, () => HttpResponse.json(userResponse)),
+            http.get(`${base}/providers`, () =>
+                HttpResponse.json(providersResponse),
+            ),
+            http.get(`${base}/users/me/providers`, () =>
+                HttpResponse.json(linkedResponse),
+            ),
+            http.post(`${base}/providers/discord/install`, () =>
+                HttpResponse.json({}, { status: 503 }),
+            ),
+        );
+        const user = userEvent.setup();
+        renderProfile();
+
+        await user.click(
+            await screen.findByRole("button", {
+                name: "Add bot to server Discord",
+            }),
+        );
+
+        expect(await screen.findByRole("alert")).toHaveTextContent(
+            "Could not add the bot to this server, try again.",
+        );
+    });
+
+    it("signs out on a 401 when installing a bot", async () => {
+        localStorage.setItem("token", "token-1");
+        server.use(
+            http.get(`${base}/users/me`, () => HttpResponse.json(userResponse)),
+            http.get(`${base}/providers`, () =>
+                HttpResponse.json(providersResponse),
+            ),
+            http.get(`${base}/users/me/providers`, () =>
+                HttpResponse.json(linkedResponse),
+            ),
+            http.post(`${base}/providers/discord/install`, () =>
+                HttpResponse.json({}, { status: 401 }),
+            ),
+        );
+        const user = userEvent.setup();
+        renderProfile();
+
+        await user.click(
+            await screen.findByRole("button", {
+                name: "Add bot to server Discord",
+            }),
+        );
+
+        expect(await screen.findByText("Login page")).toBeInTheDocument();
+        expect(localStorage.getItem("token")).toBeNull();
     });
 
     it("unlinks a provider and updates the list", async () => {

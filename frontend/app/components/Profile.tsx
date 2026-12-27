@@ -4,6 +4,7 @@ import { Link, useNavigate } from "react-router";
 import {
     getLinkedProviders,
     getProviders,
+    installProvider,
     type LinkedProvider,
     linkProvider,
     type Provider,
@@ -21,6 +22,14 @@ const linkButtonClass =
 const unlinkButtonClass =
     "shrink-0 rounded-lg border border-neutral-300 px-3 py-1.5 text-xs font-medium hover:border-red-500 hover:text-red-600 disabled:opacity-50 dark:border-neutral-700 dark:hover:border-red-400 dark:hover:text-red-400";
 
+const installButtonClass =
+    "shrink-0 rounded-lg border border-neutral-300 px-3 py-1.5 text-xs font-medium hover:bg-neutral-100 disabled:opacity-50 dark:border-neutral-700 dark:hover:bg-neutral-800";
+
+type PendingProviderAction = {
+    providerId: string;
+    action: "link" | "unlink" | "install";
+};
+
 export default function Profile() {
     const { t, i18n } = useTranslation();
     const navigate = useNavigate();
@@ -32,7 +41,8 @@ export default function Profile() {
     const [error, setError] = useState("");
     const [providersError, setProvidersError] = useState("");
     const [providerActionError, setProviderActionError] = useState("");
-    const [pendingProvider, setPendingProvider] = useState<string | null>(null);
+    const [pendingAction, setPendingAction] =
+        useState<PendingProviderAction | null>(null);
 
     useEffect(() => {
         const token = localStorage.getItem("token");
@@ -102,7 +112,7 @@ export default function Profile() {
             return;
         }
 
-        setPendingProvider(provider.id);
+        setPendingAction({ providerId: provider.id, action: "link" });
         try {
             const url = await linkProvider(token, provider.id);
             window.location.assign(url);
@@ -113,7 +123,30 @@ export default function Profile() {
             }
             setProviderActionError("profile.linkError");
         } finally {
-            setPendingProvider(null);
+            setPendingAction(null);
+        }
+    }
+
+    async function handleInstall(provider: Provider) {
+        setProviderActionError("");
+        const token = localStorage.getItem("token");
+        if (!token) {
+            handleUnauthorized();
+            return;
+        }
+
+        setPendingAction({ providerId: provider.id, action: "install" });
+        try {
+            const url = await installProvider(token, provider.id);
+            window.location.assign(url);
+        } catch (err) {
+            if (err instanceof ProviderError && err.status === 401) {
+                handleUnauthorized();
+                return;
+            }
+            setProviderActionError("profile.installError");
+        } finally {
+            setPendingAction(null);
         }
     }
 
@@ -125,7 +158,7 @@ export default function Profile() {
             return;
         }
 
-        setPendingProvider(provider.id);
+        setPendingAction({ providerId: provider.id, action: "unlink" });
         try {
             await unlinkProvider(token, provider.id);
             setLinkedProviders((current) =>
@@ -140,7 +173,7 @@ export default function Profile() {
             }
             setProviderActionError("profile.unlinkError");
         } finally {
-            setPendingProvider(null);
+            setPendingAction(null);
         }
     }
 
@@ -165,7 +198,7 @@ export default function Profile() {
 
     const providerList =
         providers?.filter((provider) => provider.auth === "oauth2") ?? [];
-    const providerActionPending = pendingProvider !== null;
+    const providerActionPending = pendingAction !== null;
     const linkedByProvider = new Map(
         (linkedProviders ?? []).map(
             (provider) => [provider.id, provider] as const,
@@ -222,9 +255,14 @@ export default function Profile() {
                     <ul className="flex flex-col gap-3">
                         {providerList.map((provider) => {
                             const linked = linkedByProvider.get(provider.id);
-                            const pending = pendingProvider === provider.id;
+                            const pendingKind =
+                                pendingAction?.providerId === provider.id
+                                    ? pendingAction.action
+                                    : null;
                             const canLink =
                                 provider.configured || linked !== undefined;
+                            const canInstall =
+                                provider.installable && provider.configured;
 
                             return (
                                 <li
@@ -248,38 +286,74 @@ export default function Profile() {
                                                 : provider.description}
                                         </span>
                                     </div>
-                                    {canLink ? (
-                                        <button
-                                            type="button"
-                                            disabled={providerActionPending}
-                                            aria-label={`${t(
-                                                linked
-                                                    ? "profile.unlink"
-                                                    : "profile.link",
-                                            )} ${provider.name}`}
-                                            onClick={() =>
-                                                linked
-                                                    ? handleUnlink(provider)
-                                                    : handleLink(provider)
-                                            }
-                                            className={
-                                                linked
-                                                    ? unlinkButtonClass
-                                                    : linkButtonClass
-                                            }
-                                        >
-                                            {pending
-                                                ? t(
-                                                      linked
-                                                          ? "profile.unlinking"
-                                                          : "profile.linking",
-                                                  )
-                                                : t(
-                                                      linked
-                                                          ? "profile.unlink"
-                                                          : "profile.link",
-                                                  )}
-                                        </button>
+                                    {canLink || canInstall ? (
+                                        <div className="flex shrink-0 flex-wrap items-center justify-end gap-2">
+                                            {canLink && (
+                                                <button
+                                                    type="button"
+                                                    disabled={
+                                                        providerActionPending
+                                                    }
+                                                    aria-label={`${t(
+                                                        linked
+                                                            ? "profile.unlink"
+                                                            : "profile.link",
+                                                    )} ${provider.name}`}
+                                                    onClick={() =>
+                                                        linked
+                                                            ? handleUnlink(
+                                                                  provider,
+                                                              )
+                                                            : handleLink(
+                                                                  provider,
+                                                              )
+                                                    }
+                                                    className={
+                                                        linked
+                                                            ? unlinkButtonClass
+                                                            : linkButtonClass
+                                                    }
+                                                >
+                                                    {pendingKind ===
+                                                    (linked ? "unlink" : "link")
+                                                        ? t(
+                                                              linked
+                                                                  ? "profile.unlinking"
+                                                                  : "profile.linking",
+                                                          )
+                                                        : t(
+                                                              linked
+                                                                  ? "profile.unlink"
+                                                                  : "profile.link",
+                                                          )}
+                                                </button>
+                                            )}
+                                            {canInstall && (
+                                                <button
+                                                    type="button"
+                                                    disabled={
+                                                        providerActionPending
+                                                    }
+                                                    aria-label={`${t(
+                                                        "profile.installBot",
+                                                    )} ${provider.name}`}
+                                                    onClick={() =>
+                                                        handleInstall(provider)
+                                                    }
+                                                    className={
+                                                        installButtonClass
+                                                    }
+                                                >
+                                                    {pendingKind === "install"
+                                                        ? t(
+                                                              "profile.installingBot",
+                                                          )
+                                                        : t(
+                                                              "profile.installBot",
+                                                          )}
+                                                </button>
+                                            )}
+                                        </div>
                                     ) : (
                                         <span className="shrink-0 text-xs text-neutral-500">
                                             {t("profile.notConfigured")}
