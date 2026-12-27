@@ -1,6 +1,8 @@
 # Implementing services, actions, reactions and conditions
 
-This page is a short index pointing to the detailed implementation guides.
+Below you can find different directions to documents that will allow you
+to expand the AREA platform, whether it is by adding a new provider (service),
+a new action / reaction or a new condition.
 
 ## Services
 
@@ -24,8 +26,3 @@ This page is a short index pointing to the detailed implementation guides.
 ## Conditions
 
 - [Adding a condition instead](backend/workflows.md#adding-a-condition-instead)
-
-## Administration
-
-- [Administration area](backend/admin.md)
-- [Administration area web client](frontend/admin.md)
