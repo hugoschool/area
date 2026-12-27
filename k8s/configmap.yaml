@@ -14,6 +14,9 @@ data:
   OAUTH_COOKIE_SECURE: "false"
   OAUTH_GITHUB_CLIENT_ID: ""
   OAUTH_GOOGLE_CLIENT_ID: ""
+  OAUTH_DISCORD_CLIENT_ID: ""
+  DISCORD_API_BASE_URL: https://discord.com/api/v10
+  DISCORD_GATEWAY_URL: wss://gateway.discord.gg
   OIDC_ISSUER_URL: ""
   OIDC_CLIENT_ID: ""
   OIDC_PROVIDER_ID: "oidc"
