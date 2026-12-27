@@ -94,6 +94,10 @@ Trigger payloads are exposed under the trigger node:
   `published_at`, `feed_title`;
 - github webhook: issue, pull request and commit fields (see the GitHub
   connector section below);
+- discord `message_received`: `message_id`, `channel_id`, `guild_id`, `content`,
+  `author_id`, `author`, `timestamp`, `message`;
+- discord `reaction_added`: `message_id`, `channel_id`, `guild_id`, `user_id`,
+  `username`, `emoji`, `emoji_id`, `emoji_name`, `reaction`;
 - manual runs: the request body is exposed as `body`.
 
 Nodes that need a provider account declare `requires_account`; a user links at
@@ -128,12 +132,111 @@ this milestone is:
 | `github` | action | `push` | `repo`, `event`, `branch`, `sha`, `commit`, `message`, `author`, `url`, `created_at` |
 | `github` | reaction | `create_issue` | `issue_id`, `issue_number`, `issue_url`, `title` |
 | `github` | reaction | `add_comment` | `comment_id`, `comment_url` |
+| `discord` | action | `message_received` | `message_id`, `channel_id`, `guild_id`, `content`, `author_id`, `author`, `timestamp`, `message` |
+| `discord` | action | `reaction_added` | `message_id`, `channel_id`, `guild_id`, `user_id`, `username`, `emoji`, `emoji_id`, `emoji_name`, `reaction` |
+| `discord` | reaction | `send_message` | `channel_id`, `message_id`, `content`, `timestamp` |
+| `discord` | reaction | `add_reaction` | `channel_id`, `message_id`, `emoji` |
 | `core` | condition | `equals`, `not_equals`, `contains`, `starts_with`, `ends_with`, `exists`, `greater_than`, `less_than` | `result` |
 
 `GET /catalog` returns the versioned, machine-readable description of every
 service, action, reaction and condition, including parameter definitions,
 published keys, authentication requirements (`requires_account`) and
 configuration status.
+
+### Provider event triggers and event sources
+
+Provider push events that do not arrive through the HTTP provider webhook
+endpoint use the generic `TriggerEvent` action trigger type (`"event"` in the
+catalogue). The engine itself has no provider-specific switch: connectors
+register five small abstractions on the workflow catalogue.
+
+- `ActionEventHandler` (`RegisterActionEventHandler`) is attached to an
+  `TriggerEvent` action. When an event arrives, the workflow service calls
+  `Match` with the workflow's trigger node and the provider event. The handler
+  filters against the node parameters, normalizes IDs/payloads and returns an
+  `EventKey` plus the published payload. Returning no matches ignores the event.
+- `ProviderNodeValidator` (`RegisterProviderNodeValidator`) is called for every
+  saved node of that service. Disabled drafts validate static parameters only;
+  enabled workflows also perform remote/account checks (for Discord, channel
+  existence and linked-user guild access). The service calls it during
+  create/replace/enable/sync, so validation failures roll back the mutation.
+- `ProviderEventSource` (`RegisterProviderEventSource`) is a long-lived event
+  stream with `Provider()`, `Configured()` and `Run(ctx, dispatch)`. On
+  `Service.Start`, each configured source runs under the existing PostgreSQL
+  advisory leader lock keyed by `area:leader:events:<provider>` so only one
+  replica connects. The service periodically checks the lock connection, cancels
+  and closes the source on lock loss or shutdown, releases the lock, and retries.
+  The source owns reconnects; for Discord, disgo's Gateway handles
+  identify/heartbeat/resume/reconnect and the source closes it cleanly on
+  cancellation. The workflow lock-slot pool reserve accounts for the fixed
+  leader loops, every configured event source leader connection, and query
+  connections; the effective minimum pool size is
+  `4 + configured event sources` (two fixed leader loops, one workflow lock, one
+  query connection, plus one long-lived leader per source). If the configured
+  pool has no room left for workflow locks, lock acquisition fails fast instead
+  of deadlocking the pool. `Options.Sync` mode does not start sources and does
+  not reserve event-source connections.
+- `AccountTokenRefresher` (`RegisterAccountTokenRefresher`) is an optional
+  per-service hook used during engine account resolution. When registered, it
+  resolves a usable token for `RequiresAccount` reactions and may refresh and
+  persist an expired OAuth token before the handler runs. Providers without a
+  refresher keep the existing behavior of rejecting expired stored tokens.
+- `AccountUnlinkHook` (`RegisterAccountUnlinkHook`) is an optional per-service
+  hook called after `DELETE /users/me/providers/:provider` removes an account,
+  so providers can invalidate per-user local caches (Discord clears cached guild
+  membership results).
+
+Sources hand events to `Service.EnqueueProviderEvent`, which performs a fast
+single-row insert into the PostgreSQL outbox (`workflow_provider_event_outbox`)
+instead of dispatching workflows inline. The Discord Gateway source decouples
+the disgo event handler from that insert with a dedicated bounded async writer:
+one fixed writer goroutine and a 256-event queue per connected source. The
+handler performs a non-blocking enqueue only; the writer calls
+`Service.EnqueueProviderEvent` with a 5-second per-insert timeout and retries
+failed inserts with exponential backoff capped at 5 seconds. Once an insert
+commits, the event is durable in PostgreSQL and survives restarts. Once accepted
+by the in-memory writer, an event is retried until it is inserted while the
+process remains running. Under a sustained database outage the bounded queue
+fills: new events are rejected with explicit queue overflow logs and counters
+while accepted events remain bounded by the queue size; shutdown drains accepted
+events for up to 5 seconds before canceling the insert and logging dropped-buffer
+counters. A process crash or forced shutdown can lose events that were accepted
+into the in-memory writer queue but not yet inserted. There are no unbounded
+goroutines or queues; insert failures, overflow drops, shutdown drops, persisted
+and accepted totals are logged explicitly.
+
+A separate outbox worker loop (one per replica) claims rows with leases using
+`FOR UPDATE SKIP LOCKED` and renews the whole claimed batch every lease/3 (10s
+for the default 30s lease) while dispatching, so slow workflow dispatch or
+earlier rows in a batch do not let leases expire. Renewal stops when dispatch
+finishes or shuts down; a renewal error or lost ownership cancels the current
+dispatch and releases unprocessed rows with a detached bounded cleanup context.
+Successful dispatch deletes the row only when `claimed_by` still matches the
+worker. Failures retain a bounded `last_error`, increment `attempts`, and retry
+with exponential backoff capped at 5 minutes. There is no separate dead-letter
+table or maximum-attempt cutoff: failed events continue retrying at the capped
+backoff until the 7-day event retention purge deletes them (with an explicit log
+line); expired leases are recovered after crashes or shutdown. The schema
+enforces non-empty service/event names, non-negative attempts, and consistent
+claim/lease ownership pairs, and indexes both claim scheduling and `created_at`
+retention purges.
+
+`Service.DispatchProviderEvent` is the generic entry point. It loads enabled
+workflows whose action trigger uses the event's service, reloads each graph,
+invokes the registered handler, and checks whether each returned event key is
+already present in `workflow_event_keys` **before** running any remote provider
+validation or `ProviderNodeValidator` (with `Enabled: true`). Only new events are
+validated and then triggered through `triggerGraph` deduplication. Permanent
+skips (disabled/deleted workflows, unmatched events, duplicate event keys, and
+`ValidationError` validation denials) are ignored; transient graph-load,
+match/validation operational errors and `triggerGraph` failures are aggregated
+and returned to the outbox so the row retries with backoff. Retries are safe
+because `workflow_event_keys` deduplicates already-created runs. There is no
+per-workflow external registration, so enabling a workflow takes effect on the
+next event and disabling/deleting it stops dispatch immediately. Compensating
+rollback operations after a failed workflow sync use a detached bounded context
+so a canceled HTTP request cannot leave partial mutations or stale provider
+state.
 
 ### GitHub connector
 
@@ -184,6 +287,121 @@ Webhook semantics:
   to run payloads, step outputs or errors. The webhook secret is stored
   server-side and is never returned by the API or logs.
 
+### Discord connector
+
+Discord capabilities require a linked Discord account (`RequiresAccount: true`)
+and a linked `discord` provider configured with the `identify`, `email` and
+`guilds` OAuth scopes. Configure:
+
+```sh
+OAUTH_DISCORD_CLIENT_ID=""
+OAUTH_DISCORD_CLIENT_SECRET=""
+DISCORD_BOT_TOKEN=""
+# Optional overrides:
+DISCORD_API_BASE_URL="https://discord.com/api/v10"
+DISCORD_GATEWAY_URL="wss://gateway.discord.gg"
+```
+
+Register the OAuth callback URLs in the Discord Developer Portal:
+
+```
+<PUBLIC_BASE_URL>/providers/discord/callback   # provider account linking
+<PUBLIC_BASE_URL>/auth/providers/discord/callback  # external login
+```
+
+Invite the bot to the guilds used by workflows with the `bot` scope and the
+View Channel, Send Messages, Read Message History and Add Reactions permissions
+(combined permission value `68672`). Enable the privileged **Message Content**
+intent in the developer portal; without it Discord sends empty `content` fields
+on message events. The bot must be able to see each configured guild channel.
+
+Capabilities:
+
+- `message_received` (action, `TriggerEvent`): requires `channel_id` (snowflake
+  string). Ignores messages authored by bots, webhooks or the bot account
+  itself. Publishes a normalized message with string IDs, content, author,
+  timestamp and a `message` object.
+- `reaction_added` (action, `TriggerEvent`): requires `channel_id`; optional
+  `emoji` (Unicode or custom `name:id`) and `message_id` filters. Ignores bot
+  and self reactions. Publishes normalized reaction fields and a `reaction`
+  object.
+- `send_message` (reaction): requires `channel_id` and non-empty `content` of at
+  most 2000 characters. Sends with the bot token (`Authorization: Bot ...`) and
+  publishes `channel_id`, `message_id`, `content` and `timestamp`.
+- `add_reaction` (reaction): requires `channel_id`, `message_id` and `emoji`.
+  Normalizes custom emoji to `name:id` and URL-encodes it in the Discord path.
+  Publishes `channel_id`, `message_id` and `emoji`.
+
+Snowflake IDs must be strings; numeric JSON values are rejected. Events are
+filtered against the configured channel and optional filters before
+normalization, and all IDs in published payloads are normalized strings.
+
+Access control:
+
+- On enabled workflow save/enable/sync, the node validator resolves the
+  configured channel with the bot REST API (`GET /channels/{id}`), requires a
+  message-capable guild channel (text/announcement/thread; categories, voice,
+  stage, forum/media and DM channels are rejected), then checks the channel's
+  guild against the linked user's guilds (`GET /users/@me/guilds`) using the
+  stored OAuth access token. The same check runs before dispatching matching
+  Gateway events and again before every `send_message` and `add_reaction`
+  execution; disabled drafts only validate parameter syntax. Channel metadata
+  and guild membership results are cached for a short TTL (default 30 seconds,
+  optional `DISCORD_ACCESS_CACHE_TTL` override) keyed by channel/user/token
+  fingerprint, with singleflight collapsing concurrent checks and a bound of
+  four concurrent remote validation calls. Singleflight maps are bounded by an
+  in-flight limit and always clean entries with deferred cleanup and panic
+  recovery so waiters cannot hang or leak entries. Token refreshes, `401`/`403`
+  responses, and unlinking the Discord account via
+  `DELETE /users/me/providers/discord` (through the generic `AccountUnlinkHook`)
+  invalidate the relevant cache entries. Consequently, guild removal or token
+  revocation on an otherwise valid-looking token can take up to the configured
+  TTL to be observed; duplicate event keys skip provider validation entirely.
+- Expired OAuth tokens are refreshed through the provider OAuth configuration
+  and stored refresh token. Refresh requests explicitly use client credentials
+  in the form body (`AuthStyleInParams`) and are serialized per account with a
+  PostgreSQL advisory lock so concurrent refreshes do not race or overwrite a
+  newer token; refreshed tokens are persisted with a detached bounded context.
+  The same refresher runs during engine account resolution, so expired tokens
+  work for Discord reactions too; other providers keep rejecting expired tokens.
+- REST calls use disgo `rest` with the shared guarded outbound client transport
+  (SSRF checks and timeouts), configurable base URL, disgo rate limiting, and a
+  1 MiB response-body limit. The Gateway uses disgo `gateway` with a custom
+  Gorilla WebSocket dialer backed by the same guarded dialer and escape hatch;
+  Gateway frames are decoded in memory by disgo without an additional AREA frame
+  cap. Bot and OAuth tokens are never written to errors, logs, runs or API
+  responses; error messages are bounded and redact tokens. Gateway event bursts
+  are absorbed by the bounded async writer and durable outbox with retry and
+  recovery instead of an unbounded in-memory queue or synchronous workflow
+  dispatch on the read loop.
+
+Event source and deduplication:
+
+- The Discord event source connects via the Gateway with `GUILDS`,
+  `GUILD_MESSAGES`, `GUILD_MESSAGE_REACTIONS` and `MESSAGE_CONTENT` intents and
+  converts typed `MESSAGE_CREATE` / `MESSAGE_REACTION_ADD` dispatches into
+  provider events. disgo handles identify, heartbeat, resume and reconnect; only
+  the replica holding the advisory lock connects.
+- Message triggers use event key `discord:message:<message_id>`.
+- Reaction triggers use
+  `discord:reaction:<channel_id>:<message_id>:<user_id>:<emoji>:<occurrence>`,
+  where `occurrence` is the Gateway session ID and sequence number. A re-added
+  reaction produces a new sequence and therefore a new key, while a replayed or
+  resumed delivery keeps the same session/sequence key and is deduplicated by
+  `workflow_event_keys`.
+- Disabling/deleting a workflow needs no external cleanup; dispatch reloads the
+  workflow graph and ignores disabled/deleted rows. Unlinking the linked Discord
+  account stops dispatch for its workflows because account checks fail; no stale
+  subscriptions remain.
+
+Limitations: only guild channels are supported (DM channels are rejected); only
+new messages and added reactions are consumed (edits, deletes and reaction
+removals are ignored); attachments/embeds are not flattened into separate keys;
+the bot token is deployment-wide rather than per-user; and positive access
+cache entries can hide guild-membership revocation for up to
+`DISCORD_ACCESS_CACHE_TTL` (default 30s) unless a request returns `401`/`403` or
+the token refreshes.
+
 ## Execution
 
 A trigger:
@@ -230,7 +448,8 @@ that are malformed or never match a date are rejected during validation. The
 
 ## Failure semantics
 
-There are no retries in this milestone. If a reaction fails:
+Reaction execution has no automatic retries in this milestone. If a reaction
+fails:
 
 - its step is stored with `failed` and the error message;
 - the current branch stops;
@@ -238,9 +457,10 @@ There are no retries in this milestone. If a reaction fails:
 - because the common-base graph has only one selected branch, the remaining
   nodes of that branch do not execute.
 
-Other runs are independent. Retries, idempotency and dead-letter handling are
-tracked by the "Reaction failure" architectural question and remain out of
-scope for this engine milestone.
+Other runs are independent. Reaction retries, idempotency and dead-letter
+handling are tracked by the "Reaction failure" architectural question and remain
+out of scope for this engine milestone; provider event delivery retries are
+handled by the outbox described above.
 
 ## Hook identity and deduplication
 
@@ -275,6 +495,13 @@ The engine must not treat one occurrence as a new event indefinitely.
   normalized into stable event keys (`github:issue:<repo>:<id>`,
   `github:pr:<repo>:<id>`, `github:push:<repo>:<branch>:<sha>`), so redelivered
   events are acknowledged without creating a second run.
+- **Discord Gateway events**: messages use
+  `discord:message:<message_id>`; reactions use
+  `discord:reaction:<channel_id>:<message_id>:<user_id>:<emoji>:<occurrence>`
+  with the Gateway session/sequence occurrence. Re-added reactions get a new
+  sequence and trigger again, while duplicates and resumed replays deduplicate
+  for seven days. Bot/webhook/self-authored messages and bot/self reactions are
+  ignored.
 
 ## API
 
@@ -496,8 +723,8 @@ func (r *Runtime) sendExampleMessage(ctx context.Context, node workflow.NodeCont
 
 Important rules:
 
-- `Trigger` must be one of `workflow.TriggerWebhook`, `workflow.TriggerTimer`
-  or `workflow.TriggerRSS`.
+- `Trigger` must be one of `workflow.TriggerWebhook`, `workflow.TriggerTimer`,
+  `workflow.TriggerRSS` or `workflow.TriggerEvent`.
 - Actions have no execution handler. The trigger type tells the service whether
   to create a webhook token, timer state or RSS polling state. The RSS fetcher
   is injected through `workflow.Options.FeedFetcher` from
@@ -508,6 +735,17 @@ Important rules:
   verify and decode raw provider deliveries, and a `ProviderWebhookLifecycle`
   with `Catalog.RegisterProviderWebhookLifecycle` to manage external webhook
   registration and metadata.
+- Provider-event actions use `workflow.TriggerEvent`; register a matching
+  `ProviderEventHandler` with `Catalog.RegisterActionEventHandler`, optional
+  `ProviderNodeValidator` with `Catalog.RegisterProviderNodeValidator` and a
+  long-lived `ProviderEventSource` with `Catalog.RegisterProviderEventSource`.
+  Optional `AccountTokenRefresher` (`Catalog.RegisterAccountTokenRefresher`)
+  lets a provider refresh expired account tokens before reaction execution, and
+  optional `AccountUnlinkHook` (`Catalog.RegisterAccountUnlinkHook`) lets it
+  invalidate per-user local caches after account unlink.
+  `Service.DispatchProviderEvent` fans events out to enabled workflows and
+  deduplicates them through `triggerGraph`, so connectors do not touch the
+  engine or register per-workflow external subscriptions.
 - `Publishes` is the contract used by reference validation. Declare every key
   later nodes are allowed to read.
 - `RequiresAccount` makes workflow creation require a linked account for that

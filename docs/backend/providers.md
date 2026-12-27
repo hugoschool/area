@@ -116,6 +116,7 @@ providers known by the server. The current list is:
 
 | ID        | Auth        | Purpose                                  |
 | --------- | ----------- | ---------------------------------------- |
+| `discord` | `oauth2`    | Discord messages and reactions           |
 | `github`  | `oauth2`    | Repositories, issues and pull requests   |
 | `google`  | `oauth2`    | Google account and calendar events       |
 | `rss`     | `none`      | Public feeds and their new items         |
@@ -134,16 +135,27 @@ which:
 Credentials use `EnvName(providerID, credential)`, which produces
 `OAUTH_<ID>_<CREDENTIAL>` with the ID upper-cased and `-` replaced by `_`:
 
-| Provider ID | Variable                     |
-| ----------- | ---------------------------- |
-| `github`    | `OAUTH_GITHUB_CLIENT_ID`     |
-| `github`    | `OAUTH_GITHUB_CLIENT_SECRET` |
-| `google`    | `OAUTH_GOOGLE_CLIENT_ID`     |
-| `google`    | `OAUTH_GOOGLE_CLIENT_SECRET` |
+| Provider ID | Variable                      |
+| ----------- | ----------------------------- |
+| `discord`   | `OAUTH_DISCORD_CLIENT_ID`     |
+| `discord`   | `OAUTH_DISCORD_CLIENT_SECRET` |
+| `github`    | `OAUTH_GITHUB_CLIENT_ID`      |
+| `github`    | `OAUTH_GITHUB_CLIENT_SECRET`  |
+| `google`    | `OAUTH_GOOGLE_CLIENT_ID`      |
+| `google`    | `OAUTH_GOOGLE_CLIENT_SECRET`  |
 
 An invalid built-in declaration makes `providers.Load` return an error and
 `main` panic at startup. The registry is injected explicitly into route handlers
 and the connector runtime; there is no process-wide provider singleton.
+
+Discord also uses `DISCORD_BOT_TOKEN` for Gateway event delivery and for
+sending messages/reactions. The optional `DISCORD_API_BASE_URL` overrides the
+Discord REST base URL (default `https://discord.com/api/v10`) and the optional
+`DISCORD_GATEWAY_URL` overrides the Gateway URL
+(default `wss://gateway.discord.gg`). See
+[workflows](./workflows.md#discord-connector) for bot permissions, the
+privileged Message Content intent and the Discord setup checklist. Discord REST
+responses are capped at 1 MiB and token refreshes are serialized per account.
 
 ## HTTP routes
 
@@ -202,8 +214,8 @@ rows.
 
 Providers are **not** used for delegated account actions on an existing user
 from the provider flow. A user can authenticate through an external identity
-provider first (`/auth/providers/:provider/login`, with GitHub, Google or a generic OIDC
-issuer — see [auth](./auth.md)) and then link provider access to that account
+provider first (`/auth/providers/:provider/login`, with GitHub, Google, Discord
+or a generic OIDC issuer — see [auth](./auth.md)) and then link provider access to that account
 using `POST /providers/:provider/link`. The provider link flow never creates a
 user and is deliberately separate from external login.
 
@@ -265,6 +277,18 @@ token and HMAC secret are stored in `workflow_provider_webhooks` and are never
 returned by the API. Like OAuth tokens, these secrets are not encrypted at rest yet pending
 `SEC-CRYPTO` (#48).
 
+Discord requests the `identify`, `email` and `guilds` scopes. Linking uses the
+callback `<PUBLIC_BASE_URL>/providers/discord/callback`; external login uses
+`<PUBLIC_BASE_URL>/auth/providers/discord/callback`. The `guilds` scope is used
+to check that a workflow's configured Discord channel belongs to a guild the
+linked user can access; expired user tokens are refreshed with the provider
+OAuth configuration and stored refresh token. Discord workflows also require
+`DISCORD_BOT_TOKEN` and a bot invited to the relevant guilds with View Channel,
+Send Messages, Read Message History and Add Reactions permissions. Enable the
+privileged Message Content intent in the Discord Developer Portal so message
+content is delivered to the Gateway. `DISCORD_API_BASE_URL` and
+`DISCORD_GATEWAY_URL` are optional test/self-hosted overrides.
+
 ### State cookie
 
 The cookie value is `userID.state.expires.signature`, signed with HMAC-SHA256
@@ -296,6 +320,12 @@ builds an authenticated client, calls `GET /user`, applies a timeout and a
 response size limit, and maps the JSON into a `Profile`. `ID` and `Username`
 must be non-empty. Pass `GITHUB_API_BASE_URL` to `oauth.NewGitHubFetcher` to use
 a different API base URL.
+
+`backend/oauth/discord.go` implements `DiscordFetcher`: it calls
+`GET /users/@me` against `DISCORD_API_BASE_URL` (default
+`https://discord.com/api/v10`) with a 10-second timeout and a 1 MiB response
+limit. The Discord `id` must be a snowflake string and `username` must be
+present. It is registered for both provider linking and external login.
 
 ## Adding a new provider
 

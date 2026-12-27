@@ -31,8 +31,10 @@ Non-secret settings live in `k8s/configmap.yaml`:
 - `FRONTEND_URL=http://area.local`
 - `CORS_ALLOWED_ORIGINS=http://area.local`
 - the PostgreSQL user and database names,
-- the optional OAuth client IDs,
-- the per-process PostgreSQL pool limit (`DB_MAX_OPEN_CONNS`, default `20`, minimum `4`),
+- the optional OAuth client IDs (GitHub, Google, Discord) and optional Discord API/Gateway URLs,
+- the per-process PostgreSQL pool limit (`DB_MAX_OPEN_CONNS`, default `20`, minimum `4`;
+  the effective minimum is `4 + configured event sources` because each configured
+  provider event source reserves one additional long-lived leader connection),
 - the `APP_VERSION` placeholder, which the deploy script sets to the selected release tag
   (or `local-<short-sha>[-dirty]` in `--local` mode).
 

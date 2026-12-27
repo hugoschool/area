@@ -11,10 +11,11 @@ linking:
   and used by workflows.
 
 A successful external login through a workflow OAuth 2.0 provider (GitHub,
-Google, or a future OAuth 2.0 provider registered with a fetcher) also creates
-or refreshes the matching workflow connection in `oauth_accounts` in the same
-database transaction, so a new account created through GitHub or Google starts
-with that provider linked and stores the exchanged delegated token. Existing
+Google, Discord, or a future OAuth 2.0 provider registered with a fetcher) also
+creates or refreshes the matching workflow connection in `oauth_accounts` in
+the same database transaction, so a new account created through GitHub, Google
+or Discord starts with that provider linked and stores the exchanged delegated
+token. Existing
 connections and tokens are preserved; a later login that returns no refresh
 token does not overwrite the stored refresh token. Google login requests
 offline access with a consent prompt so a newly auto-linked account receives a
@@ -25,9 +26,10 @@ row. No token is ever returned by the API.
 ## Supported providers
 
 External login works with the built-in OAuth 2.0 providers that have a profile
-fetcher (GitHub and Google) and with one generic OpenID Connect provider.
+fetcher (GitHub, Google and Discord) and with one generic OpenID Connect
+provider.
 
-### GitHub and Google
+### GitHub, Google and Discord
 
 The existing provider settings are reused:
 
@@ -36,6 +38,9 @@ OAUTH_GITHUB_CLIENT_ID=""
 OAUTH_GITHUB_CLIENT_SECRET=""
 OAUTH_GOOGLE_CLIENT_ID=""
 OAUTH_GOOGLE_CLIENT_SECRET=""
+OAUTH_DISCORD_CLIENT_ID=""
+OAUTH_DISCORD_CLIENT_SECRET=""
+DISCORD_BOT_TOKEN=""
 ```
 
 Register the login callback URL in each provider's developer console:
@@ -43,11 +48,24 @@ Register the login callback URL in each provider's developer console:
 ```
 <PUBLIC_BASE_URL>/auth/providers/github/callback
 <PUBLIC_BASE_URL>/auth/providers/google/callback
+<PUBLIC_BASE_URL>/auth/providers/discord/callback
 ```
 
-GitHub does not implement OIDC; its OAuth 2.0 user API is used to establish the
-GitHub identity (numeric user id). Google uses its OpenID Connect userinfo
-endpoint (`sub`).
+Provider account linking (separate from login) uses
+`<PUBLIC_BASE_URL>/providers/discord/callback` for Discord; register both
+callback URLs in the Discord Developer Portal.
+
+GitHub does not implement OIDC; its OAuth 2.0 user API (`GET /user`) is used to
+establish the GitHub identity (numeric user id). Google uses its OpenID Connect
+userinfo endpoint (`sub`). Discord uses `GET /users/@me` on
+`DISCORD_API_BASE_URL` (default `https://discord.com/api/v10`) and requires a
+snowflake string `id` and a `username`. Discord requests the `identify`, `email`
+and `guilds` scopes; `DISCORD_BOT_TOKEN` is required for Discord workflow events
+and actions. The bot must be invited with View Channel, Send Messages, Read
+Message History and Add Reactions permissions, and the privileged Message
+Content intent must be enabled in the Discord Developer Portal. Optional
+`DISCORD_API_BASE_URL` and `DISCORD_GATEWAY_URL` overrides are available for
+tests or self-hosted proxies.
 
 ### Generic OpenID Connect
 
@@ -70,12 +88,14 @@ HTTP(S) URLs. ID tokens are verified against the JWKS (signature, issuer,
 audience, expiry and nonce) and the userinfo `sub`, when available, must match
 the ID token subject. The external login callback is
 `<PUBLIC_BASE_URL>/auth/providers/<OIDC_PROVIDER_ID>/callback`. Provider
-account linking keeps its separate `/providers/:provider/callback` route.
+account linking keeps its separate `/providers/:provider/callback` route (for
+Discord, register both `/providers/discord/callback` and
+`/auth/providers/discord/callback`).
 
 `OIDC_PROVIDER_ID` is optional and defaults to `oidc`. It must be 1-64
 lower-case ASCII letters, digits or hyphens, start and end with a letter or
-digit, and must not equal a built-in or registered provider ID (`github`,
-`google`, `rss`, `timer`, `webhook`, or any ID present in the provider
+digit, and must not equal a built-in or registered provider ID (`discord`,
+`github`, `google`, `rss`, `timer`, `webhook`, or any ID present in the provider
 registry). An invalid or reserved ID refuses the OIDC provider instead of
 silently shadowing a registered provider or colliding with state-cookie routes.
 
@@ -110,11 +130,11 @@ configured. Tokens and codes are never logged.
 External identities are stored in `user_identities` and keyed by
 `(issuer, subject)`, with a unique `(user_id, provider)` constraint so a local
 user has at most one identity per provider. For generic OIDC the issuer is the
-configured issuer URL; for built-in GitHub and Google the issuer is the
-provider ID (`github`, `google`). Changing `OIDC_ISSUER_URL` therefore creates
-a distinct identity key and cannot map the new issuer's subject onto a user
-linked under the old issuer. Existing identities never have their issuer
-rewritten.
+configured issuer URL; for built-in GitHub, Google and Discord the issuer is
+the provider ID (`github`, `google`, `discord`). Changing `OIDC_ISSUER_URL`
+therefore creates a distinct identity key and cannot map the new issuer's
+subject onto a user linked under the old issuer. Existing identities never
+have their issuer rewritten.
 
 The first successful login creates a local user automatically. Usernames are
 derived from the provider profile and made unique on collision; generated
@@ -125,8 +145,8 @@ when a token was returned and preserving existing links/tokens (including the
 refresh token when the provider omits it). Generic OIDC login and identity
 linking only write `user_identities` and never create an `oauth_accounts` row.
 
-Users who linked a GitHub or Google account to a local user before login
-identities existed (an `oauth_accounts` row without a matching
+Users who linked a GitHub, Google or Discord account to a local user before
+login identities existed (an `oauth_accounts` row without a matching
 `user_identities` row) are still supported: their next external login adopts
 the matching provider identity for that same local user in the same transaction.
 
