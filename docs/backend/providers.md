@@ -74,8 +74,22 @@ type OAuth2Config struct {
     ClientSecret    string            // from OAUTH_<ID>_CLIENT_SECRET
     AuthURL         string            // provider authorization endpoint
     TokenURL        string            // provider token endpoint
-    Scopes          []string          // requested scopes
+    Scopes          []string          // base scopes used for login, linking and install unless overridden
     LoginAuthParams map[string]string // extra authorization query params for external login
+
+    // Link-only settings. They apply only to provider account linking and not
+    // to external login, token refresh, or bot installation.
+    LinkScopes     []string
+    LinkAuthParams map[string]string
+
+    // Optional bot-only authorization/install flow. It reuses AuthURL and
+    // ClientID and never includes ClientSecret.
+    Install *InstallConfig
+}
+
+type InstallConfig struct {
+    Scopes     []string          // scopes requested by the install flow, e.g. "bot"
+    AuthParams map[string]string // extra query params, e.g. "permissions": "68672"
 }
 ```
 
@@ -86,14 +100,32 @@ returns:
 - `ErrNotConfigured` when the client ID/secret are missing.
 
 `LoginAuthParams` adds authorization query parameters only to the external
-login URL, not to workflow provider linking. For example, Google configures
-`access_type=offline` and `prompt=consent` so login can obtain a refresh token
-for the automatically linked provider connection.
+login URL, not to workflow provider linking or bot installation. For example,
+Google configures `access_type=offline` and `prompt=consent` so login can obtain
+a refresh token for the automatically linked provider connection.
+
+`LinkScopes` and `LinkAuthParams` add scopes and authorization query parameters
+only to the provider account-linking URL (`POST /providers/:provider/link`).
+They are not sent during external login, token refresh, or the standalone
+install flow. Linking merges `Scopes` and `LinkScopes` in order without
+duplicates. Google's link URL keeps the existing offline/consent behavior so it
+can obtain a refresh token.
+
+`Install`, when set, declares a bot-only authorization/install flow
+(`Provider.Installable()`). `Provider.InstallURL()` builds the URL from the
+provider's existing `AuthURL` and `ClientID`, the install `Scopes`, and sorted
+install `AuthParams`; query parameters are URL-encoded and `client_secret` is
+never included. It returns `ErrNotOAuth2` for non-OAuth providers,
+`ErrNotInstallable` when `Install` is absent, and `ErrNotConfigured` when the
+provider credentials are missing.
 
 `Provider.Validate()` checks the declaration itself: non-empty `ID` and `Name`,
-a known auth type, OAuth settings only on `AuthOAuth2` providers, and absolute
-`http(s)` URLs for both endpoints. The registry calls it on registration, so an
-invalid provider fails at startup.
+a known auth type, OAuth settings only on `AuthOAuth2` providers (including
+`Install`, which is rejected on non-OAuth providers), absolute `http(s)` URLs
+for both endpoints, non-empty single-token scopes, valid authorization
+parameter names, at least one install scope when `Install` is set, and no
+`client_secret` authorization parameter. The registry calls it on registration,
+so an invalid provider fails at startup.
 
 ## The registry
 
@@ -149,8 +181,16 @@ An invalid built-in declaration makes `providers.Load` return an error and
 and the connector runtime; there is no process-wide provider singleton.
 
 Discord also uses `DISCORD_BOT_TOKEN` for Gateway event delivery and for
-sending messages/reactions. The optional `DISCORD_API_BASE_URL` overrides the
-Discord REST base URL (default `https://discord.com/api/v10`) and the optional
+sending messages/reactions. The Discord provider is installable: its base
+scopes are `identify`, `email` and `guilds`, linking adds the `bot` scope with
+`permissions=68672` (View Channel, Send Messages, Add Reactions and Read
+Message History), and the standalone install flow requests `scope=bot` with the
+same permissions. Linking a Discord account therefore prompts for both the user
+account authorization and adding the bot to a server in one flow; Discord
+external login alone does not add the bot. Signed-in users can also add or
+re-invite the bot from the Profile page ("Add bot to server"), which calls
+`POST /providers/discord/install`. The optional `DISCORD_API_BASE_URL` overrides
+the Discord REST base URL (default `https://discord.com/api/v10`) and the optional
 `DISCORD_GATEWAY_URL` overrides the Gateway URL
 (default `wss://gateway.discord.gg`). See
 [workflows](./workflows.md#discord-connector) for bot permissions, the
@@ -165,14 +205,39 @@ Routes are wired in `backend/routes/register.go`:
 | ------------------------------------ | -------------- | ---------------------- | -------------------------------------- |
 | `GET /providers`                     | none           | `ProvidersHandler`     | List providers and their status        |
 | `POST /providers/:provider/link`     | bearer token   | `OAuthHandler.Link`    | Return the provider authorization URL  |
+| `POST /providers/:provider/install`  | bearer token   | `OAuthHandler.Install` | Return the bot installation URL        |
 | `GET /providers/:provider/callback`  | state cookie   | `OAuthHandler.Callback`| Link the provider identity to the user |
 | `GET /users/me/providers`            | bearer token   | `UserProvidersHandler` | List the providers linked to the user  |
 | `DELETE /users/me/providers/:provider`| bearer token  | `UserProviderUnlinkHandler` | Unlink the user's workflow provider connection |
 
 ### Listing providers
 
-`ProvidersHandler` returns `id`, `name`, `description`, `auth`, `configured` and,
-for OAuth 2.0 providers, `scopes`. It **never** exposes client IDs or secrets.
+`ProvidersHandler` returns `id`, `name`, `description`, `auth`, `configured`,
+`installable` and, for OAuth 2.0 providers, `scopes`. `installable` is `true`
+when the provider declares an `Install` flow. It **never** exposes client IDs
+or secrets.
+
+### Bot installation
+
+`POST /providers/:provider/install` is authenticated with the bearer token and
+returns `{"url": "..."}` for a configured provider that declares an `Install`
+flow. It returns `503` when the provider credentials are missing and `400` (or
+`404`) when the provider is unknown or not installable. The returned URL is
+built by `Provider.InstallURL()` using the provider `AuthURL`, client ID,
+install scopes and params; it never includes the client secret and does not set
+an OAuth state cookie. The Profile page shows an **Add bot to server** button
+for installable configured providers, including already-linked Discord
+accounts and unlinked configured providers, and navigates to this URL.
+
+Discord's standalone install URL is:
+
+```text
+https://discord.com/oauth2/authorize?client_id=<client-id>&permissions=68672&scope=bot
+```
+
+It reuses the same permission integer (`68672`: View Channel 1024 + Send
+Messages 2048 + Add Reactions 64 + Read Message History 65536) as the link
+flow. External Discord login does not install the bot.
 
 ### Linked providers
 
@@ -233,12 +298,15 @@ Link (`POST /providers/:provider/link`):
 4. require `PUBLIC_BASE_URL` (otherwise `500`),
 5. build the OAuth config with the callback URL
    `<PUBLIC_BASE_URL>/providers/<id>/callback` (`503` when not configured),
-6. generate a random `state`, then sign it with `JWT_SECRET` (HMAC-SHA256) so the
+6. merge the provider's `Scopes` with `LinkScopes` (deduplicated, preserving
+   order) and apply sorted `LinkAuthParams` to the authorization URL; Google's
+   existing offline/consent authorization parameters are preserved,
+7. generate a random `state`, then sign it with `JWT_SECRET` (HMAC-SHA256) so the
    cookie binds the flow to the user, the provider and an expiry,
-7. store the signed value in an HttpOnly `oauth_state_<id>` cookie, scoped to
+8. store the signed value in an HttpOnly `oauth_state_<id>` cookie, scoped to
    `<base-path>/providers/<id>`, valid for 10 minutes,
-8. return `200 {"url": "<provider authorization URL>"}`. The client navigates to
-   this URL.
+9. return `200 {"url": "<provider authorization URL>"}`. The client navigates to
+   this URL. The callback contract and state cookie are unchanged.
 
 Callback (`GET /providers/:provider/callback`):
 
@@ -277,17 +345,27 @@ token and HMAC secret are stored in `workflow_provider_webhooks` and are never
 returned by the API. Like OAuth tokens, these secrets are not encrypted at rest yet pending
 `SEC-CRYPTO` (#48).
 
-Discord requests the `identify`, `email` and `guilds` scopes. Linking uses the
-callback `<PUBLIC_BASE_URL>/providers/discord/callback`; external login uses
-`<PUBLIC_BASE_URL>/auth/providers/discord/callback`. The `guilds` scope is used
-to check that a workflow's configured Discord channel belongs to a guild the
-linked user can access; expired user tokens are refreshed with the provider
-OAuth configuration and stored refresh token. Discord workflows also require
-`DISCORD_BOT_TOKEN` and a bot invited to the relevant guilds with View Channel,
-Send Messages, Read Message History and Add Reactions permissions. Enable the
-privileged Message Content intent in the Discord Developer Portal so message
-content is delivered to the Gateway. `DISCORD_API_BASE_URL` and
-`DISCORD_GATEWAY_URL` are optional test/self-hosted overrides.
+Discord requests the `identify`, `email` and `guilds` scopes for login. Linking
+uses the same base scopes plus the link-only `bot` scope and
+`permissions=68672`, so the Discord authorization screen combines account
+linking with adding the bot to a server. Linking uses the callback
+`<PUBLIC_BASE_URL>/providers/discord/callback`; external login uses
+`<PUBLIC_BASE_URL>/auth/providers/discord/callback` and never requests the
+`bot` scope or installs the bot. Users who are already linked (or have no
+account to link) use `POST /providers/discord/install` (the Profile page's
+**Add bot to server** button) to install the bot with `scope=bot` and
+`permissions=68672`. The `guilds` scope is used to check that a workflow's
+configured Discord channel belongs to a guild the linked user can access;
+expired user tokens are refreshed with the provider OAuth configuration and
+stored refresh token. Discord workflows also require `DISCORD_BOT_TOKEN` and a
+bot invited to the relevant guilds with View Channel, Send Messages, Read
+Message History and Add Reactions permissions. When a channel lookup fails
+because the bot is missing from the guild or lacks permission, the error
+includes invite guidance and the generated install URL when the Discord
+provider is configured. Enable the privileged Message Content intent in the
+Discord Developer Portal so message content is delivered to the Gateway.
+`DISCORD_API_BASE_URL` and `DISCORD_GATEWAY_URL` are optional test/self-hosted
+overrides.
 
 ### State cookie
 
@@ -365,7 +443,11 @@ Guidelines:
 - `ID` must be unique, lower-case and URL-safe (it becomes a path segment and an
   environment variable component).
 - `Name` and `Description` are user-facing.
-- Only set `OAuth2` when `Auth` is `AuthOAuth2`.
+- Only set `OAuth2` when `Auth` is `AuthOAuth2`. Add an `Install` block inside
+  `OAuth2` only when the provider supports a standalone bot/application
+  install flow; its scopes must be non-empty and it reuses `AuthURL`/`ClientID`.
+- Link-only scopes/params belong in `LinkScopes`/`LinkAuthParams`; login-only
+  params belong in `LoginAuthParams`.
 
 ### 2. Add the credentials (OAuth 2.0 only)
 

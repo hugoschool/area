@@ -32,6 +32,8 @@ Non-secret settings live in `k8s/configmap.yaml`:
 - `CORS_ALLOWED_ORIGINS=http://area.local`
 - the PostgreSQL user and database names,
 - the optional OAuth client IDs (GitHub, Google, Discord) and optional Discord API/Gateway URLs,
+  including the Discord OAuth client used for combined account-link + bot install prompts and the
+  Profile **Add bot to server** action (`POST /providers/discord/install`),
 - the per-process PostgreSQL pool limit (`DB_MAX_OPEN_CONNS`, default `20`, minimum `4`;
   the effective minimum is `4 + configured event sources` because each configured
   provider event source reserves one additional long-lived leader connection),
@@ -44,7 +46,13 @@ Secrets are never committed. Create the local secret file and fill in the values
 cp k8s/secret.env.example k8s/secret.env
 ```
 
-Set at least `POSTGRES_PASSWORD` and `JWT_SECRET` in `k8s/secret.env`. The
+Set at least `POSTGRES_PASSWORD` and `JWT_SECRET` in `k8s/secret.env`. For Discord
+workflows also set `OAUTH_DISCORD_CLIENT_SECRET` and `DISCORD_BOT_TOKEN`; the bot
+must be invited with `permissions=68672` (View Channel, Send Messages, Read Message
+History, Add Reactions). Linking Discord from Profile prompts for the bot install,
+and already-linked or signed-in users can use **Add bot to server** on the Profile
+page (`POST /providers/discord/install`); Discord external login alone does not
+install the bot. The
 `k8s/.gitignore` file prevents this file from being committed. Kustomize turns
 it into the `area-secrets` Secret, and the pods consume configuration and
 secrets through cluster objects only.

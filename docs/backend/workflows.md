@@ -309,11 +309,27 @@ Register the OAuth callback URLs in the Discord Developer Portal:
 <PUBLIC_BASE_URL>/auth/providers/discord/callback  # external login
 ```
 
-Invite the bot to the guilds used by workflows with the `bot` scope and the
-View Channel, Send Messages, Read Message History and Add Reactions permissions
-(combined permission value `68672`). Enable the privileged **Message Content**
-intent in the developer portal; without it Discord sends empty `content` fields
-on message events. The bot must be able to see each configured guild channel.
+The bot must be invited to the guilds used by workflows with the `bot` scope
+and the View Channel, Send Messages, Read Message History and Add Reactions
+permissions (combined permission value `68672`). Two flows handle this:
+
+- Linking Discord from the Profile page (`POST /providers/discord/link`) uses
+  the combined link + bot install prompt: the authorization URL adds the
+  link-only `bot` scope and `permissions=68672` to `identify email guilds`.
+- Signed-in users, including users who already linked Discord, can use the
+  standalone **Add bot to server** button on the Profile page
+  (`POST /providers/discord/install`) to get
+  `https://discord.com/oauth2/authorize?client_id=<client-id>&permissions=68672&scope=bot`.
+
+Discord external login alone does **not** install the bot or request the `bot`
+scope. `DISCORD_BOT_TOKEN` is still required at runtime for Gateway events and
+REST actions. Enable the privileged **Message Content** intent in the developer
+portal; without it Discord sends empty `content` fields on message events. The
+bot must be able to see each configured guild channel. When a channel lookup
+fails because the bot is not in the guild or lacks permission, the validation
+and reaction error includes invite guidance with the required permissions and
+the generated install URL when the Discord provider is configured (never the
+client secret or tokens).
 
 Capabilities:
 

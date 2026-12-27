@@ -59,13 +59,19 @@ GitHub does not implement OIDC; its OAuth 2.0 user API (`GET /user`) is used to
 establish the GitHub identity (numeric user id). Google uses its OpenID Connect
 userinfo endpoint (`sub`). Discord uses `GET /users/@me` on
 `DISCORD_API_BASE_URL` (default `https://discord.com/api/v10`) and requires a
-snowflake string `id` and a `username`. Discord requests the `identify`, `email`
-and `guilds` scopes; `DISCORD_BOT_TOKEN` is required for Discord workflow events
-and actions. The bot must be invited with View Channel, Send Messages, Read
-Message History and Add Reactions permissions, and the privileged Message
-Content intent must be enabled in the Discord Developer Portal. Optional
-`DISCORD_API_BASE_URL` and `DISCORD_GATEWAY_URL` overrides are available for
-tests or self-hosted proxies.
+snowflake string `id` and a `username`. Discord external login requests the
+`identify`, `email` and `guilds` scopes. It does **not** request the `bot` scope
+and does not install the bot; logging in with Discord alone does not invite the
+bot to any server. To give AREA Discord workflow capabilities, the user must
+either link Discord through the Profile page (`POST /providers/discord/link`),
+whose combined link + bot prompt requests `bot` with `permissions=68672` (View
+Channel, Send Messages, Add Reactions and Read Message History), or use the
+standalone **Add bot to server** action (`POST /providers/discord/install`,
+available for already-linked and signed-in users) with `scope=bot` and the same
+permissions. `DISCORD_BOT_TOKEN` is still required for Discord workflow events
+and actions, and the privileged Message Content intent must be enabled in the
+Discord Developer Portal. Optional `DISCORD_API_BASE_URL` and
+`DISCORD_GATEWAY_URL` overrides are available for tests or self-hosted proxies.
 
 ### Generic OpenID Connect
 
@@ -109,6 +115,8 @@ silently shadowing a registered provider or colliding with state-cookie routes.
 | `POST /auth/providers/:provider/link`          | bearer       | Link an external identity to the current local user   |
 | `GET /auth/providers/:provider/callback`       | state cookie | Complete the external login callback                  |
 | `POST /auth/exchange`                          | none         | Exchange a one-time login code for `{ "token": ... }` |
+| `POST /providers/:provider/link`               | bearer       | Start workflow provider account linking (Discord adds bot install prompt) |
+| `POST /providers/:provider/install`            | bearer       | Return standalone bot installation URL for installable providers |
 | `DELETE /users/me/providers/:provider`         | bearer       | Unlink the workflow provider connection (not login)   |
 
 Login/registration starts with the Authorization Code flow (PKCE S256 where the
