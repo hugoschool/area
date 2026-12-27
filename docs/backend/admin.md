@@ -80,15 +80,15 @@ Disabling a user:
   existing bearer tokens from authenticating;
 - blocks OAuth account linking and callbacks for that user;
 - stops their workflows from triggering, whether fired by webhook, provider
-  webhook, timer, RSS poll or manual run.
+  webhook, provider event, timer, RSS poll or manual run.
 
 Re-enabling restores authentication and triggering. Existing workflow runs and
 audit records are kept.
 
 ## Disabled services
 
-Disabling a service (a provider such as `github`, `google`, `rss`, `timer` or
-`webhook`):
+Disabling a service (a provider such as `github`, `google`, `discord`, `rss`,
+`timer` or `webhook`):
 
 - blocks every workflow that contains a node depending on that service from
   triggering, including triggers, conditions and reactions;

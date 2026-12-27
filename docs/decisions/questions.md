@@ -73,7 +73,7 @@ in order.
 Each condition or reaction is recorded as a run step, and its output becomes
 available to later nodes through the node ref. Trigger payloads are exposed
 under `trigger`. Runs have a time limit and a step cap as guards. The full
-semantics are in `docs/backend/workflows.md`; run history and trigger state use
+semantics are in `docs/backend/workflows/README.md`; run history and trigger state use
 separate tables outside this decision.
 
 ### Decision

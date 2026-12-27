@@ -10,68 +10,53 @@ linking:
   the user's behalf*. Access and refresh tokens are stored in `oauth_accounts`
   and used by workflows.
 
-A successful external login through a workflow OAuth 2.0 provider (GitHub,
-Google, Discord, or a future OAuth 2.0 provider registered with a fetcher) also
-creates or refreshes the matching workflow connection in `oauth_accounts` in
-the same database transaction, so a new account created through GitHub, Google
-or Discord starts with that provider linked and stores the exchanged delegated
-token. Existing
-connections and tokens are preserved; a later login that returns no refresh
-token does not overwrite the stored refresh token. Google login requests
-offline access with a consent prompt so a newly auto-linked account receives a
-usable refresh token. Generic OIDC login is identity-only: its tokens are
-validated and discarded, and it never creates or updates an `oauth_accounts`
-row. No token is ever returned by the API.
+A successful external login through a workflow OAuth 2.0 provider with a
+profile fetcher also creates or refreshes the matching workflow connection in
+`oauth_accounts` in the same database transaction, so a new account created
+through a built-in OAuth provider starts with that provider linked and stores
+the exchanged delegated token. Existing connections and tokens are preserved;
+a later login that returns no refresh token does not overwrite the stored
+refresh token. Provider pages document login-specific parameters when a
+provider needs them (for example, Google requests offline access with a consent
+prompt so a newly auto-linked account receives a usable refresh token). Generic
+OIDC login is identity-only: its tokens are validated and discarded, and it
+never creates or updates an `oauth_accounts` row. No token is ever returned by
+the API.
 
 ## Supported providers
 
 External login works with the built-in OAuth 2.0 providers that have a profile
-fetcher (GitHub, Google and Discord) and with one generic OpenID Connect
-provider.
+fetcher and with one generic OpenID Connect provider.
 
-### GitHub, Google and Discord
+| Provider | Provider guide | Profile identity |
+| --- | --- | --- |
+| GitHub | [providers/github.md](./providers/github.md) | OAuth 2.0 user API (`GET /user`), numeric user id |
+| Google | [providers/google.md](./providers/google.md) | OpenID Connect userinfo endpoint (`sub`) |
+| Discord | [providers/discord.md](./providers/discord.md) | OAuth 2.0 user API (`GET /users/@me`), snowflake string id |
 
-The existing provider settings are reused:
+### Built-in OAuth providers
 
-```sh
-OAUTH_GITHUB_CLIENT_ID=""
-OAUTH_GITHUB_CLIENT_SECRET=""
-OAUTH_GOOGLE_CLIENT_ID=""
-OAUTH_GOOGLE_CLIENT_SECRET=""
-OAUTH_DISCORD_CLIENT_ID=""
-OAUTH_DISCORD_CLIENT_SECRET=""
-DISCORD_BOT_TOKEN=""
-```
+The existing provider settings are reused. Credentials use
+`OAUTH_<ID>_CLIENT_ID` and `OAUTH_<ID>_CLIENT_SECRET`; each provider page lists
+its exact environment variables, scopes and any additional settings (such as
+Discord's bot token and API/Gateway URLs).
 
 Register the login callback URL in each provider's developer console:
 
-```
-<PUBLIC_BASE_URL>/auth/providers/github/callback
-<PUBLIC_BASE_URL>/auth/providers/google/callback
-<PUBLIC_BASE_URL>/auth/providers/discord/callback
+```text
+<PUBLIC_BASE_URL>/auth/providers/<provider>/callback
 ```
 
 Provider account linking (separate from login) uses
-`<PUBLIC_BASE_URL>/providers/discord/callback` for Discord; register both
-callback URLs in the Discord Developer Portal.
+`<PUBLIC_BASE_URL>/providers/<provider>/callback`. Register both callback URLs
+when a provider supports both flows; the provider pages list their concrete
+URLs.
 
-GitHub does not implement OIDC; its OAuth 2.0 user API (`GET /user`) is used to
-establish the GitHub identity (numeric user id). Google uses its OpenID Connect
-userinfo endpoint (`sub`). Discord uses `GET /users/@me` on
-`DISCORD_API_BASE_URL` (default `https://discord.com/api/v10`) and requires a
-snowflake string `id` and a `username`. Discord external login requests the
-`identify`, `email` and `guilds` scopes. It does **not** request the `bot` scope
-and does not install the bot; logging in with Discord alone does not invite the
-bot to any server. To give AREA Discord workflow capabilities, the user must
-either link Discord through the Profile page (`POST /providers/discord/link`),
-whose combined link + bot prompt requests `bot` with `permissions=68672` (View
-Channel, Send Messages, Add Reactions and Read Message History), or use the
-standalone **Add bot to server** action (`POST /providers/discord/install`,
-available for already-linked and signed-in users) with `scope=bot` and the same
-permissions. `DISCORD_BOT_TOKEN` is still required for Discord workflow events
-and actions, and the privileged Message Content intent must be enabled in the
-Discord Developer Portal. Optional `DISCORD_API_BASE_URL` and
-`DISCORD_GATEWAY_URL` overrides are available for tests or self-hosted proxies.
+Provider-specific scopes, login parameters, bot installation and fetcher
+behaviour are documented on the provider pages. In particular, Discord external
+login requests the `identify`, `email` and `guilds` scopes, does **not**
+request the `bot` scope and does not install the bot; linking or the standalone
+**Add bot to server** action is required for Discord workflow capabilities.
 
 ### Generic OpenID Connect
 
@@ -94,9 +79,8 @@ HTTP(S) URLs. ID tokens are verified against the JWKS (signature, issuer,
 audience, expiry and nonce) and the userinfo `sub`, when available, must match
 the ID token subject. The external login callback is
 `<PUBLIC_BASE_URL>/auth/providers/<OIDC_PROVIDER_ID>/callback`. Provider
-account linking keeps its separate `/providers/:provider/callback` route (for
-Discord, register both `/providers/discord/callback` and
-`/auth/providers/discord/callback`).
+account linking keeps its separate `/providers/:provider/callback` route; the
+provider pages list the callback URLs to register for each built-in provider.
 
 `OIDC_PROVIDER_ID` is optional and defaults to `oidc`. It must be 1-64
 lower-case ASCII letters, digits or hyphens, start and end with a letter or
@@ -115,7 +99,7 @@ silently shadowing a registered provider or colliding with state-cookie routes.
 | `POST /auth/providers/:provider/link`          | bearer       | Link an external identity to the current local user   |
 | `GET /auth/providers/:provider/callback`       | state cookie | Complete the external login callback                  |
 | `POST /auth/exchange`                          | none         | Exchange a one-time login code for `{ "token": ... }` |
-| `POST /providers/:provider/link`               | bearer       | Start workflow provider account linking (Discord adds bot install prompt) |
+| `POST /providers/:provider/link`               | bearer       | Start workflow provider account linking |
 | `POST /providers/:provider/install`            | bearer       | Return standalone bot installation URL for installable providers |
 | `DELETE /users/me/providers/:provider`         | bearer       | Unlink the workflow provider connection (not login)   |
 
@@ -138,8 +122,8 @@ configured. Tokens and codes are never logged.
 External identities are stored in `user_identities` and keyed by
 `(issuer, subject)`, with a unique `(user_id, provider)` constraint so a local
 user has at most one identity per provider. For generic OIDC the issuer is the
-configured issuer URL; for built-in GitHub, Google and Discord the issuer is
-the provider ID (`github`, `google`, `discord`). Changing `OIDC_ISSUER_URL`
+configured issuer URL; for built-in OAuth providers the issuer is the provider
+ID (`github`, `google`, `discord`). Changing `OIDC_ISSUER_URL`
 therefore creates a distinct identity key and cannot map the new issuer's
 subject onto a user linked under the old issuer. Existing identities never
 have their issuer rewritten.
@@ -153,8 +137,8 @@ when a token was returned and preserving existing links/tokens (including the
 refresh token when the provider omits it). Generic OIDC login and identity
 linking only write `user_identities` and never create an `oauth_accounts` row.
 
-Users who linked a GitHub, Google or Discord account to a local user before
-login identities existed (an `oauth_accounts` row without a matching
+Users who linked a built-in OAuth provider account to a local user before login
+identities existed (an `oauth_accounts` row without a matching
 `user_identities` row) are still supported: their next external login adopts
 the matching provider identity for that same local user in the same transaction.
 
