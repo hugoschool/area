@@ -12,11 +12,13 @@ import (
 	"github.com/joho/godotenv"
 	"gorm.io/gorm"
 
+	"github.com/hugoschool/area/backend/config"
 	"github.com/hugoschool/area/backend/database"
 )
 
 var (
 	replicaDBOnce sync.Once
+	replicaDB     *gorm.DB
 	replicaDBErr  error
 )
 
@@ -30,12 +32,13 @@ func workflowTestDB(t *testing.T) *gorm.DB {
 		t.Fatal("TEST_DATABASE_URL not set")
 	}
 	replicaDBOnce.Do(func() {
-		replicaDBErr = database.Connect(url)
+		cfg := config.Load(os.Getenv)
+		replicaDB, replicaDBErr = database.Connect(url, cfg.Database.Options())
 	})
 	if replicaDBErr != nil {
 		t.Fatalf("test database: %v", replicaDBErr)
 	}
-	return database.DB()
+	return replicaDB
 }
 
 func tryAcquireAdvisoryLock(ctx context.Context, db *gorm.DB, key string) bool {

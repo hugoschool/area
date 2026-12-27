@@ -1,7 +1,6 @@
 package routes
 
 import (
-	"errors"
 	"io"
 	"net/http"
 	"time"
@@ -30,12 +29,12 @@ func ProviderWebhookHandler(service *workflow.Service) gin.HandlerFunc {
 		provider := c.Param("provider")
 		limit, ok := service.ProviderWebhookBodyLimit(provider)
 		if !ok {
-			c.JSON(http.StatusNotFound, errorResponse{Error: "webhook not found"})
+			writeError(c, http.StatusNotFound, "webhook not found")
 			return
 		}
 		body, err := io.ReadAll(http.MaxBytesReader(c.Writer, c.Request.Body, limit))
 		if err != nil {
-			c.JSON(http.StatusRequestEntityTooLarge, errorResponse{Error: "request body is too large"})
+			writeError(c, http.StatusRequestEntityTooLarge, "request body is too large")
 			return
 		}
 
@@ -50,24 +49,11 @@ func ProviderWebhookHandler(service *workflow.Service) gin.HandlerFunc {
 				ReceivedAt: time.Now().UTC(),
 			},
 		)
-		if err == nil {
-			writeProviderWebhookResponse(c, response)
+		if err != nil {
+			writeProviderWebhookError(c, err)
 			return
 		}
-
-		var validation *workflow.ValidationError
-		switch {
-		case errors.Is(err, workflow.ErrInvalidSignature):
-			c.JSON(http.StatusUnauthorized, errorResponse{Error: "invalid webhook signature"})
-		case errors.Is(err, workflow.ErrInvalidPayload):
-			c.JSON(http.StatusBadRequest, errorResponse{Error: "invalid webhook payload"})
-		case errors.Is(err, workflow.ErrNotFound):
-			c.JSON(http.StatusNotFound, errorResponse{Error: "webhook not found"})
-		case errors.As(err, &validation):
-			c.JSON(http.StatusBadRequest, errorResponse{Error: validation.Problem()})
-		default:
-			c.JSON(http.StatusInternalServerError, errorResponse{Error: "internal error"})
-		}
+		writeProviderWebhookResponse(c, response)
 	}
 }
 

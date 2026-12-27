@@ -6,7 +6,7 @@ The backend uses [golang-migrate](https://github.com/golang-migrate/migrate) to 
 
 - Migration files live in `backend/database/migrations/`.
 - They are **embedded into the binary** with `go:embed` (see `backend/database/migrate.go`), so a new migration only takes effect after rebuilding/redeploying the backend.
-- Migrations run **automatically on startup**: `database.Connect()` (called from `main.go` with `DATABASE_URL`) applies all pending migrations before opening the GORM connection. There is no separate migrate command to run.
+- Migrations run **automatically on startup**: `database.Connect(cfg.Database.URL, cfg.Database.Options())` (called from `main.go` with the database configuration loaded by `config.Load`) applies all pending migrations before opening the GORM connection. There is no separate migrate command to run.
 
 ## Creating a migration
 

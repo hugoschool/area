@@ -10,7 +10,6 @@ import (
 	"time"
 
 	"github.com/hugoschool/area/backend/admin"
-	"github.com/hugoschool/area/backend/database"
 	"github.com/hugoschool/area/backend/models"
 	"github.com/hugoschool/area/backend/workflow"
 )
@@ -23,10 +22,10 @@ func registerAdmin(t *testing.T, router http.Handler, name string) (string, int6
 	t.Helper()
 	token := register(t, router, name)
 	var user models.User
-	if err := database.DB().Where("username = ?", name).First(&user).Error; err != nil {
+	if err := testDB(t).Where("username = ?", name).First(&user).Error; err != nil {
 		t.Fatalf("loading admin user: %v", err)
 	}
-	if err := database.DB().Model(&user).Update("role", models.RoleAdmin).Error; err != nil {
+	if err := testDB(t).Model(&user).Update("role", models.RoleAdmin).Error; err != nil {
 		t.Fatalf("promoting admin user: %v", err)
 	}
 	return token, user.ID
@@ -36,7 +35,7 @@ func localUser(t *testing.T, name string) (string, int64) {
 	t.Helper()
 	token := register(t, newRouter(), name)
 	var user models.User
-	if err := database.DB().Where("username = ?", name).First(&user).Error; err != nil {
+	if err := testDB(t).Where("username = ?", name).First(&user).Error; err != nil {
 		t.Fatalf("loading local user: %v", err)
 	}
 	return token, user.ID
@@ -90,7 +89,7 @@ func TestAdminCanInspectUserAreaWithoutTokens(t *testing.T) {
 		RefreshToken:   refreshSecret,
 		TokenType:      "bearer",
 	}
-	if err := database.DB().Create(&account).Error; err != nil {
+	if err := testDB(t).Create(&account).Error; err != nil {
 		t.Fatalf("creating oauth account: %v", err)
 	}
 	oidcSubject := "oidc-" + providerUserID
@@ -100,7 +99,7 @@ func TestAdminCanInspectUserAreaWithoutTokens(t *testing.T) {
 		{UserID: userID, Provider: "oidc", Subject: oidcSubject, Issuer: "https://id.example"},
 	} {
 		identity := identity
-		if err := database.DB().Create(&identity).Error; err != nil {
+		if err := testDB(t).Create(&identity).Error; err != nil {
 			t.Fatalf("creating user identity: %v", err)
 		}
 	}
@@ -285,9 +284,9 @@ func TestAdminDisablesServiceStopsTriggersAndAudits(t *testing.T) {
 	router, _ := newWorkflowRouter(t)
 	for _, service := range []string{"timer", "webhook"} {
 		service := service
-		database.DB().Where("service = ?", service).Delete(&models.DisabledService{})
+		testDB(t).Where("service = ?", service).Delete(&models.DisabledService{})
 		t.Cleanup(func() {
-			database.DB().Where("service = ?", service).Delete(&models.DisabledService{})
+			testDB(t).Where("service = ?", service).Delete(&models.DisabledService{})
 		})
 	}
 	adminName := testUsername(t)
@@ -376,9 +375,9 @@ func TestAdminDisablesServiceStopsTriggersAndAudits(t *testing.T) {
 
 func TestDisabledServiceStopsTimerTriggers(t *testing.T) {
 	router, service := newWorkflowRouter(t)
-	database.DB().Where("service = ?", "timer").Delete(&models.DisabledService{})
+	testDB(t).Where("service = ?", "timer").Delete(&models.DisabledService{})
 	t.Cleanup(func() {
-		database.DB().Where("service = ?", "timer").Delete(&models.DisabledService{})
+		testDB(t).Where("service = ?", "timer").Delete(&models.DisabledService{})
 	})
 	adminName := testUsername(t)
 	adminToken, _ := registerAdmin(t, router, adminName)
@@ -434,9 +433,9 @@ func TestDisabledServiceStopsTimerTriggers(t *testing.T) {
 
 func TestDisabledServiceRefusesAccountLinking(t *testing.T) {
 	router, _ := newWorkflowRouter(t)
-	database.DB().Where("service = ?", "github").Delete(&models.DisabledService{})
+	testDB(t).Where("service = ?", "github").Delete(&models.DisabledService{})
 	t.Cleanup(func() {
-		database.DB().Where("service = ?", "github").Delete(&models.DisabledService{})
+		testDB(t).Where("service = ?", "github").Delete(&models.DisabledService{})
 	})
 	adminToken, _ := registerAdmin(t, router, testUsername(t))
 	userToken := register(t, router, testUsername(t))
@@ -468,25 +467,25 @@ func TestAdminCannotDisableSelfOrLastAdmin(t *testing.T) {
 
 	_, normalID := localUser(t, testUsername(t))
 	var otherAdmins []models.User
-	if err := database.DB().Where("id <> ? AND role = ?", adminID, models.RoleAdmin).Find(&otherAdmins).Error; err != nil {
+	if err := testDB(t).Where("id <> ? AND role = ?", adminID, models.RoleAdmin).Find(&otherAdmins).Error; err != nil {
 		t.Fatalf("load other admins: %v", err)
 	}
 	for _, other := range otherAdmins {
-		if err := database.DB().Model(&models.User{}).Where("id = ?", other.ID).Update("role", models.RoleUser).Error; err != nil {
+		if err := testDB(t).Model(&models.User{}).Where("id = ?", other.ID).Update("role", models.RoleUser).Error; err != nil {
 			t.Fatalf("temporarily demote admin %d: %v", other.ID, err)
 		}
 	}
 	t.Cleanup(func() {
 		for _, other := range otherAdmins {
-			database.DB().Model(&models.User{}).Where("id = ?", other.ID).Update("role", models.RoleAdmin)
+			testDB(t).Model(&models.User{}).Where("id = ?", other.ID).Update("role", models.RoleAdmin)
 		}
 	})
-	_, _, err := admin.SetUserDisabled(context.Background(), models.User{ID: normalID, Username: "other"}, adminID, true)
+	_, _, err := admin.SetUserDisabled(context.Background(), testDB(t), models.User{ID: normalID, Username: "other"}, adminID, true)
 	if !errors.Is(err, admin.ErrLastActiveAdmin) {
 		t.Fatalf("disabling last active admin: expected %v, got %v", admin.ErrLastActiveAdmin, err)
 	}
 	var stored models.User
-	if err := database.DB().First(&stored, adminID).Error; err != nil {
+	if err := testDB(t).First(&stored, adminID).Error; err != nil {
 		t.Fatalf("reload admin: %v", err)
 	}
 	if stored.IsDisabled() {
@@ -502,7 +501,7 @@ func TestRegistrationNeverCreatesAdministrator(t *testing.T) {
 
 	token := register(t, router, name)
 	var registered models.User
-	if err := database.DB().Where("username = ?", name).First(&registered).Error; err != nil {
+	if err := testDB(t).Where("username = ?", name).First(&registered).Error; err != nil {
 		t.Fatalf("load registered user: %v", err)
 	}
 	if registered.Role != models.RoleUser {
@@ -519,21 +518,21 @@ func TestPromoteUserGrantsAdminRoleAndAudits(t *testing.T) {
 	name := testUsername(t)
 	token := register(t, router, name)
 	var existing models.User
-	if err := database.DB().Where("username = ?", name).First(&existing).Error; err != nil {
+	if err := testDB(t).Where("username = ?", name).First(&existing).Error; err != nil {
 		t.Fatalf("load existing user: %v", err)
 	}
 	if existing.Role != models.RoleUser {
 		t.Fatalf("initial role = %q, want %q", existing.Role, models.RoleUser)
 	}
 
-	promoted, changed, err := admin.PromoteUser(context.Background(), name, "script:promote-admin")
+	promoted, changed, err := admin.PromoteUser(context.Background(), testDB(t), name, "script:promote-admin")
 	if err != nil || !changed {
 		t.Fatalf("promote user: changed=%v err=%v", changed, err)
 	}
 	if promoted.Role != models.RoleAdmin {
 		t.Fatalf("promoted role = %q, want %q", promoted.Role, models.RoleAdmin)
 	}
-	if err := database.DB().First(&existing, existing.ID).Error; err != nil {
+	if err := testDB(t).First(&existing, existing.ID).Error; err != nil {
 		t.Fatalf("reload promoted user: %v", err)
 	}
 	if existing.Role != models.RoleAdmin {
@@ -544,7 +543,7 @@ func TestPromoteUserGrantsAdminRoleAndAudits(t *testing.T) {
 	}
 	assertRoleGrantAudit(t, router, token, existing.ID, "script:promote-admin")
 
-	again, changed, err := admin.PromoteUser(context.Background(), name, "script:promote-admin")
+	again, changed, err := admin.PromoteUser(context.Background(), testDB(t), name, "script:promote-admin")
 	if err != nil || changed {
 		t.Fatalf("repeat promote: changed=%v err=%v", changed, err)
 	}
@@ -556,7 +555,7 @@ func TestPromoteUserGrantsAdminRoleAndAudits(t *testing.T) {
 		t.Fatalf("repeated promotion appended audit entries: %+v", logs)
 	}
 
-	if _, _, err := admin.PromoteUser(context.Background(), "missing-"+name, "script:promote-admin"); !errors.Is(err, admin.ErrUserNotFound) {
+	if _, _, err := admin.PromoteUser(context.Background(), testDB(t), "missing-"+name, "script:promote-admin"); !errors.Is(err, admin.ErrUserNotFound) {
 		t.Fatalf("promote unknown user: expected %v, got %v", admin.ErrUserNotFound, err)
 	}
 }

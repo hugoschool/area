@@ -2,35 +2,21 @@ package providers
 
 import (
 	"fmt"
-	"os"
 	"strings"
-	"sync"
 )
 
-var (
-	defaultOnce     sync.Once
-	defaultRegistry *Registry
-	defaultErr      error
-)
-
-// Default returns the registry built from the process environment. The
-// registry is loaded once, on first use.
-func Default() *Registry {
-	defaultOnce.Do(func() {
-		defaultRegistry, defaultErr = Load(os.Getenv)
-	})
-	if defaultErr != nil {
-		panic(defaultErr)
-	}
-	return defaultRegistry
+// OAuth2Credentials holds the client credentials configured for a provider.
+type OAuth2Credentials struct {
+	ClientID     string
+	ClientSecret string
 }
 
-// Load builds a registry from the built-in provider declarations and the OAuth
-// 2.0 credentials returned by lookup.
-func Load(lookup func(string) string) (*Registry, error) {
+// Load builds a registry from the built-in provider declarations and the
+// OAuth 2.0 credentials keyed by provider ID.
+func Load(credentials map[string]OAuth2Credentials) (*Registry, error) {
 	registry := NewRegistry()
 	for _, p := range builtins() {
-		applyCredentials(&p, lookup)
+		applyCredentials(&p, credentials[p.ID])
 		if err := registry.Register(p); err != nil {
 			return nil, err
 		}
@@ -38,13 +24,24 @@ func Load(lookup func(string) string) (*Registry, error) {
 	return registry, nil
 }
 
-func applyCredentials(p *Provider, lookup func(string) string) {
+// BuiltinOAuth2IDs returns the IDs of the built-in providers that use OAuth 2.0.
+func BuiltinOAuth2IDs() []string {
+	var ids []string
+	for _, p := range builtins() {
+		if p.OAuth2 != nil {
+			ids = append(ids, p.ID)
+		}
+	}
+	return ids
+}
+
+func applyCredentials(p *Provider, credentials OAuth2Credentials) {
 	if p.OAuth2 == nil {
 		return
 	}
 
-	p.OAuth2.ClientID = lookup(EnvName(p.ID, "CLIENT_ID"))
-	p.OAuth2.ClientSecret = lookup(EnvName(p.ID, "CLIENT_SECRET"))
+	p.OAuth2.ClientID = credentials.ClientID
+	p.OAuth2.ClientSecret = credentials.ClientSecret
 }
 
 func builtins() []Provider {

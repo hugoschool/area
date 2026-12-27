@@ -13,7 +13,7 @@ import (
 
 const maxResponseBody = 64 * 1024
 
-func registerWebhook(catalog *workflow.Catalog) error {
+func registerWebhook(catalog *workflow.Catalog, runtime *Runtime) error {
 	if err := catalog.RegisterAction(workflow.ActionDefinition{
 		Service:     "webhook",
 		Name:        "received",
@@ -77,10 +77,10 @@ func registerWebhook(catalog *workflow.Catalog) error {
 			{Key: "response_headers", Type: workflow.PublishObject, Description: "Response headers."},
 			{Key: "request_url", Type: workflow.PublishString, Description: "URL that was called."},
 		},
-	}, workflow.ReactionFunc(sendRequest))
+	}, workflow.ReactionFunc(runtime.sendRequest))
 }
 
-func sendRequest(ctx context.Context, node workflow.NodeContext) (map[string]any, error) {
+func (r *Runtime) sendRequest(ctx context.Context, node workflow.NodeContext) (map[string]any, error) {
 	params := node.Node.Params
 	method := stringParam(params, "method")
 	if method == "" {
@@ -114,7 +114,7 @@ func sendRequest(ctx context.Context, node workflow.NodeContext) (map[string]any
 		request.Header.Set("Content-Type", contentType)
 	}
 
-	response, err := outboundClient.Do(request)
+	response, err := r.client.Do(request)
 	if err != nil {
 		return nil, fmt.Errorf("webhook: request failed: %w", err)
 	}

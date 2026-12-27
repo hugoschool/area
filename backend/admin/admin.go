@@ -12,7 +12,6 @@ import (
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
 
-	"github.com/hugoschool/area/backend/database"
 	"github.com/hugoschool/area/backend/models"
 )
 
@@ -32,13 +31,13 @@ type ServiceStatus struct {
 // PromoteUser grants the administrator role to the existing user with the
 // given username and records a system-attributed role-grant audit entry in the
 // same transaction. It returns the updated user and whether the role changed.
-func PromoteUser(ctx context.Context, username, source string) (models.User, bool, error) {
+func PromoteUser(ctx context.Context, db *gorm.DB, username, source string) (models.User, bool, error) {
 	if strings.TrimSpace(username) == "" {
 		return models.User{}, false, errors.New("admin: username is required")
 	}
 	var user models.User
 	changed := false
-	err := database.DB().WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+	err := db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).
 			Select("id", "username", "role", "disabled", "disabled_at", "created_at").
 			Where("username = ?", username).
@@ -75,9 +74,9 @@ func appendRoleGrantAudit(tx *gorm.DB, targetID int64, username, source string, 
 }
 
 // IsUserDisabled reports whether the user is disabled or no longer exists.
-func IsUserDisabled(ctx context.Context, userID int64) (bool, error) {
+func IsUserDisabled(ctx context.Context, db *gorm.DB, userID int64) (bool, error) {
 	var user models.User
-	err := database.DB().WithContext(ctx).
+	err := db.WithContext(ctx).
 		Select("id", "disabled", "disabled_at").
 		First(&user, userID).Error
 	if err != nil {
@@ -90,9 +89,9 @@ func IsUserDisabled(ctx context.Context, userID int64) (bool, error) {
 }
 
 // IsServiceDisabled reports whether service is currently disabled.
-func IsServiceDisabled(ctx context.Context, service string) (bool, error) {
+func IsServiceDisabled(ctx context.Context, db *gorm.DB, service string) (bool, error) {
 	var count int64
-	err := database.DB().WithContext(ctx).
+	err := db.WithContext(ctx).
 		Model(&models.DisabledService{}).
 		Where("service = ?", service).
 		Count(&count).Error
@@ -106,7 +105,7 @@ func LockService(tx *gorm.DB, service string) error {
 }
 
 // DisabledServicesIn returns the subset of services that are disabled.
-func DisabledServicesIn(ctx context.Context, services []string) ([]string, error) {
+func DisabledServicesIn(ctx context.Context, db *gorm.DB, services []string) ([]string, error) {
 	unique := make([]string, 0, len(services))
 	seen := make(map[string]bool, len(services))
 	for _, service := range services {
@@ -120,7 +119,7 @@ func DisabledServicesIn(ctx context.Context, services []string) ([]string, error
 		return nil, nil
 	}
 	var disabled []string
-	err := database.DB().WithContext(ctx).
+	err := db.WithContext(ctx).
 		Model(&models.DisabledService{}).
 		Where("service IN ?", unique).
 		Order("service").
@@ -129,9 +128,9 @@ func DisabledServicesIn(ctx context.Context, services []string) ([]string, error
 }
 
 // DisabledServices returns every disabled service record keyed by service ID.
-func DisabledServices(ctx context.Context) (map[string]models.DisabledService, error) {
+func DisabledServices(ctx context.Context, db *gorm.DB) (map[string]models.DisabledService, error) {
 	var records []models.DisabledService
-	if err := database.DB().WithContext(ctx).Find(&records).Error; err != nil {
+	if err := db.WithContext(ctx).Find(&records).Error; err != nil {
 		return nil, err
 	}
 	out := make(map[string]models.DisabledService, len(records))
@@ -143,11 +142,11 @@ func DisabledServices(ctx context.Context) (map[string]models.DisabledService, e
 
 // SetUserDisabled enables or disables a user and records an audit entry in the
 // same transaction. It reports whether the user's state actually changed.
-func SetUserDisabled(ctx context.Context, actor models.User, targetID int64, disabled bool) (models.User, bool, error) {
+func SetUserDisabled(ctx context.Context, db *gorm.DB, actor models.User, targetID int64, disabled bool) (models.User, bool, error) {
 	var updated models.User
 	changed := false
 
-	err := database.DB().WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+	err := db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		var user models.User
 		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).
 			Select("id", "username", "role", "disabled", "disabled_at", "created_at").
@@ -219,10 +218,10 @@ func SetUserDisabled(ctx context.Context, actor models.User, targetID int64, dis
 
 // SetServiceDisabled enables or disables a provider service and records an
 // audit entry in the same transaction when the state changes.
-func SetServiceDisabled(ctx context.Context, actor models.User, service string, disabled bool) (ServiceStatus, error) {
+func SetServiceDisabled(ctx context.Context, db *gorm.DB, actor models.User, service string, disabled bool) (ServiceStatus, error) {
 	status := ServiceStatus{Service: service, Disabled: disabled}
 
-	err := database.DB().WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+	err := db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		if err := LockService(tx, service); err != nil {
 			return err
 		}
