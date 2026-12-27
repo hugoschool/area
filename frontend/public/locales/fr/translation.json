@@ -127,6 +127,7 @@
                 "timer": "Minuteur",
                 "core": "Cœur",
                 "github": "GitHub",
+                "discord": "Discord",
                 "rss": "RSS / Atom"
             },
             "capabilities": {
@@ -161,6 +162,59 @@
                         "params": {
                             "interval_seconds": {
                                 "label": "Intervalle (secondes)"
+                            }
+                        }
+                    }
+                },
+                "discord": {
+                    "message_received": {
+                        "name": "Message reçu",
+                        "description": "Se déclenche lorsqu'un message est envoyé dans un salon Discord.",
+                        "params": {
+                            "channel_id": {
+                                "label": "ID du salon"
+                            }
+                        }
+                    },
+                    "reaction_added": {
+                        "name": "Réaction ajoutée",
+                        "description": "Se déclenche lorsqu'une réaction est ajoutée à un message dans un salon Discord.",
+                        "params": {
+                            "channel_id": {
+                                "label": "ID du salon"
+                            },
+                            "emoji": {
+                                "label": "Emoji"
+                            },
+                            "message_id": {
+                                "label": "ID du message"
+                            }
+                        }
+                    },
+                    "send_message": {
+                        "name": "Envoyer un message",
+                        "description": "Envoie un message dans un salon Discord.",
+                        "params": {
+                            "channel_id": {
+                                "label": "ID du salon"
+                            },
+                            "content": {
+                                "label": "Contenu"
+                            }
+                        }
+                    },
+                    "add_reaction": {
+                        "name": "Ajouter une réaction",
+                        "description": "Ajoute une réaction à un message Discord.",
+                        "params": {
+                            "channel_id": {
+                                "label": "ID du salon"
+                            },
+                            "message_id": {
+                                "label": "ID du message"
+                            },
+                            "emoji": {
+                                "label": "Emoji"
                             }
                         }
                     }

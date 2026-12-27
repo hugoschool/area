@@ -40,7 +40,7 @@ interface RawCapability {
     params?: RawParam[];
     publishes?: RawPublish[];
     requires_account?: boolean;
-    trigger?: "webhook" | "timer";
+    trigger?: "webhook" | "timer" | "rss" | "event";
 }
 
 interface RawService {

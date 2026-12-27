@@ -127,6 +127,7 @@
                 "timer": "Timer",
                 "core": "Core",
                 "github": "GitHub",
+                "discord": "Discord",
                 "rss": "RSS / Atom"
             },
             "capabilities": {
@@ -161,6 +162,59 @@
                         "params": {
                             "interval_seconds": {
                                 "label": "Interval (seconds)"
+                            }
+                        }
+                    }
+                },
+                "discord": {
+                    "message_received": {
+                        "name": "Message received",
+                        "description": "Starts when a message is sent in a Discord channel.",
+                        "params": {
+                            "channel_id": {
+                                "label": "Channel ID"
+                            }
+                        }
+                    },
+                    "reaction_added": {
+                        "name": "Reaction added",
+                        "description": "Starts when a reaction is added to a message in a Discord channel.",
+                        "params": {
+                            "channel_id": {
+                                "label": "Channel ID"
+                            },
+                            "emoji": {
+                                "label": "Emoji"
+                            },
+                            "message_id": {
+                                "label": "Message ID"
+                            }
+                        }
+                    },
+                    "send_message": {
+                        "name": "Send message",
+                        "description": "Sends a message in a Discord channel.",
+                        "params": {
+                            "channel_id": {
+                                "label": "Channel ID"
+                            },
+                            "content": {
+                                "label": "Content"
+                            }
+                        }
+                    },
+                    "add_reaction": {
+                        "name": "Add reaction",
+                        "description": "Adds a reaction to a Discord message.",
+                        "params": {
+                            "channel_id": {
+                                "label": "Channel ID"
+                            },
+                            "message_id": {
+                                "label": "Message ID"
+                            },
+                            "emoji": {
+                                "label": "Emoji"
                             }
                         }
                     }
