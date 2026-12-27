@@ -37,4 +37,25 @@ describe("users API", () => {
         expect(error).toBeInstanceOf(UserError);
         expect(error).toMatchObject({ status: 401 });
     });
+
+    it("maps the administrator role when present", async () => {
+        server.use(
+            http.get(meUrl, () =>
+                HttpResponse.json({
+                    id: 1,
+                    username: "root",
+                    role: "admin",
+                    created_at: "2024-05-06T12:30:00Z",
+                }),
+            ),
+        );
+
+        const user = await getCurrentUser("token-1");
+        expect(user).toEqual({
+            id: 1,
+            username: "root",
+            role: "admin",
+            createdAt: new Date("2024-05-06T12:30:00Z"),
+        });
+    });
 });

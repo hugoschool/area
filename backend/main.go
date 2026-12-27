@@ -41,6 +41,8 @@ import (
 // @tag.description Trigger and inspect workflow executions.
 // @tag.name Webhooks
 // @tag.description Receive events that trigger workflows.
+// @tag.name Admin
+// @tag.description Administration area for administrators.
 func main() {
 	err := godotenv.Load()
 	if err != nil {

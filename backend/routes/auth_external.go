@@ -19,7 +19,9 @@ import (
 	"github.com/gin-gonic/gin"
 	"golang.org/x/oauth2"
 	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
 
+	"github.com/hugoschool/area/backend/admin"
 	"github.com/hugoschool/area/backend/database"
 	"github.com/hugoschool/area/backend/identity"
 	"github.com/hugoschool/area/backend/models"
@@ -34,6 +36,11 @@ const (
 	authStateMACContext = "area-auth-state:"
 	authIntentLogin     = "login"
 	authIntentLink      = "link"
+)
+
+var (
+	errExternalAccountDisabled  = errors.New("auth: account is disabled")
+	errExternalProviderDisabled = errors.New("auth: provider is disabled")
 )
 
 // AuthHandler exposes external identity-provider login and account-linking
@@ -156,6 +163,15 @@ func (h *AuthHandler) start(c *gin.Context, link bool) {
 			c.JSON(http.StatusUnauthorized, errorResponse{Error: "missing bearer token"})
 			return
 		}
+		disabled, err := admin.IsServiceDisabled(c.Request.Context(), metadata.ID)
+		if err != nil {
+			c.JSON(http.StatusInternalServerError, errorResponse{Error: "internal error"})
+			return
+		}
+		if disabled {
+			c.JSON(http.StatusForbidden, errorResponse{Error: "provider is disabled"})
+			return
+		}
 		userID = user.ID
 	}
 
@@ -269,6 +285,15 @@ func (h *AuthHandler) Callback(c *gin.Context) {
 		c.JSON(http.StatusInternalServerError, errorResponse{Error: "oauth is not configured"})
 		return
 	}
+	if payload.Intent == authIntentLink {
+		if payload.UserID <= 0 {
+			c.JSON(http.StatusBadRequest, errorResponse{Error: "invalid oauth state"})
+			return
+		}
+		if !externalLinkAllowed(c, providerID, payload.UserID) {
+			return
+		}
+	}
 
 	ctx, cancel := context.WithTimeout(c.Request.Context(), authRequestTimeout)
 	defer cancel()
@@ -283,12 +308,15 @@ func (h *AuthHandler) Callback(c *gin.Context) {
 	providerToken := result.ProviderToken
 
 	if payload.Intent == authIntentLink {
-		if payload.UserID <= 0 {
-			c.JSON(http.StatusBadRequest, errorResponse{Error: "invalid oauth state"})
+		if !externalLinkAllowed(c, providerID, payload.UserID) {
 			return
 		}
 		if err := linkExternalIdentity(ctx, provider, payload.UserID, identityProfile, providerToken); err != nil {
 			switch {
+			case errors.Is(err, errExternalProviderDisabled):
+				c.JSON(http.StatusForbidden, errorResponse{Error: "provider is disabled"})
+			case errors.Is(err, errExternalAccountDisabled):
+				c.JSON(http.StatusForbidden, errorResponse{Error: "account is disabled"})
 			case errors.Is(err, identity.ErrIdentityLinked):
 				c.JSON(http.StatusConflict, errorResponse{Error: "external identity is already linked to another user"})
 			case errors.Is(err, oauth.ErrAccountLinked):
@@ -308,6 +336,10 @@ func (h *AuthHandler) Callback(c *gin.Context) {
 
 	user, err := resolveExternalLogin(ctx, provider, identityProfile, providerToken)
 	if err != nil {
+		if errors.Is(err, errExternalAccountDisabled) {
+			c.JSON(http.StatusForbidden, errorResponse{Error: "account is disabled"})
+			return
+		}
 		if errors.Is(err, identity.ErrInvalidProfile) || errors.Is(err, oauth.ErrInvalidProfile) {
 			c.JSON(http.StatusBadGateway, errorResponse{Error: "oauth profile request failed"})
 			return
@@ -323,6 +355,28 @@ func (h *AuthHandler) Callback(c *gin.Context) {
 	c.Redirect(http.StatusSeeOther, h.frontendLoginCallbackURL(loginCode))
 }
 
+func externalLinkAllowed(c *gin.Context, providerID string, userID int64) bool {
+	disabled, err := admin.IsServiceDisabled(c.Request.Context(), providerID)
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, errorResponse{Error: "internal error"})
+		return false
+	}
+	if disabled {
+		c.JSON(http.StatusForbidden, errorResponse{Error: "provider is disabled"})
+		return false
+	}
+	userDisabled, err := admin.IsUserDisabled(c.Request.Context(), userID)
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, errorResponse{Error: "internal error"})
+		return false
+	}
+	if userDisabled {
+		c.JSON(http.StatusForbidden, errorResponse{Error: "account is disabled"})
+		return false
+	}
+	return true
+}
+
 // linkExternalIdentity links an external login identity to an authenticated
 // local user. For workflow OAuth 2.0 providers the matching provider
 // connection is created or updated in the same transaction; generic OIDC only
@@ -330,6 +384,28 @@ func (h *AuthHandler) Callback(c *gin.Context) {
 func linkExternalIdentity(ctx context.Context, provider loginProvider, userID int64, profile identity.Profile, token *oauth2.Token) error {
 	metadata := provider.Metadata()
 	return database.DB().WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		if err := admin.LockService(tx, metadata.ID); err != nil {
+			return err
+		}
+		var disabled int64
+		if err := tx.Model(&models.DisabledService{}).
+			Where("service = ?", metadata.ID).
+			Count(&disabled).Error; err != nil {
+			return err
+		}
+		if disabled > 0 {
+			return errExternalProviderDisabled
+		}
+		var user models.User
+		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).First(&user, userID).Error; err != nil {
+			if errors.Is(err, gorm.ErrRecordNotFound) {
+				return errExternalAccountDisabled
+			}
+			return err
+		}
+		if user.IsDisabled() {
+			return errExternalAccountDisabled
+		}
 		if err := identity.LinkAccountInTx(tx, userID, metadata.ID, provider.Issuer(), profile); err != nil {
 			return err
 		}
@@ -357,6 +433,14 @@ func resolveExternalLogin(ctx context.Context, provider loginProvider, profile i
 				return err
 			}
 			if ok {
+				var accountUser models.User
+				if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).
+					First(&accountUser, accountUserID).Error; err != nil {
+					return err
+				}
+				if accountUser.IsDisabled() {
+					return errExternalAccountDisabled
+				}
 				if err := identity.LinkAccountInTx(tx, accountUserID, metadata.ID, issuer, profile); err != nil &&
 					!errors.Is(err, identity.ErrIdentityLinked) && !errors.Is(err, identity.ErrProviderAlreadyLinked) {
 					return err
@@ -364,11 +448,29 @@ func resolveExternalLogin(ctx context.Context, provider loginProvider, profile i
 			}
 		}
 
+		var existingIdentity models.UserIdentity
+		existingErr := tx.Where("issuer = ? AND subject = ?", issuer, profile.ID).
+			First(&existingIdentity).Error
+		switch {
+		case existingErr == nil:
+			if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).
+				First(&user, existingIdentity.UserID).Error; err != nil {
+				return err
+			}
+		case !errors.Is(existingErr, gorm.ErrRecordNotFound):
+			return existingErr
+		}
+
 		resolved, err := identity.ResolveOrCreateInTx(tx, metadata.ID, issuer, profile)
 		if err != nil {
 			return err
 		}
-		user = resolved
+		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).First(&user, resolved.ID).Error; err != nil {
+			return err
+		}
+		if user.IsDisabled() {
+			return errExternalAccountDisabled
+		}
 
 		if !linksProviderAccount {
 			return nil
@@ -449,6 +551,10 @@ func AuthExchangeHandler(c *gin.Context) {
 	var user models.User
 	if err := database.DB().WithContext(ctx).First(&user, userID).Error; err != nil {
 		c.JSON(http.StatusBadRequest, errorResponse{Error: "invalid or expired login code"})
+		return
+	}
+	if user.IsDisabled() {
+		c.JSON(http.StatusForbidden, errorResponse{Error: "account is disabled"})
 		return
 	}
 

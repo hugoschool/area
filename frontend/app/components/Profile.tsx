@@ -302,6 +302,14 @@ export default function Profile() {
             >
                 {t("profile.workflows")}
             </Link>
+            {user.role === "admin" && (
+                <Link
+                    to="/admin"
+                    className="rounded-lg border border-neutral-300 py-2 text-center font-medium hover:bg-neutral-100 dark:border-neutral-700 dark:hover:bg-neutral-800"
+                >
+                    {t("profile.admin")}
+                </Link>
+            )}
             <button
                 type="button"
                 onClick={handleLogout}

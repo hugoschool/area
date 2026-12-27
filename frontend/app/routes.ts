@@ -10,4 +10,14 @@ export default [
     route("/profile/workflows/:id", "routes/profile-workflow-detail.tsx"),
     route("/settings", "routes/settings.tsx"),
     route("/build", "routes/build.tsx"),
+    route("/admin", "routes/admin.tsx"),
+    route("/admin/users/:id", "routes/admin-user.tsx"),
+    route(
+        "/admin/users/:id/workflows/:workflowId",
+        "routes/admin-workflow.tsx",
+    ),
+    route(
+        "/admin/users/:id/workflows/:workflowId/runs/:runId",
+        "routes/admin-run.tsx",
+    ),
 ] satisfies RouteConfig;

@@ -19,6 +19,7 @@ import (
 	"github.com/gin-gonic/gin"
 	"golang.org/x/oauth2"
 
+	"github.com/hugoschool/area/backend/admin"
 	"github.com/hugoschool/area/backend/models"
 	"github.com/hugoschool/area/backend/oauth"
 	"github.com/hugoschool/area/backend/providers"
@@ -91,6 +92,15 @@ func (h *OAuthHandler) Link(c *gin.Context) {
 		c.JSON(http.StatusNotImplemented, errorResponse{Error: "provider linking is not implemented"})
 		return
 	}
+	disabled, err := admin.IsServiceDisabled(c.Request.Context(), providerID)
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, errorResponse{Error: "internal error"})
+		return
+	}
+	if disabled {
+		c.JSON(http.StatusForbidden, errorResponse{Error: "provider is disabled"})
+		return
+	}
 	if h.PublicBaseURL == "" || h.FrontendURL == "" {
 		c.JSON(http.StatusInternalServerError, errorResponse{Error: "oauth is not configured"})
 		return
@@ -160,6 +170,25 @@ func (h *OAuthHandler) Callback(c *gin.Context) {
 	userID, cookieStateValue, err := parseOAuthState(providerID, cookieState)
 	if err != nil || subtle.ConstantTimeCompare([]byte(state), []byte(cookieStateValue)) != 1 {
 		c.JSON(http.StatusBadRequest, errorResponse{Error: "invalid oauth state"})
+		return
+	}
+
+	disabled, err := admin.IsServiceDisabled(c.Request.Context(), providerID)
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, errorResponse{Error: "internal error"})
+		return
+	}
+	if disabled {
+		c.JSON(http.StatusForbidden, errorResponse{Error: "provider is disabled"})
+		return
+	}
+	userDisabled, err := admin.IsUserDisabled(c.Request.Context(), userID)
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, errorResponse{Error: "internal error"})
+		return
+	}
+	if userDisabled {
+		c.JSON(http.StatusForbidden, errorResponse{Error: "account is disabled"})
 		return
 	}
 

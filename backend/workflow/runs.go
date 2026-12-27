@@ -187,9 +187,8 @@ func (s *Store) FailExpiredRuns(ctx context.Context, now time.Time, lease time.D
 		Update("lease_expires_at", now.Add(lease)).Error; err != nil {
 		return 0, err
 	}
-	cutoff := now.Add(-lease)
 	result := s.db.WithContext(ctx).Model(&models.WorkflowRun{}).
-		Where("status = ? AND lease_expires_at < ?", models.RunRunning, cutoff).
+		Where("status = ? AND lease_expires_at < ?", models.RunRunning, now).
 		Updates(map[string]any{
 			"status":           models.RunFailed,
 			"error":            "interrupted by worker crash",

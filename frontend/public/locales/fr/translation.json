@@ -54,7 +54,8 @@
         "loading": "Chargement du profil…",
         "error": "Impossible de charger votre profil, réessayez.",
         "workflows": "Mes workflows",
-        "backHome": "Retour à l'accueil"
+        "backHome": "Retour à l'accueil",
+        "admin": "Administration"
     },
     "settings": {
         "link": "Paramètres",
@@ -367,5 +368,68 @@
                 "skipped": "Ignoré"
             }
         }
+    },
+    "admin": {
+        "loading": "Chargement de l'espace d'administration…",
+        "error": "Impossible de charger l'espace d'administration, réessayez.",
+        "forbidden": "Droits d'administrateur requis.",
+        "backProfile": "Retour au profil",
+        "back": "Retour à l'administration",
+        "retry": "Réessayer",
+        "title": "Administration",
+        "subtitle": "Gérez les utilisateurs et les services, et consultez les actions auditées.",
+        "users": "Utilisateurs",
+        "services": "Services",
+        "noUsers": "Aucun utilisateur inscrit.",
+        "noServices": "Aucun service disponible.",
+        "accountId": "Compte #{{id}}",
+        "active": "Actif",
+        "disabled": "Désactivé",
+        "enable": "Activer",
+        "disable": "Désactiver",
+        "enableUser": "Activer l'utilisateur",
+        "disableUser": "Désactiver l'utilisateur",
+        "saving": "Enregistrement…",
+        "notConfigured": "Non configuré",
+        "actionError": "Impossible d'effectuer cette action d'administration.",
+        "refresh": "Actualiser",
+        "auditError": "Impossible de charger le journal d'audit, réessayez.",
+        "roles": {
+            "user": "Utilisateur",
+            "admin": "Administrateur"
+        },
+        "audit": {
+            "title": "Journal d'audit",
+            "time": "Date",
+            "actor": "Acteur",
+            "action": "Action",
+            "target": "Cible",
+            "details": "Détails",
+            "empty": "Aucune action d'administration enregistrée."
+        },
+        "user": {
+            "status": "Statut",
+            "created": "Créé le",
+            "disabledAt": "Désactivé le",
+            "workflows": "Workflows",
+            "noWorkflows": "Cet utilisateur n'a aucun workflow."
+        },
+        "providers": "Fournisseurs associés",
+        "noProviders": "Aucun fournisseur associé.",
+        "noTokens": "Les jetons tiers ne sont jamais affichés dans l'espace d'administration.",
+        "workflow": {
+            "nodes": "Graphe",
+            "noNodes": "Ce workflow n'a aucun nœud.",
+            "notFound": "Workflow introuvable.",
+            "edges": "Connexions",
+            "noEdges": "Ce workflow n'a aucune connexion."
+        },
+        "workflowNotFound": "Workflow introuvable.",
+        "userNotFound": "Utilisateur introuvable.",
+        "runNotFound": "Exécution introuvable.",
+        "executionRecords": "Exécutions",
+        "executionRecord": "Exécution",
+        "backUser": "Retour à l'utilisateur",
+        "backWorkflow": "Retour aux exécutions"
     }
 }

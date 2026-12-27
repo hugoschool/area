@@ -139,7 +139,7 @@ func TestRunLeaseRenewalAndFinishOwnership(t *testing.T) {
 
 	if err := database.DB().Model(&models.WorkflowRun{}).
 		Where("id = ?", run.ID).
-		Update("lease_expires_at", time.Now().Add(-time.Minute)).Error; err != nil {
+		Update("lease_expires_at", time.Now().Add(-time.Second)).Error; err != nil {
 		t.Fatalf("expire lease: %v", err)
 	}
 	if _, err := store.FailExpiredRuns(ctx, time.Now(), time.Minute); err != nil {

@@ -16,6 +16,7 @@ import (
 
 	"gorm.io/gorm"
 
+	"github.com/hugoschool/area/backend/admin"
 	"github.com/hugoschool/area/backend/models"
 )
 
@@ -427,9 +428,47 @@ func (s *Service) GetWorkflow(ctx context.Context, userID, workflowID int64) (Wo
 	return s.view(ctx, graph)
 }
 
+// AdminGetWorkflow returns a user's workflow for the administration area. The
+// webhook token URL and provider parameters marked secret are omitted so the
+// graph can be inspected without exposing tokens or credentials.
+func (s *Service) AdminGetWorkflow(ctx context.Context, userID, workflowID int64) (WorkflowView, error) {
+	view, err := s.GetWorkflow(ctx, userID, workflowID)
+	if err != nil {
+		return WorkflowView{}, err
+	}
+	view.WebhookURL = ""
+	for index := range view.Nodes {
+		node := &view.Nodes[index]
+		params, _, ok := definitionForNode(s.catalog, node.Kind, node.Service, node.Name)
+		if !ok {
+			continue
+		}
+		var redacted map[string]any
+		for _, param := range params {
+			if !param.Secret {
+				continue
+			}
+			if _, present := node.Params[param.Key]; !present {
+				continue
+			}
+			if redacted == nil {
+				redacted = cloneMap(node.Params)
+			}
+			redacted[param.Key] = "[redacted]"
+		}
+		if redacted != nil {
+			node.Params = redacted
+		}
+	}
+	return view, nil
+}
+
 func (s *Service) CreateWorkflow(ctx context.Context, userID int64, input WorkflowInput) (WorkflowView, error) {
 	input = s.normalizeInput(input)
 	if err := ValidateWorkflow(input, s.catalog, input.Enabled); err != nil {
+		return WorkflowView{}, err
+	}
+	if err := s.checkInputServices(ctx, input); err != nil {
 		return WorkflowView{}, err
 	}
 	if err := s.checkAccounts(ctx, userID, input, input.Enabled); err != nil {
@@ -468,6 +507,9 @@ func (s *Service) ReplaceWorkflow(ctx context.Context, userID, workflowID int64,
 
 	input = s.normalizeInput(input)
 	if err := ValidateWorkflow(input, s.catalog, input.Enabled); err != nil {
+		return WorkflowView{}, err
+	}
+	if err := s.checkInputServices(ctx, input); err != nil {
 		return WorkflowView{}, err
 	}
 	if err := s.checkAccounts(ctx, userID, input, input.Enabled); err != nil {
@@ -532,6 +574,9 @@ func (s *Service) SetEnabled(ctx context.Context, userID, workflowID int64, enab
 	}
 	if enabled {
 		if err := s.validateGraph(graph, true); err != nil {
+			return WorkflowView{}, err
+		}
+		if err := s.checkGraphServices(ctx, graph); err != nil {
 			return WorkflowView{}, err
 		}
 		if err := s.checkGraphAccounts(ctx, userID, graph); err != nil {
@@ -689,6 +734,9 @@ func (s *Service) Trigger(ctx context.Context, request TriggerRequest) (*models.
 func (s *Service) triggerGraph(ctx context.Context, graph *Graph, trigger *models.WorkflowNode, source, eventKey string, payload map[string]any, dedup bool) (*models.WorkflowRun, bool, error) {
 	if !graph.Workflow.Enabled {
 		return nil, false, ErrDisabled
+	}
+	if err := s.checkGraphAvailability(ctx, graph); err != nil {
+		return nil, false, err
 	}
 	if err := s.validateGraph(graph, true); err != nil {
 		return nil, false, err
@@ -867,6 +915,10 @@ func (s *Service) processClaimedRun(ctx context.Context, claimed *models.Workflo
 		_ = s.store.FinishRun(finalCtx, run.ID, s.opts.WorkerID, models.RunFailed, "workflow is disabled")
 		return nil
 	}
+	if err := s.checkGraphAvailability(ctx, graph); err != nil {
+		_ = s.store.FinishRun(finalCtx, run.ID, s.opts.WorkerID, models.RunFailed, err.Error())
+		return nil
+	}
 	if err := s.validateGraph(graph, true); err != nil {
 		_ = s.store.FinishRun(finalCtx, run.ID, s.opts.WorkerID, models.RunFailed, err.Error())
 		return nil
@@ -986,6 +1038,46 @@ func (s *Service) checkGraphAccounts(ctx context.Context, userID int64, graph *G
 				return err
 			}
 		}
+	}
+	return nil
+}
+
+// checkGraphAvailability refuses to trigger a workflow owned by a disabled
+// user or containing any node that depends on a disabled service.
+func (s *Service) checkGraphAvailability(ctx context.Context, graph *Graph) error {
+	disabled, err := admin.IsUserDisabled(ctx, graph.Workflow.UserID)
+	if err != nil {
+		return err
+	}
+	if disabled {
+		return ErrUserDisabled
+	}
+	return s.checkGraphServices(ctx, graph)
+}
+
+func (s *Service) checkGraphServices(ctx context.Context, graph *Graph) error {
+	services := make([]string, 0, len(graph.Nodes))
+	for _, node := range graph.Nodes {
+		services = append(services, node.Service)
+	}
+	return s.checkServicesAvailability(ctx, services)
+}
+
+func (s *Service) checkInputServices(ctx context.Context, input WorkflowInput) error {
+	services := make([]string, 0, len(input.Nodes))
+	for _, node := range input.Nodes {
+		services = append(services, node.Service)
+	}
+	return s.checkServicesAvailability(ctx, services)
+}
+
+func (s *Service) checkServicesAvailability(ctx context.Context, services []string) error {
+	disabledServices, err := admin.DisabledServicesIn(ctx, services)
+	if err != nil {
+		return err
+	}
+	if len(disabledServices) > 0 {
+		return fmt.Errorf("%w: %s", ErrServiceDisabled, strings.Join(disabledServices, ", "))
 	}
 	return nil
 }

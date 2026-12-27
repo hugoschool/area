@@ -1,6 +1,8 @@
 # Implementing services, actions, reactions and conditions
 
-This page is a short index pointing to the detailed implementation guides.
+Below you can find different directions to documents that will allow you
+to expand the AREA platform, whether it is by adding a new provider (service),
+a new action / reaction or a new condition.
 
 ## Services
 

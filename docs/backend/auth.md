@@ -100,7 +100,8 @@ The callback stores a random single-use code (only its SHA-256 hash is kept in
 `POST /auth/exchange` and receives the application JWT. A code can be consumed
 only once, including across replicas.
 
-Errors are JSON and use `400` for invalid state/code, `409` for identity link
+Errors are JSON and use `400` for invalid state/code, `403` for disabled
+accounts or providers on external link flows, `409` for identity link
 conflicts, `502` for provider failures and `503` when a provider is not
 configured. Tokens and codes are never logged.
 

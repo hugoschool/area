@@ -1,5 +1,25 @@
 basePath: /
 definitions:
+  models.AdminAuditLog:
+    properties:
+      action:
+        type: string
+      actor_user_id:
+        type: integer
+      actor_username:
+        type: string
+      created_at:
+        type: string
+      details:
+        additionalProperties: {}
+        type: object
+      id:
+        type: integer
+      target_id:
+        type: string
+      target_type:
+        type: string
+    type: object
   models.WorkflowRun:
     properties:
       created_at:
@@ -53,6 +73,94 @@ definitions:
         type: string
       status:
         type: string
+    type: object
+  routes.adminAuditLogsResponse:
+    properties:
+      audit_logs:
+        items:
+          $ref: '#/definitions/models.AdminAuditLog'
+        type: array
+    type: object
+  routes.adminLinkedProviderResponse:
+    properties:
+      id:
+        type: string
+      linked_at:
+        type: string
+      name:
+        type: string
+      provider_user_id:
+        type: string
+    type: object
+  routes.adminServiceResponse:
+    properties:
+      auth:
+        type: string
+      configured:
+        type: boolean
+      description:
+        type: string
+      disabled:
+        type: boolean
+      disabled_at:
+        type: string
+      id:
+        type: string
+      name:
+        type: string
+    type: object
+  routes.adminServicesResponse:
+    properties:
+      services:
+        items:
+          $ref: '#/definitions/routes.adminServiceResponse'
+        type: array
+    type: object
+  routes.adminSetDisabledRequest:
+    properties:
+      disabled:
+        type: boolean
+    type: object
+  routes.adminUserDetailResponse:
+    properties:
+      created_at:
+        type: string
+      disabled:
+        type: boolean
+      disabled_at:
+        type: string
+      id:
+        type: integer
+      linked_providers:
+        items:
+          $ref: '#/definitions/routes.adminLinkedProviderResponse'
+        type: array
+      role:
+        type: string
+      username:
+        type: string
+    type: object
+  routes.adminUserResponse:
+    properties:
+      created_at:
+        type: string
+      disabled:
+        type: boolean
+      disabled_at:
+        type: string
+      id:
+        type: integer
+      role:
+        type: string
+      username:
+        type: string
+    type: object
+  routes.adminUsersResponse:
+    properties:
+      users:
+        items:
+          $ref: '#/definitions/routes.adminUserResponse'
+        type: array
     type: object
   routes.authProviderResponse:
     properties:
@@ -141,6 +249,8 @@ definitions:
         type: string
       id:
         type: integer
+      role:
+        type: string
       username:
         type: string
     type: object
@@ -486,6 +596,442 @@ info:
   title: AREA API
   version: "1.0"
 paths:
+  /admin/audit-logs:
+    get:
+      description: Returns state-changing administrative actions with their actor
+        and time, newest first.
+      parameters:
+      - description: Maximum number of records
+        in: query
+        name: limit
+        type: integer
+      - description: Filter by action
+        in: query
+        name: action
+        type: string
+      - description: Filter by target type
+        in: query
+        name: target_type
+        type: string
+      - description: Filter by target ID
+        in: query
+        name: target_id
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/routes.adminAuditLogsResponse'
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/routes.errorResponse'
+        "401":
+          description: Unauthorized
+          schema:
+            $ref: '#/definitions/routes.errorResponse'
+        "403":
+          description: Forbidden
+          schema:
+            $ref: '#/definitions/routes.errorResponse'
+        "500":
+          description: Internal Server Error
+          schema:
+            $ref: '#/definitions/routes.errorResponse'
+      summary: List administrative audit records
+      tags:
+      - Admin
+  /admin/services:
+    get:
+      description: Returns every provider service with its configuration and disabled
+        state.
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/routes.adminServicesResponse'
+        "401":
+          description: Unauthorized
+          schema:
+            $ref: '#/definitions/routes.errorResponse'
+        "403":
+          description: Forbidden
+          schema:
+            $ref: '#/definitions/routes.errorResponse'
+        "500":
+          description: Internal Server Error
+          schema:
+            $ref: '#/definitions/routes.errorResponse'
+      summary: List services
+      tags:
+      - Admin
+  /admin/services/{service}:
+    get:
+      description: Returns one provider service and its disabled state.
+      parameters:
+      - description: Service ID
+        in: path
+        name: service
+        required: true
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/routes.adminServiceResponse'
+        "401":
+          description: Unauthorized
+          schema:
+            $ref: '#/definitions/routes.errorResponse'
+        "403":
+          description: Forbidden
+          schema:
+            $ref: '#/definitions/routes.errorResponse'
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/routes.errorResponse'
+        "500":
+          description: Internal Server Error
+          schema:
+            $ref: '#/definitions/routes.errorResponse'
+      summary: Inspect a service
+      tags:
+      - Admin
+    patch:
+      consumes:
+      - application/json
+      description: Disables or re-enables a provider service. Workflows depending
+        on a disabled service stop triggering. The change is audited.
+      parameters:
+      - description: Service ID
+        in: path
+        name: service
+        required: true
+        type: string
+      - description: Disabled state
+        in: body
+        name: body
+        required: true
+        schema:
+          $ref: '#/definitions/routes.adminSetDisabledRequest'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/routes.adminServiceResponse'
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/routes.errorResponse'
+        "401":
+          description: Unauthorized
+          schema:
+            $ref: '#/definitions/routes.errorResponse'
+        "403":
+          description: Forbidden
+          schema:
+            $ref: '#/definitions/routes.errorResponse'
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/routes.errorResponse'
+        "500":
+          description: Internal Server Error
+          schema:
+            $ref: '#/definitions/routes.errorResponse'
+      summary: Disable or enable a service
+      tags:
+      - Admin
+  /admin/users:
+    get:
+      description: Returns every registered user with role and disabled state.
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/routes.adminUsersResponse'
+        "401":
+          description: Unauthorized
+          schema:
+            $ref: '#/definitions/routes.errorResponse'
+        "403":
+          description: Forbidden
+          schema:
+            $ref: '#/definitions/routes.errorResponse'
+        "500":
+          description: Internal Server Error
+          schema:
+            $ref: '#/definitions/routes.errorResponse'
+      summary: List users
+      tags:
+      - Admin
+  /admin/users/{id}:
+    get:
+      description: Returns one user and their linked provider identities without tokens.
+      parameters:
+      - description: User ID
+        in: path
+        name: id
+        required: true
+        type: integer
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/routes.adminUserDetailResponse'
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/routes.errorResponse'
+        "401":
+          description: Unauthorized
+          schema:
+            $ref: '#/definitions/routes.errorResponse'
+        "403":
+          description: Forbidden
+          schema:
+            $ref: '#/definitions/routes.errorResponse'
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/routes.errorResponse'
+        "500":
+          description: Internal Server Error
+          schema:
+            $ref: '#/definitions/routes.errorResponse'
+      summary: Inspect user
+      tags:
+      - Admin
+    patch:
+      consumes:
+      - application/json
+      description: Disables or re-enables a user account. Disabled users can no longer
+        authenticate and their workflows stop triggering. The change is audited.
+      parameters:
+      - description: User ID
+        in: path
+        name: id
+        required: true
+        type: integer
+      - description: Disabled state
+        in: body
+        name: body
+        required: true
+        schema:
+          $ref: '#/definitions/routes.adminSetDisabledRequest'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/routes.adminUserResponse'
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/routes.errorResponse'
+        "401":
+          description: Unauthorized
+          schema:
+            $ref: '#/definitions/routes.errorResponse'
+        "403":
+          description: Forbidden
+          schema:
+            $ref: '#/definitions/routes.errorResponse'
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/routes.errorResponse'
+        "409":
+          description: Conflict
+          schema:
+            $ref: '#/definitions/routes.errorResponse'
+        "500":
+          description: Internal Server Error
+          schema:
+            $ref: '#/definitions/routes.errorResponse'
+      summary: Disable or enable a user
+      tags:
+      - Admin
+  /admin/users/{id}/workflows:
+    get:
+      description: Lists the workflows owned by the target user for an administrator.
+      parameters:
+      - description: User ID
+        in: path
+        name: id
+        required: true
+        type: integer
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/routes.workflowsResponse'
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/routes.errorResponse'
+        "401":
+          description: Unauthorized
+          schema:
+            $ref: '#/definitions/routes.errorResponse'
+        "403":
+          description: Forbidden
+          schema:
+            $ref: '#/definitions/routes.errorResponse'
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/routes.errorResponse'
+      summary: Inspect a user's workflows
+      tags:
+      - Admin
+  /admin/users/{id}/workflows/{workflowId}:
+    get:
+      description: Returns a user's workflow graph without webhook tokens or secret
+        parameters.
+      parameters:
+      - description: User ID
+        in: path
+        name: id
+        required: true
+        type: integer
+      - description: Workflow ID
+        in: path
+        name: workflowId
+        required: true
+        type: integer
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/routes.workflowResponse'
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/routes.errorResponse'
+        "401":
+          description: Unauthorized
+          schema:
+            $ref: '#/definitions/routes.errorResponse'
+        "403":
+          description: Forbidden
+          schema:
+            $ref: '#/definitions/routes.errorResponse'
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/routes.errorResponse'
+      summary: Inspect a user's workflow
+      tags:
+      - Admin
+  /admin/users/{id}/workflows/{workflowId}/runs:
+    get:
+      description: Lists the run history of one workflow owned by the target user.
+      parameters:
+      - description: User ID
+        in: path
+        name: id
+        required: true
+        type: integer
+      - description: Workflow ID
+        in: path
+        name: workflowId
+        required: true
+        type: integer
+      - description: Maximum number of runs
+        in: query
+        name: limit
+        type: integer
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/routes.runsResponse'
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/routes.errorResponse'
+        "401":
+          description: Unauthorized
+          schema:
+            $ref: '#/definitions/routes.errorResponse'
+        "403":
+          description: Forbidden
+          schema:
+            $ref: '#/definitions/routes.errorResponse'
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/routes.errorResponse'
+      summary: Inspect a user's execution records
+      tags:
+      - Admin
+  /admin/users/{id}/workflows/{workflowId}/runs/{runId}:
+    get:
+      description: Returns one run and its steps for a workflow owned by the target
+        user.
+      parameters:
+      - description: User ID
+        in: path
+        name: id
+        required: true
+        type: integer
+      - description: Workflow ID
+        in: path
+        name: workflowId
+        required: true
+        type: integer
+      - description: Run ID
+        in: path
+        name: runId
+        required: true
+        type: integer
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/workflow.RunView'
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/routes.errorResponse'
+        "401":
+          description: Unauthorized
+          schema:
+            $ref: '#/definitions/routes.errorResponse'
+        "403":
+          description: Forbidden
+          schema:
+            $ref: '#/definitions/routes.errorResponse'
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/routes.errorResponse'
+      summary: Inspect a user's execution record
+      tags:
+      - Admin
   /auth/exchange:
     post:
       consumes:
@@ -1396,3 +1942,5 @@ tags:
   name: Runs
 - description: Receive events that trigger workflows.
   name: Webhooks
+- description: Administration area for administrators.
+  name: Admin

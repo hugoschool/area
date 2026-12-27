@@ -1,6 +1,10 @@
 import { render, screen } from "@testing-library/react";
 import type { ReactNode } from "react";
 import { MemoryRouter } from "react-router";
+import AdminPage, { meta as adminMeta } from "./admin";
+import AdminRunPage, { meta as adminRunMeta } from "./admin-run";
+import AdminUserPage, { meta as adminUserMeta } from "./admin-user";
+import AdminWorkflowPage, { meta as adminWorkflowMeta } from "./admin-workflow";
 import LoginPage from "./login";
 import ProfilePage, { meta as profileMeta } from "./profile";
 import WorkflowsPage, { meta as workflowsMeta } from "./profile-workflow";
@@ -30,6 +34,21 @@ vi.mock("~/components/BackendSettings", () => ({
 }));
 vi.mock("~/components/LanguageSwitcher", () => ({
     default: () => <div>Language switcher widget</div>,
+}));
+vi.mock("~/components/admin/AdminGuard", () => ({
+    default: ({ children }: { children: ReactNode }) => <>{children}</>,
+}));
+vi.mock("~/components/admin/AdminDashboard", () => ({
+    default: () => <div>Admin dashboard widget</div>,
+}));
+vi.mock("~/components/admin/AdminUserDetail", () => ({
+    default: () => <div>Admin user widget</div>,
+}));
+vi.mock("~/components/admin/AdminWorkflowDetail", () => ({
+    default: () => <div>Admin workflow widget</div>,
+}));
+vi.mock("~/components/admin/AdminRunDetail", () => ({
+    default: () => <div>Admin run widget</div>,
 }));
 
 function renderPage(page: ReactNode) {
@@ -121,5 +140,38 @@ describe("route wrappers", () => {
             { title: "AREA | Settings" },
             { name: "description", content: "Configure the AREA backend" },
         ]);
+    });
+
+    it("renders the administration pages and metadata", () => {
+        renderPage(<AdminPage />);
+        expect(screen.getByText("Admin dashboard widget")).toBeInTheDocument();
+        expect(
+            screen.getByRole("link", { name: "Back to profile" }),
+        ).toHaveAttribute("href", "/profile");
+        expect(adminMeta()).toEqual([
+            { title: "AREA | Administration" },
+            { name: "description", content: "Administration area" },
+        ]);
+    });
+
+    it("renders the admin user page and metadata", () => {
+        renderPage(<AdminUserPage />);
+        expect(screen.getByText("Admin user widget")).toBeInTheDocument();
+        expect(adminUserMeta()[0]).toEqual({
+            title: "AREA | Administration",
+        });
+    });
+
+    it("renders the admin workflow and run pages", () => {
+        renderPage(<AdminWorkflowPage />);
+        expect(screen.getByText("Admin workflow widget")).toBeInTheDocument();
+        expect(adminWorkflowMeta()[0]).toEqual({
+            title: "AREA | Administration",
+        });
+        renderPage(<AdminRunPage />);
+        expect(screen.getByText("Admin run widget")).toBeInTheDocument();
+        expect(adminRunMeta()[0]).toEqual({
+            title: "AREA | Administration",
+        });
     });
 });
