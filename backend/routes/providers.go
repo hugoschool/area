@@ -14,6 +14,7 @@ type providerResponse struct {
 	Description string   `json:"description"`
 	Auth        string   `json:"auth"`
 	Configured  bool     `json:"configured"`
+	Installable bool     `json:"installable"`
 	Scopes      []string `json:"scopes,omitempty"`
 }
 
@@ -40,6 +41,7 @@ func ProvidersHandler(registry *providers.Registry) gin.HandlerFunc {
 				Description: p.Description,
 				Auth:        string(p.Auth),
 				Configured:  p.Configured(),
+				Installable: p.Installable(),
 			}
 			if p.OAuth2 != nil {
 				item.Scopes = p.OAuth2.Scopes

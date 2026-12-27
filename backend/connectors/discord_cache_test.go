@@ -482,7 +482,7 @@ func TestDiscordAccountUnlinkHookInvalidatesUserCache(t *testing.T) {
 	}
 
 	catalog := workflow.NewCatalog()
-	if err := registerDiscord(catalog); err != nil {
+	if err := registerDiscord(catalog, newTestDiscordRuntime()); err != nil {
 		t.Fatalf("register discord: %v", err)
 	}
 	hook, ok := catalog.AccountUnlinkHook(discordService)

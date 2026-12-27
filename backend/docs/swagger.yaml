@@ -254,6 +254,11 @@ definitions:
       username:
         type: string
     type: object
+  routes.oauthInstallResponse:
+    properties:
+      url:
+        type: string
+    type: object
   routes.oauthLinkResponse:
     properties:
       url:
@@ -276,6 +281,8 @@ definitions:
         type: string
       id:
         type: string
+      installable:
+        type: boolean
       name:
         type: string
       scopes:
@@ -1396,6 +1403,43 @@ paths:
           schema:
             $ref: '#/definitions/routes.errorResponse'
       summary: Complete OAuth account link
+      tags:
+      - Providers
+  /providers/{provider}/install:
+    post:
+      description: Returns the bot-only authorization/install URL for a configured
+        installable provider. The URL includes the provider client ID and install
+        scopes/parameters, never the client secret.
+      parameters:
+      - description: Provider ID
+        in: path
+        name: provider
+        required: true
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/routes.oauthInstallResponse'
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/routes.errorResponse'
+        "401":
+          description: Unauthorized
+          schema:
+            $ref: '#/definitions/routes.errorResponse'
+        "500":
+          description: Internal Server Error
+          schema:
+            $ref: '#/definitions/routes.errorResponse'
+        "503":
+          description: Service Unavailable
+          schema:
+            $ref: '#/definitions/routes.errorResponse'
+      summary: Start provider bot installation
       tags:
       - Providers
   /providers/{provider}/link:

@@ -1206,6 +1206,59 @@ const docTemplate = `{
                 }
             }
         },
+        "/providers/{provider}/install": {
+            "post": {
+                "description": "Returns the bot-only authorization/install URL for a configured installable provider. The URL includes the provider client ID and install scopes/parameters, never the client secret.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "Providers"
+                ],
+                "summary": "Start provider bot installation",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "Provider ID",
+                        "name": "provider",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/routes.oauthInstallResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/routes.errorResponse"
+                        }
+                    },
+                    "401": {
+                        "description": "Unauthorized",
+                        "schema": {
+                            "$ref": "#/definitions/routes.errorResponse"
+                        }
+                    },
+                    "500": {
+                        "description": "Internal Server Error",
+                        "schema": {
+                            "$ref": "#/definitions/routes.errorResponse"
+                        }
+                    },
+                    "503": {
+                        "description": "Service Unavailable",
+                        "schema": {
+                            "$ref": "#/definitions/routes.errorResponse"
+                        }
+                    }
+                }
+            }
+        },
         "/providers/{provider}/link": {
             "post": {
                 "description": "Returns the provider authorization URL for the authenticated user and sets the state cookie. The client must send credentials to receive the cookie, then navigate to the returned URL.",
@@ -2382,6 +2435,14 @@ const docTemplate = `{
                 }
             }
         },
+        "routes.oauthInstallResponse": {
+            "type": "object",
+            "properties": {
+                "url": {
+                    "type": "string"
+                }
+            }
+        },
         "routes.oauthLinkResponse": {
             "type": "object",
             "properties": {
@@ -2415,6 +2476,9 @@ const docTemplate = `{
                 },
                 "id": {
                     "type": "string"
+                },
+                "installable": {
+                    "type": "boolean"
                 },
                 "name": {
                     "type": "string"

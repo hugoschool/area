@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"net"
 	"net/url"
 	"os"
 	"strconv"
@@ -25,6 +26,7 @@ const (
 )
 
 type discordGatewaySource struct {
+	runtime               *Runtime
 	token                 string
 	gatewayURL            string
 	compression           gateway.CompressionType
@@ -37,8 +39,8 @@ type discordGatewaySource struct {
 	logf                  func(string, ...any)
 }
 
-func newDiscordEventSource() *discordGatewaySource {
-	return &discordGatewaySource{compression: gateway.CompressionNone}
+func newDiscordEventSource(runtime *Runtime) *discordGatewaySource {
+	return &discordGatewaySource{runtime: runtime, compression: gateway.CompressionNone}
 }
 
 func (s *discordGatewaySource) Provider() string {
@@ -53,11 +55,19 @@ func (s *discordGatewaySource) resolvedToken() string {
 	if value := strings.TrimSpace(s.token); value != "" {
 		return value
 	}
+	if s.runtime != nil {
+		if value := strings.TrimSpace(s.runtime.discordBot); value != "" {
+			return value
+		}
+	}
 	return strings.TrimSpace(os.Getenv("DISCORD_BOT_TOKEN"))
 }
 
 func (s *discordGatewaySource) resolvedGatewayURL() (string, error) {
 	raw := strings.TrimSpace(s.gatewayURL)
+	if raw == "" && s.runtime != nil {
+		raw = strings.TrimSpace(s.runtime.discordGateway)
+	}
 	if raw == "" {
 		raw = strings.TrimSpace(os.Getenv("DISCORD_GATEWAY_URL"))
 	}
@@ -71,9 +81,11 @@ func (s *discordGatewaySource) resolvedGatewayURL() (string, error) {
 	return strings.TrimRight(raw, "/"), nil
 }
 
-func discordGatewayDialer() *websocket.Dialer {
+func newDiscordGatewayDialer(allowPrivateTargets bool) *websocket.Dialer {
 	return &websocket.Dialer{
-		NetDialContext:   guardDialContext,
+		NetDialContext: func(ctx context.Context, network, address string) (net.Conn, error) {
+			return guardDialContext(ctx, network, address, allowPrivateTargets)
+		},
 		HandshakeTimeout: discordGatewayTimeout,
 	}
 }
@@ -89,7 +101,13 @@ func (s *discordGatewaySource) Run(ctx context.Context, dispatch workflow.Provid
 	}
 	dialer := s.dialer
 	if dialer == nil {
-		dialer = discordGatewayDialer()
+		allowPrivateTargets := false
+		if s.runtime != nil {
+			allowPrivateTargets = s.runtime.allowPrivateTargets
+		} else {
+			allowPrivateTargets = strings.EqualFold(os.Getenv("WEBHOOK_ALLOW_PRIVATE_TARGETS"), "true")
+		}
+		dialer = newDiscordGatewayDialer(allowPrivateTargets)
 	}
 
 	runCtx, cancel := context.WithCancel(ctx)

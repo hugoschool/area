@@ -83,6 +83,19 @@ func builtins() []Provider {
 				AuthURL:  "https://discord.com/oauth2/authorize",
 				TokenURL: "https://discord.com/api/oauth2/token",
 				Scopes:   []string{"identify", "email", "guilds"},
+				// Linking also prompts for the bot installation in the same
+				// authorization flow: View Channel, Send Messages, Add
+				// Reactions and Read Message History (permission integer 68672).
+				LinkScopes: []string{"bot"},
+				LinkAuthParams: map[string]string{
+					"permissions": "68672",
+				},
+				Install: &InstallConfig{
+					Scopes: []string{"bot"},
+					AuthParams: map[string]string{
+						"permissions": "68672",
+					},
+				},
 			},
 		},
 		{

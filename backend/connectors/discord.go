@@ -23,7 +23,7 @@ const (
 	discordEventReactionAdd      = "MESSAGE_REACTION_ADD"
 )
 
-func registerDiscord(catalog *workflow.Catalog) error {
+func registerDiscord(catalog *workflow.Catalog, runtime *Runtime) error {
 	channelParam := workflow.Param{
 		Key:         "channel_id",
 		Label:       "Channel ID",
@@ -119,7 +119,7 @@ func registerDiscord(catalog *workflow.Catalog) error {
 			{Key: "content", Type: workflow.PublishString, Description: "Sent message content."},
 			{Key: "timestamp", Type: workflow.PublishString, Description: "Message timestamp in RFC3339 format."},
 		},
-	}, workflow.ReactionFunc(sendDiscordMessage)); err != nil {
+	}, workflow.ReactionFunc(runtime.sendDiscordMessage)); err != nil {
 		return err
 	}
 	if err := catalog.RegisterReaction(workflow.ReactionDefinition{
@@ -150,14 +150,14 @@ func registerDiscord(catalog *workflow.Catalog) error {
 			{Key: "message_id", Type: workflow.PublishString, Description: "Reacted message snowflake ID."},
 			{Key: "emoji", Type: workflow.PublishString, Description: "Unicode emoji or custom name:id."},
 		},
-	}, workflow.ReactionFunc(addDiscordReaction)); err != nil {
+	}, workflow.ReactionFunc(runtime.addDiscordReaction)); err != nil {
 		return err
 	}
 
-	if err := catalog.RegisterProviderNodeValidator(discordService, discordNodeValidator{}); err != nil {
+	if err := catalog.RegisterProviderNodeValidator(discordService, discordNodeValidator{runtime: runtime}); err != nil {
 		return err
 	}
-	if err := catalog.RegisterAccountTokenRefresher(discordService, discordAccountTokenRefresher{}); err != nil {
+	if err := catalog.RegisterAccountTokenRefresher(discordService, discordAccountTokenRefresher{runtime: runtime}); err != nil {
 		return err
 	}
 	if err := catalog.RegisterAccountUnlinkHook(discordService, workflow.AccountUnlinkHookFunc(func(userID int64) {
@@ -165,7 +165,7 @@ func registerDiscord(catalog *workflow.Catalog) error {
 	})); err != nil {
 		return err
 	}
-	return catalog.RegisterProviderEventSource(newDiscordEventSource())
+	return catalog.RegisterProviderEventSource(newDiscordEventSource(runtime))
 }
 
 func requireDiscordAccount(node workflow.NodeContext) error {
@@ -178,11 +178,11 @@ func requireDiscordAccount(node workflow.NodeContext) error {
 	return nil
 }
 
-func sendDiscordMessage(ctx context.Context, node workflow.NodeContext) (map[string]any, error) {
-	return sendDiscordMessageWithAccess(ctx, node, discordChannelAccessValidator)
+func (r *Runtime) sendDiscordMessage(ctx context.Context, node workflow.NodeContext) (map[string]any, error) {
+	return r.sendDiscordMessageWithAccess(ctx, node, r.channelAccessValidator())
 }
 
-func sendDiscordMessageWithAccess(ctx context.Context, node workflow.NodeContext, check discordChannelAccessFunc) (map[string]any, error) {
+func (r *Runtime) sendDiscordMessageWithAccess(ctx context.Context, node workflow.NodeContext, check discordChannelAccessFunc) (map[string]any, error) {
 	channelSnowflake, channelID, err := discordSnowflakeParam(node.Node.Params, "channel_id")
 	if err != nil {
 		return nil, fmt.Errorf("discord: %w", err)
@@ -199,7 +199,7 @@ func sendDiscordMessageWithAccess(ctx context.Context, node workflow.NodeContext
 	if err := check(callCtx, node.UserID, channelID); err != nil {
 		return nil, err
 	}
-	client, botToken, err := discordBotREST()
+	client, botToken, err := r.discordBotREST()
 	if err != nil {
 		return nil, err
 	}
@@ -227,11 +227,11 @@ func sendDiscordMessageWithAccess(ctx context.Context, node workflow.NodeContext
 	}, nil
 }
 
-func addDiscordReaction(ctx context.Context, node workflow.NodeContext) (map[string]any, error) {
-	return addDiscordReactionWithAccess(ctx, node, discordChannelAccessValidator)
+func (r *Runtime) addDiscordReaction(ctx context.Context, node workflow.NodeContext) (map[string]any, error) {
+	return r.addDiscordReactionWithAccess(ctx, node, r.channelAccessValidator())
 }
 
-func addDiscordReactionWithAccess(ctx context.Context, node workflow.NodeContext, check discordChannelAccessFunc) (map[string]any, error) {
+func (r *Runtime) addDiscordReactionWithAccess(ctx context.Context, node workflow.NodeContext, check discordChannelAccessFunc) (map[string]any, error) {
 	channelSnowflake, channelID, err := discordSnowflakeParam(node.Node.Params, "channel_id")
 	if err != nil {
 		return nil, fmt.Errorf("discord: %w", err)
@@ -260,7 +260,7 @@ func addDiscordReactionWithAccess(ctx context.Context, node workflow.NodeContext
 	if err := check(callCtx, node.UserID, channelID); err != nil {
 		return nil, err
 	}
-	client, botToken, err := discordBotREST()
+	client, botToken, err := r.discordBotREST()
 	if err != nil {
 		return nil, err
 	}
@@ -275,24 +275,38 @@ func addDiscordReactionWithAccess(ctx context.Context, node workflow.NodeContext
 	}, nil
 }
 
-type discordNodeValidator struct{}
+type discordNodeValidator struct {
+	runtime *Runtime
+}
 
-func (discordNodeValidator) ValidateNode(ctx context.Context, request workflow.ProviderNodeValidationRequest) error {
+func (v discordNodeValidator) accessValidator() discordChannelAccessFunc {
+	if discordChannelAccessValidator != nil {
+		return discordChannelAccessValidator
+	}
+	if v.runtime != nil {
+		return v.runtime.validateDiscordChannelAccess
+	}
+	return func(context.Context, int64, string) error {
+		return errors.New("discord: channel access validation is not configured")
+	}
+}
+
+func (v discordNodeValidator) ValidateNode(ctx context.Context, request workflow.ProviderNodeValidationRequest) error {
 	node := request.Node
 	if node.Service != discordService {
 		return nil
 	}
 	switch node.Kind {
 	case workflow.KindAction:
-		return validateDiscordTriggerNode(ctx, request, node)
+		return validateDiscordTriggerNode(ctx, request, node, v.accessValidator())
 	case workflow.KindReaction:
-		return validateDiscordReactionNode(ctx, request, node)
+		return validateDiscordReactionNode(ctx, request, node, v.accessValidator())
 	default:
 		return nil
 	}
 }
 
-func validateDiscordTriggerNode(ctx context.Context, request workflow.ProviderNodeValidationRequest, node models.WorkflowNode) error {
+func validateDiscordTriggerNode(ctx context.Context, request workflow.ProviderNodeValidationRequest, node models.WorkflowNode, check discordChannelAccessFunc) error {
 	params := node.Params
 	switch node.Name {
 	case discordActionMessageReceived:
@@ -301,7 +315,7 @@ func validateDiscordTriggerNode(ctx context.Context, request workflow.ProviderNo
 			return discordNodeValidationError(err)
 		}
 		if request.Enabled {
-			if err := discordChannelAccessValidator(ctx, request.UserID, channelID); err != nil {
+			if err := check(ctx, request.UserID, channelID); err != nil {
 				return discordNodeValidationError(err)
 			}
 		}
@@ -318,7 +332,7 @@ func validateDiscordTriggerNode(ctx context.Context, request workflow.ProviderNo
 			return discordNodeValidationError(err)
 		}
 		if request.Enabled {
-			if err := discordChannelAccessValidator(ctx, request.UserID, channelID); err != nil {
+			if err := check(ctx, request.UserID, channelID); err != nil {
 				return discordNodeValidationError(err)
 			}
 		}
@@ -328,7 +342,7 @@ func validateDiscordTriggerNode(ctx context.Context, request workflow.ProviderNo
 	}
 }
 
-func validateDiscordReactionNode(ctx context.Context, request workflow.ProviderNodeValidationRequest, node models.WorkflowNode) error {
+func validateDiscordReactionNode(ctx context.Context, request workflow.ProviderNodeValidationRequest, node models.WorkflowNode, check discordChannelAccessFunc) error {
 	params := node.Params
 	switch node.Name {
 	case "send_message":
@@ -340,7 +354,7 @@ func validateDiscordReactionNode(ctx context.Context, request workflow.ProviderN
 			return discordNodeValidationError(err)
 		}
 		if request.Enabled {
-			if err := discordChannelAccessValidator(ctx, request.UserID, channelID); err != nil {
+			if err := check(ctx, request.UserID, channelID); err != nil {
 				return discordNodeValidationError(err)
 			}
 		}
@@ -362,7 +376,7 @@ func validateDiscordReactionNode(ctx context.Context, request workflow.ProviderN
 			return discordNodeValidationError(err)
 		}
 		if request.Enabled {
-			if err := discordChannelAccessValidator(ctx, request.UserID, channelID); err != nil {
+			if err := check(ctx, request.UserID, channelID); err != nil {
 				return discordNodeValidationError(err)
 			}
 		}

@@ -555,7 +555,7 @@ func TestDiscordGatewayDialerSSRFGuard(t *testing.T) {
 }
 
 func TestDiscordGatewaySourceValidatesConfig(t *testing.T) {
-	source := newDiscordEventSource()
+	source := newDiscordEventSource(newTestDiscordRuntime())
 	t.Setenv("DISCORD_BOT_TOKEN", "")
 	if err := source.Run(context.Background(), func(context.Context, workflow.ProviderEvent) error { return nil }); err == nil ||
 		!strings.Contains(err.Error(), "DISCORD_BOT_TOKEN") {

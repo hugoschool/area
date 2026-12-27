@@ -208,20 +208,14 @@ func TestCatalogExposesGitHubCapabilities(t *testing.T) {
 func TestCatalogExposesDiscordCapabilities(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 
-	registry, err := providers.Load(func(key string) string {
-		switch key {
-		case "OAUTH_DISCORD_CLIENT_ID":
-			return "discord-id"
-		case "OAUTH_DISCORD_CLIENT_SECRET":
-			return "discord-secret"
-		}
-		return ""
+	registry, err := providers.Load(map[string]providers.OAuth2Credentials{
+		"discord": {ClientID: "discord-id", ClientSecret: "discord-secret"},
 	})
 	if err != nil {
 		t.Fatalf("load providers: %v", err)
 	}
 	catalog := workflow.NewCatalog()
-	if err := connectors.Register(catalog); err != nil {
+	if err := connectors.Register(catalog, connectors.NewRuntime(connectors.Dependencies{Providers: registry})); err != nil {
 		t.Fatalf("register connectors: %v", err)
 	}
 	router := gin.New()

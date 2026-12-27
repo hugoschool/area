@@ -17,7 +17,6 @@ import (
 	"github.com/gin-gonic/gin"
 	"github.com/gorilla/websocket"
 
-	"github.com/hugoschool/area/backend/database"
 	"github.com/hugoschool/area/backend/models"
 	"github.com/hugoschool/area/backend/oauth"
 	"github.com/hugoschool/area/backend/providers"
@@ -36,11 +35,11 @@ func createDiscordAccount(t *testing.T, userID int64, accessToken string, expiry
 		TokenType:      "Bearer",
 		TokenExpiry:    expiry,
 	}
-	if err := database.DB().Create(&account).Error; err != nil {
+	if err := testDB(t).Create(&account).Error; err != nil {
 		t.Fatalf("create discord account: %v", err)
 	}
 	t.Cleanup(func() {
-		database.DB().Where("id = ?", account.ID).Delete(&models.OAuthAccount{})
+		testDB(t).Where("id = ?", account.ID).Delete(&models.OAuthAccount{})
 	})
 	return account
 }
@@ -340,7 +339,7 @@ func TestDiscordMessageTriggerDispatchDedupDisableAndUnlink(t *testing.T) {
 		t.Fatalf("re-enabled workflow did not receive event: %d", len(runs))
 	}
 
-	if err := database.DB().Where("user_id = ? AND provider = ?", userID, "discord").Delete(&models.OAuthAccount{}).Error; err != nil {
+	if err := testDB(t).Where("user_id = ? AND provider = ?", userID, "discord").Delete(&models.OAuthAccount{}).Error; err != nil {
 		t.Fatalf("unlink discord account: %v", err)
 	}
 	dispatchDiscordMessage(t, service, "1009", "123", nil)
@@ -394,7 +393,7 @@ func TestDiscordEventDispatchRevalidatesAccess(t *testing.T) {
 	}
 
 	expired := time.Now().Add(-time.Hour)
-	if err := database.DB().Model(&models.OAuthAccount{}).Where("id = ?", account.ID).Updates(map[string]any{
+	if err := testDB(t).Model(&models.OAuthAccount{}).Where("id = ?", account.ID).Updates(map[string]any{
 		"access_token":  "expired-access",
 		"refresh_token": "refresh-bad",
 		"token_expiry":  expired,
@@ -406,7 +405,7 @@ func TestDiscordEventDispatchRevalidatesAccess(t *testing.T) {
 		t.Fatalf("event dispatched with expired/unrefreshable account token: %d runs", got)
 	}
 
-	if err := database.DB().Model(&models.OAuthAccount{}).Where("id = ?", account.ID).Updates(map[string]any{
+	if err := testDB(t).Model(&models.OAuthAccount{}).Where("id = ?", account.ID).Updates(map[string]any{
 		"access_token":  "user-access-token",
 		"refresh_token": "refresh-token",
 		"token_expiry":  nil,
@@ -523,7 +522,7 @@ func TestDiscordReactionRefreshesExpiredTokenAndPersists(t *testing.T) {
 	cleanupWorkflowRuns(t, view.ID)
 
 	expired := time.Now().Add(-time.Hour)
-	if err := database.DB().Model(&models.OAuthAccount{}).Where("id = ?", account.ID).Updates(map[string]any{
+	if err := testDB(t).Model(&models.OAuthAccount{}).Where("id = ?", account.ID).Updates(map[string]any{
 		"access_token":  "expired-access",
 		"refresh_token": "refresh-old",
 		"token_expiry":  expired,
@@ -543,7 +542,7 @@ func TestDiscordReactionRefreshesExpiredTokenAndPersists(t *testing.T) {
 		t.Fatalf("sent content = %q, want %q", got, "Hello World")
 	}
 	var updated models.OAuthAccount
-	if err := database.DB().First(&updated, account.ID).Error; err != nil {
+	if err := testDB(t).First(&updated, account.ID).Error; err != nil {
 		t.Fatalf("reload discord account: %v", err)
 	}
 	if updated.AccessToken != "fresh-access" || updated.RefreshToken != "fresh-refresh" {
@@ -669,7 +668,7 @@ func TestDiscordReactionsRequireAccessAndRecheckAtExecution(t *testing.T) {
 	if len(messages) != 1 {
 		t.Fatalf("reaction executed without guild access: %+v", messages)
 	}
-	runs, err := workflow.NewStore(database.DB()).ListRuns(context.Background(), userID, view.ID, 10)
+	runs, err := workflow.NewStore(testDB(t)).ListRuns(context.Background(), userID, view.ID, 10)
 	if err != nil {
 		t.Fatalf("list runs: %v", err)
 	}
@@ -724,13 +723,13 @@ func TestDiscordOAuthLinkIntegration(t *testing.T) {
 	tokenServer := oauthTokenServer(t)
 	profileID := strconv.FormatInt(time.Now().UnixNano(), 10)
 	profileServer := discordProfileServer(t, profileID)
-	handler := routes.NewOAuthHandler(discordTestRegistry(tokenServer.URL + "/token"))
+	handler := routes.NewOAuthHandler(discordTestRegistry(tokenServer.URL+"/token"), testDB(t), testConfig())
 	handler.PublicBaseURL = "http://localhost:8080"
 	handler.FrontendURL = "http://frontend.example"
 	handler.CookieSecure = false
 	handler.Fetchers = map[string]oauth.Fetcher{"discord": oauth.NewDiscordFetcher(profileServer.URL)}
 	router := gin.New()
-	router.POST("/providers/:provider/link", routes.AuthMiddleware(), handler.Link)
+	router.POST("/providers/:provider/link", routes.AuthMiddleware(testDB(t), testConfig().Auth.JWTSecret), handler.Link)
 	router.GET("/providers/:provider/callback", handler.Callback)
 	token, userID := registerLocalUser(t)
 
@@ -778,11 +777,11 @@ func TestDiscordOAuthLinkIntegration(t *testing.T) {
 		t.Fatal("callback response leaked access token")
 	}
 	var account models.OAuthAccount
-	if err := database.DB().Where("user_id = ? AND provider = ?", userID, "discord").First(&account).Error; err != nil {
+	if err := testDB(t).Where("user_id = ? AND provider = ?", userID, "discord").First(&account).Error; err != nil {
 		t.Fatalf("load linked Discord account: %v", err)
 	}
 	t.Cleanup(func() {
-		database.DB().Where("id = ?", account.ID).Delete(&models.OAuthAccount{})
+		testDB(t).Where("id = ?", account.ID).Delete(&models.OAuthAccount{})
 	})
 	if account.ProviderUserID != profileID || account.AccessToken != "test-access-token" {
 		t.Fatalf("unexpected linked Discord account: %+v", account)
@@ -794,7 +793,7 @@ func TestDiscordExternalLoginIntegration(t *testing.T) {
 	tokenServer := oauthTokenServer(t)
 	profileID := strconv.FormatInt(time.Now().UnixNano(), 10)
 	profileServer := discordProfileServer(t, profileID)
-	handler := routes.NewAuthHandler(discordTestRegistry(tokenServer.URL + "/token"))
+	handler := routes.NewAuthHandler(discordTestRegistry(tokenServer.URL+"/token"), testDB(t), testConfig())
 	handler.PublicBaseURL = "http://localhost:8080"
 	handler.FrontendURL = "http://frontend.example"
 	handler.CookieSecure = false
@@ -821,11 +820,11 @@ func TestDiscordExternalLoginIntegration(t *testing.T) {
 		t.Fatal("login response leaked provider token")
 	}
 	var account models.OAuthAccount
-	if err := database.DB().Where("provider = ? AND provider_user_id = ?", "discord", profileID).First(&account).Error; err != nil {
+	if err := testDB(t).Where("provider = ? AND provider_user_id = ?", "discord", profileID).First(&account).Error; err != nil {
 		t.Fatalf("load auto-linked Discord account: %v", err)
 	}
 	t.Cleanup(func() {
-		database.DB().Where("id = ?", account.ID).Delete(&models.OAuthAccount{})
+		testDB(t).Where("id = ?", account.ID).Delete(&models.OAuthAccount{})
 	})
 	if account.AccessToken != "test-access-token" {
 		t.Fatalf("unexpected auto-linked Discord token state: %+v", account)
@@ -928,7 +927,7 @@ func TestDiscordGatewayBurstUsesDurableOutboxAndKeepsHeartbeatResponsive(t *test
 	t.Cleanup(server.Close)
 	t.Setenv("DISCORD_GATEWAY_URL", "ws"+strings.TrimPrefix(server.URL, "http"))
 
-	asyncService := routes.NewWorkflowService(false)
+	asyncService := newTestWorkflowService(t, false)
 	ctx, cancel := context.WithCancel(context.Background())
 	asyncService.Start(ctx)
 	t.Cleanup(func() {

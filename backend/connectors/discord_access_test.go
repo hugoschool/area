@@ -15,6 +15,7 @@ import (
 
 	"gorm.io/gorm"
 
+	"github.com/hugoschool/area/backend/config"
 	"github.com/hugoschool/area/backend/database"
 	"github.com/hugoschool/area/backend/models"
 )
@@ -22,6 +23,7 @@ import (
 var (
 	discordTestDBOnce sync.Once
 	discordTestDBErr  error
+	discordTestDB     *gorm.DB
 	discordTestSeq    atomic.Int64
 )
 
@@ -32,12 +34,13 @@ func setupDiscordTestDB(t *testing.T) *gorm.DB {
 		t.Skip("TEST_DATABASE_URL not set")
 	}
 	discordTestDBOnce.Do(func() {
-		discordTestDBErr = database.Connect(url)
+		cfg := config.Load(os.Getenv)
+		discordTestDB, discordTestDBErr = database.Connect(url, cfg.Database.Options())
 	})
 	if discordTestDBErr != nil {
 		t.Fatalf("connect test database: %v", discordTestDBErr)
 	}
-	return database.DB()
+	return discordTestDB
 }
 
 func createDiscordTestUser(t *testing.T, db *gorm.DB) models.User {
@@ -147,7 +150,7 @@ func TestDiscordAccountTokenRefresherFastPathWithValidToken(t *testing.T) {
 	account := createDiscordTestAccount(t, db, user.ID, "valid-access", "", nil)
 	t.Setenv("OAUTH_DISCORD_CLIENT_ID", "")
 	t.Setenv("OAUTH_DISCORD_CLIENT_SECRET", "")
-	token, err := discordAccountTokenRefresher{}.RefreshAccountToken(context.Background(), user.ID, account.ID, discordService)
+	token, err := discordAccountTokenRefresher{runtime: newTestDiscordRuntime()}.RefreshAccountToken(context.Background(), user.ID, account.ID, discordService)
 	if err != nil {
 		t.Fatalf("fast path refresh: %v", err)
 	}
@@ -403,4 +406,94 @@ func TestDiscordAccessErrorFormattingDoesNotLeakTokens(t *testing.T) {
 	if strings.Contains(err.Error(), "bot-secret") {
 		t.Fatalf("channel lookup error leaks bot token: %v", err)
 	}
+}
+
+func TestDiscordChannelAccessGuidanceIncludesInstallURL(t *testing.T) {
+	t.Setenv("OAUTH_DISCORD_CLIENT_ID", "discord-install-client")
+	t.Setenv("OAUTH_DISCORD_CLIENT_SECRET", "discord-install-secret")
+
+	cases := []struct {
+		name       string
+		status     int
+		body       string
+		wantPhrase string
+	}{
+		{
+			name:       "missing permission",
+			status:     http.StatusForbidden,
+			body:       `{"code":50013,"message":"Missing Permissions bot-secret"}`,
+			wantPhrase: "bot lacks permission",
+		},
+		{
+			name:       "unknown channel",
+			status:     http.StatusNotFound,
+			body:       `{"code":10003,"message":"Unknown Channel bot-secret"}`,
+			wantPhrase: "not found",
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			setupDiscordServer(t, http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				w.Header().Set("Content-Type", "application/json")
+				w.WriteHeader(tc.status)
+				_, _ = fmt.Fprint(w, tc.body)
+			}))
+
+			err := validateDiscordChannelAccess(context.Background(), 1, "123")
+			if err == nil {
+				t.Fatal("expected error")
+			}
+			message := err.Error()
+			for _, want := range []string{
+				tc.wantPhrase,
+				"invite the bot",
+				"View Channel",
+				"Send Messages",
+				"Read Message History",
+				"Add Reactions",
+				"https://discord.com/oauth2/authorize?",
+				"client_id=discord-install-client",
+				"permissions=68672",
+				"scope=bot",
+			} {
+				if !strings.Contains(message, want) {
+					t.Errorf("error %q missing %q", message, want)
+				}
+			}
+			if strings.Contains(message, "discord-install-secret") ||
+				strings.Contains(message, "bot-secret") ||
+				strings.Contains(message, "client_secret") {
+				t.Fatalf("error leaks a secret: %s", message)
+			}
+			if runes := []rune(message); len(runes) > discordChannelLookupErrorLimit+1 {
+				t.Fatalf("error is not bounded: %d runes: %s", len(runes), message)
+			}
+		})
+	}
+
+	t.Run("install URL omitted when provider is not configured", func(t *testing.T) {
+		t.Setenv("OAUTH_DISCORD_CLIENT_ID", "")
+		t.Setenv("OAUTH_DISCORD_CLIENT_SECRET", "")
+		setupDiscordServer(t, http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(http.StatusForbidden)
+			_, _ = fmt.Fprint(w, `{"code":50013,"message":"Missing Permissions"}`)
+		}))
+
+		err := validateDiscordChannelAccess(context.Background(), 1, "123")
+		if err == nil {
+			t.Fatal("expected error")
+		}
+		message := err.Error()
+		if !strings.Contains(message, "invite the bot") {
+			t.Errorf("error %q missing invite guidance", message)
+		}
+		if strings.Contains(message, "oauth2/authorize") || strings.Contains(message, "client_id=") {
+			t.Errorf("error with unconfigured provider includes install URL: %s", message)
+		}
+		if strings.Contains(message, "bot-secret") {
+			t.Fatalf("error leaks bot token: %s", message)
+		}
+	})
 }

@@ -10,7 +10,6 @@ import (
 	"log/slog"
 	"net/http"
 	"net/url"
-	"os"
 	"regexp"
 	"strings"
 	"sync"
@@ -24,9 +23,7 @@ import (
 	"golang.org/x/oauth2"
 	"gorm.io/gorm"
 
-	"github.com/hugoschool/area/backend/database"
 	"github.com/hugoschool/area/backend/models"
-	"github.com/hugoschool/area/backend/providers"
 )
 
 const (
@@ -92,27 +89,40 @@ func (b *discordLimitedBody) Read(p []byte) (int, error) {
 	return n, err
 }
 
-func discordRESTHTTPClient() *http.Client {
-	base := outboundClient.Transport
+func (r *Runtime) discordRESTHTTPClient() *http.Client {
+	baseClient := r.client
+	if baseClient == nil {
+		baseClient = newOutboundClient(r.allowPrivateTargets)
+	}
+	base := baseClient.Transport
 	if base == nil {
 		base = http.DefaultTransport
 	}
 	return &http.Client{
-		Timeout: outboundClient.Timeout,
+		Timeout: baseClient.Timeout,
 		Transport: &discordLimitedTransport{
 			base:  base,
 			limit: discordMaxRESTResponseBytes,
 		},
-		CheckRedirect: outboundClient.CheckRedirect,
+		CheckRedirect: baseClient.CheckRedirect,
 	}
 }
 
 type discordChannelAccessFunc func(ctx context.Context, userID int64, channelID string) error
 
-var discordChannelAccessValidator discordChannelAccessFunc = validateDiscordChannelAccess
+// discordChannelAccessValidator is an optional test/test-hook override. When
+// nil, the runtime performs real Discord access validation.
+var discordChannelAccessValidator discordChannelAccessFunc
 
-func discordAPIBaseURL() (string, error) {
-	raw := strings.TrimSpace(os.Getenv("DISCORD_API_BASE_URL"))
+func (r *Runtime) channelAccessValidator() discordChannelAccessFunc {
+	if discordChannelAccessValidator != nil {
+		return discordChannelAccessValidator
+	}
+	return r.validateDiscordChannelAccess
+}
+
+func (r *Runtime) discordAPIBaseURL() (string, error) {
+	raw := strings.TrimSpace(r.discordAPIBase)
 	if raw == "" {
 		return defaultDiscordAPIBaseURL, nil
 	}
@@ -124,25 +134,25 @@ func discordAPIBaseURL() (string, error) {
 	return raw, nil
 }
 
-func discordBotToken() (string, error) {
-	token := strings.TrimSpace(os.Getenv("DISCORD_BOT_TOKEN"))
+func (r *Runtime) discordBotToken() (string, error) {
+	token := strings.TrimSpace(r.discordBot)
 	if token == "" {
 		return "", errors.New("discord: DISCORD_BOT_TOKEN is not configured")
 	}
 	return token, nil
 }
 
-func discordBotREST() (rest.Rest, string, error) {
-	client, token, _, err := discordBotRESTDetails()
+func (r *Runtime) discordBotREST() (rest.Rest, string, error) {
+	client, token, _, err := r.discordBotRESTDetails()
 	return client, token, err
 }
 
-func discordBotRESTDetails() (rest.Rest, string, string, error) {
-	token, err := discordBotToken()
+func (r *Runtime) discordBotRESTDetails() (rest.Rest, string, string, error) {
+	token, err := r.discordBotToken()
 	if err != nil {
 		return nil, "", "", err
 	}
-	baseURL, err := discordAPIBaseURL()
+	baseURL, err := r.discordAPIBaseURL()
 	if err != nil {
 		return nil, "", "", err
 	}
@@ -153,7 +163,7 @@ func discordBotRESTDetails() (rest.Rest, string, string, error) {
 		return client, token, baseURL, nil
 	}
 	client := rest.NewClient(token,
-		rest.WithHTTPClient(discordRESTHTTPClient()),
+		rest.WithHTTPClient(r.discordRESTHTTPClient()),
 		rest.WithURL(baseURL),
 		rest.WithLogger(discordDiscardLogger),
 		rest.WithRateLimiterConfigOpts(rest.WithRateLimiterLogger(discordDiscardLogger)),
@@ -183,6 +193,10 @@ func markDiscordTransient(err error) error {
 }
 
 func discordSafeText(text string, secrets ...string) string {
+	return discordSafeTextWithLimit(text, 200, secrets...)
+}
+
+func discordSafeTextWithLimit(text string, limit int, secrets ...string) string {
 	text = strings.TrimSpace(text)
 	for _, secret := range secrets {
 		if secret == "" {
@@ -191,8 +205,8 @@ func discordSafeText(text string, secrets ...string) string {
 		text = strings.ReplaceAll(text, secret, "[redacted]")
 	}
 	runes := []rune(text)
-	if len(runes) > 200 {
-		text = string(runes[:200]) + "…"
+	if limit > 0 && len(runes) > limit {
+		text = string(runes[:limit]) + "…"
 	}
 	return text
 }
@@ -452,21 +466,23 @@ func discordTokenNeedsRefresh(token *oauth2.Token) bool {
 	return strings.TrimSpace(token.AccessToken) == "" || !token.Valid()
 }
 
-type discordAccountTokenRefresher struct{}
+type discordAccountTokenRefresher struct {
+	runtime *Runtime
+}
 
-func (discordAccountTokenRefresher) RefreshAccountToken(ctx context.Context, userID, accountID int64, provider string) (string, error) {
+func (refresher discordAccountTokenRefresher) RefreshAccountToken(ctx context.Context, userID, accountID int64, provider string) (string, error) {
 	if provider != discordService {
 		return "", errors.New("discord: unexpected account provider")
 	}
 	if userID <= 0 || accountID <= 0 {
 		return "", errors.New("discord: a linked Discord account is required")
 	}
-	db := database.DB()
-	if db == nil {
+	r := refresher.runtime
+	if r == nil || r.db == nil {
 		return "", errors.New("discord: database is not configured")
 	}
 	var account models.OAuthAccount
-	if err := db.WithContext(ctx).
+	if err := r.db.WithContext(ctx).
 		Where("id = ? AND user_id = ? AND provider = ?", accountID, userID, discordService).
 		First(&account).Error; err != nil {
 		if errors.Is(err, gorm.ErrRecordNotFound) {
@@ -485,19 +501,18 @@ func (discordAccountTokenRefresher) RefreshAccountToken(ctx context.Context, use
 	if !discordTokenNeedsRefresh(stored) {
 		return stored.AccessToken, nil
 	}
-	return discordAccessTokenForAccount(ctx, userID, accountID)
+	return r.discordAccessTokenForAccount(ctx, userID, accountID)
 }
 
-func discordUserAccessToken(ctx context.Context, userID int64) (string, error) {
+func (r *Runtime) discordUserAccessToken(ctx context.Context, userID int64) (string, error) {
 	if userID <= 0 {
 		return "", errors.New("discord: a linked Discord account is required")
 	}
-	db := database.DB()
-	if db == nil {
+	if r.db == nil {
 		return "", errors.New("discord: database is not configured")
 	}
 	var account models.OAuthAccount
-	if err := db.WithContext(ctx).Where("user_id = ? AND provider = ?", userID, discordService).First(&account).Error; err != nil {
+	if err := r.db.WithContext(ctx).Where("user_id = ? AND provider = ?", userID, discordService).First(&account).Error; err != nil {
 		if errors.Is(err, gorm.ErrRecordNotFound) {
 			return "", errors.New("discord: a linked Discord account is required")
 		}
@@ -514,21 +529,20 @@ func discordUserAccessToken(ctx context.Context, userID int64) (string, error) {
 	if !discordTokenNeedsRefresh(stored) {
 		return stored.AccessToken, nil
 	}
-	return discordAccessTokenForAccount(ctx, userID, account.ID)
+	return r.discordAccessTokenForAccount(ctx, userID, account.ID)
 }
 
 // discordAccessTokenForAccount holds one dedicated connection for the
 // per-account advisory lock, the account read and the token update so a refresh
 // never needs an extra pool connection while the lock is held.
-func discordAccessTokenForAccount(ctx context.Context, userID, accountID int64) (string, error) {
+func (r *Runtime) discordAccessTokenForAccount(ctx context.Context, userID, accountID int64) (string, error) {
 	if userID <= 0 || accountID <= 0 {
 		return "", errors.New("discord: a linked Discord account is required")
 	}
-	db := database.DB()
-	if db == nil {
+	if r.db == nil {
 		return "", errors.New("discord: database is not configured")
 	}
-	sqlDB, err := db.DB()
+	sqlDB, err := r.db.DB()
 	if err != nil {
 		return "", markDiscordTransient(errors.New("discord: accessing database failed"))
 	}
@@ -562,7 +576,7 @@ func discordAccessTokenForAccount(ctx context.Context, userID, accountID int64) 
 			}
 			continue
 		}
-		token, runErr := discordAccessTokenLocked(ctx, conn, userID, accountID)
+		token, runErr := r.discordAccessTokenLocked(ctx, conn, userID, accountID)
 		releaseCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		var unlocked bool
 		releaseErr := conn.QueryRowContext(releaseCtx,
@@ -578,7 +592,7 @@ func discordAccessTokenForAccount(ctx context.Context, userID, accountID int64) 
 	}
 }
 
-func discordAccessTokenLocked(ctx context.Context, conn *sql.Conn, userID, accountID int64) (string, error) {
+func (r *Runtime) discordAccessTokenLocked(ctx context.Context, conn *sql.Conn, userID, accountID int64) (string, error) {
 	var accessToken, refreshToken, tokenType string
 	var expiry sql.NullTime
 	err := conn.QueryRowContext(ctx,
@@ -602,7 +616,7 @@ func discordAccessTokenLocked(ctx context.Context, conn *sql.Conn, userID, accou
 	if !discordTokenNeedsRefresh(stored) {
 		return stored.AccessToken, nil
 	}
-	fresh, err := discordRefreshOAuthToken(ctx, stored, accessToken, refreshToken)
+	fresh, err := r.discordRefreshOAuthToken(ctx, stored, accessToken, refreshToken)
 	if err != nil {
 		return "", err
 	}
@@ -634,12 +648,11 @@ func discordAccessTokenLocked(ctx context.Context, conn *sql.Conn, userID, accou
 	return fresh.AccessToken, nil
 }
 
-func discordRefreshOAuthToken(ctx context.Context, stored *oauth2.Token, oldAccess, oldRefresh string) (*oauth2.Token, error) {
-	registry, err := providers.Load(os.Getenv)
-	if err != nil {
-		return nil, errors.New("discord: loading provider configuration failed")
+func (r *Runtime) discordRefreshOAuthToken(ctx context.Context, stored *oauth2.Token, oldAccess, oldRefresh string) (*oauth2.Token, error) {
+	if r.providers == nil {
+		return nil, errors.New("discord: provider is not registered")
 	}
-	provider, ok := registry.Get(discordService)
+	provider, ok := r.providers.Get(discordService)
 	if !ok {
 		return nil, errors.New("discord: provider is not registered")
 	}
@@ -648,10 +661,14 @@ func discordRefreshOAuthToken(ctx context.Context, stored *oauth2.Token, oldAcce
 		return nil, errors.New("discord: OAuth provider is not configured for token refresh; relink Discord")
 	}
 	cfg.Endpoint.AuthStyle = oauth2.AuthStyleInParams
-	if base, err := discordAPIBaseURL(); err == nil && base != defaultDiscordAPIBaseURL {
+	if base, err := r.discordAPIBaseURL(); err == nil && base != defaultDiscordAPIBaseURL {
 		cfg.Endpoint.TokenURL = strings.TrimSuffix(base, "/v10") + "/oauth2/token"
 	}
-	refreshCtx := context.WithValue(ctx, oauth2.HTTPClient, outboundClient)
+	client := r.client
+	if client == nil {
+		client = newOutboundClient(r.allowPrivateTargets)
+	}
+	refreshCtx := context.WithValue(ctx, oauth2.HTTPClient, client)
 	var fresh *oauth2.Token
 	err = withDiscordRemoteSlot(ctx, func() error {
 		var tokenErr error
@@ -706,15 +723,42 @@ func discordTokenRefreshError(err error, secrets ...string) error {
 	return markDiscordTransient(errors.New("discord: refreshing linked account token failed; relink Discord"))
 }
 
-func discordChannelLookupError(channelID string, err error, botToken string) error {
+const discordChannelLookupErrorLimit = 512
+
+func (r *Runtime) discordBotInstallURL() string {
+	if r == nil || r.providers == nil {
+		return ""
+	}
+	provider, ok := r.providers.Get(discordService)
+	if !ok || !provider.Installable() {
+		return ""
+	}
+	installURL, err := provider.InstallURL()
+	if err != nil {
+		return ""
+	}
+	return installURL
+}
+
+func (r *Runtime) discordBotInviteGuidance() string {
+	guidance := "invite the bot to the server with View Channel, Send Messages, Read Message History and Add Reactions permissions"
+	if installURL := r.discordBotInstallURL(); installURL != "" {
+		return guidance + " (" + installURL + ")"
+	}
+	return guidance
+}
+
+func (r *Runtime) discordChannelLookupError(channelID string, err error, botToken string) error {
 	status, code := discordRESTErrorStatus(err)
 	switch {
 	case status == 401:
 		return errors.New("discord: bot token was rejected; check DISCORD_BOT_TOKEN")
 	case status == 404 || code == rest.JSONErrorCodeUnknownChannel:
-		return fmt.Errorf("discord: channel %s was not found or the bot cannot access it", channelID)
+		message := fmt.Sprintf("discord: channel %s was not found or the bot cannot access it; %s", channelID, r.discordBotInviteGuidance())
+		return errors.New(discordSafeTextWithLimit(message, discordChannelLookupErrorLimit, botToken))
 	case status == 403:
-		return fmt.Errorf("discord: bot lacks permission to access channel %s", channelID)
+		message := fmt.Sprintf("discord: bot lacks permission to access channel %s; %s", channelID, r.discordBotInviteGuidance())
+		return errors.New(discordSafeTextWithLimit(message, discordChannelLookupErrorLimit, botToken))
 	default:
 		return markDiscordTransient(fmt.Errorf("discord: looking up channel %s failed%s", channelID, discordRESTErrorDetail(err, botToken)))
 	}
@@ -732,30 +776,30 @@ func discordAccountGuildsError(err error, userToken string) error {
 	}
 }
 
-func validateDiscordChannelAccess(ctx context.Context, userID int64, channelID string) error {
+func (r *Runtime) validateDiscordChannelAccess(ctx context.Context, userID int64, channelID string) error {
 	id, normalized, err := parseDiscordSnowflakeString(channelID)
 	if err != nil {
 		return fmt.Errorf("discord: channel_id %v", err)
 	}
-	client, botToken, baseURL, err := discordBotRESTDetails()
+	client, botToken, baseURL, err := r.discordBotRESTDetails()
 	if err != nil {
 		return err
 	}
 	callCtx, cancel := context.WithTimeout(ctx, discordRESTTimeout)
 	defer cancel()
 
-	guildID, err := discordChannelGuildID(callCtx, client, baseURL, botToken, id, normalized)
+	guildID, err := r.discordChannelGuildID(callCtx, client, baseURL, botToken, id, normalized)
 	if err != nil {
 		return err
 	}
-	userToken, err := discordUserAccessToken(callCtx, userID)
+	userToken, err := r.discordUserAccessToken(callCtx, userID)
 	if err != nil {
 		return err
 	}
-	return discordCheckGuildAccess(callCtx, client, baseURL, userID, normalized, guildID, userToken)
+	return r.discordCheckGuildAccess(callCtx, client, baseURL, userID, normalized, guildID, userToken)
 }
 
-func discordChannelGuildID(ctx context.Context, client rest.Rest, baseURL, botToken string, id snowflake.ID, normalized string) (string, error) {
+func (r *Runtime) discordChannelGuildID(ctx context.Context, client rest.Rest, baseURL, botToken string, id snowflake.ID, normalized string) (string, error) {
 	key := discordChannelCacheKey{
 		baseURL:          baseURL,
 		tokenFingerprint: discordTokenFingerprint(botToken),
@@ -773,7 +817,7 @@ func discordChannelGuildID(ctx context.Context, client rest.Rest, baseURL, botTo
 				if status == http.StatusUnauthorized || status == http.StatusForbidden {
 					invalidateDiscordChannelCache()
 				}
-				return discordChannelLookupError(normalized, err, botToken)
+				return r.discordChannelLookupError(normalized, err, botToken)
 			}
 			guildChannel, ok := channel.(discord.GuildChannel)
 			if !ok || guildChannel.GuildID() == 0 {
@@ -793,7 +837,7 @@ func discordChannelGuildID(ctx context.Context, client rest.Rest, baseURL, botTo
 	})
 }
 
-func discordCheckGuildAccess(ctx context.Context, client rest.Rest, baseURL string, userID int64, channelID, guildID, userToken string) error {
+func (r *Runtime) discordCheckGuildAccess(ctx context.Context, client rest.Rest, baseURL string, userID int64, channelID, guildID, userToken string) error {
 	key := discordGuildCacheKey{
 		baseURL:          baseURL,
 		userID:           userID,

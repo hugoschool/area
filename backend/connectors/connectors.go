@@ -21,7 +21,7 @@ func Register(catalog *workflow.Catalog, runtime *Runtime) error {
 	if err := registerGitHub(catalog, runtime); err != nil {
 		return err
 	}
-	if err := registerDiscord(catalog); err != nil {
+	if err := registerDiscord(catalog, runtime); err != nil {
 		return err
 	}
 	return registerCoreConditions(catalog)

@@ -43,7 +43,7 @@ func allowDiscordAccess(t *testing.T) *[]string {
 
 func TestRegisterDiscordCapabilities(t *testing.T) {
 	catalog := workflow.NewCatalog()
-	if err := registerDiscord(catalog); err != nil {
+	if err := registerDiscord(catalog, newTestDiscordRuntime()); err != nil {
 		t.Fatalf("register discord: %v", err)
 	}
 
@@ -132,7 +132,7 @@ func TestRegisterDiscordCapabilities(t *testing.T) {
 }
 
 func TestDiscordSourceConfiguredReadsToken(t *testing.T) {
-	source := newDiscordEventSource()
+	source := newDiscordEventSource(newTestDiscordRuntime())
 	t.Setenv("DISCORD_BOT_TOKEN", "")
 	if source.Configured() {
 		t.Fatal("source should not be configured without a bot token")

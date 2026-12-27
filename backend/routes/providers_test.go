@@ -28,6 +28,10 @@ func TestProvidersHandler(t *testing.T) {
 			AuthURL:      "https://acme.example/authorize",
 			TokenURL:     "https://acme.example/token",
 			Scopes:       []string{"read", "write"},
+			Install: &providers.InstallConfig{
+				Scopes:     []string{"bot"},
+				AuthParams: map[string]string{"permissions": "8"},
+			},
 		},
 	}); err != nil {
 		t.Fatalf("register provider: %v", err)
@@ -51,10 +55,11 @@ func TestProvidersHandler(t *testing.T) {
 
 	var res struct {
 		Providers []struct {
-			ID         string   `json:"id"`
-			Auth       string   `json:"auth"`
-			Configured bool     `json:"configured"`
-			Scopes     []string `json:"scopes"`
+			ID          string   `json:"id"`
+			Auth        string   `json:"auth"`
+			Configured  bool     `json:"configured"`
+			Installable bool     `json:"installable"`
+			Scopes      []string `json:"scopes"`
 		} `json:"providers"`
 	}
 	if err := json.Unmarshal(w.Body.Bytes(), &res); err != nil {
@@ -63,13 +68,13 @@ func TestProvidersHandler(t *testing.T) {
 	if len(res.Providers) != 2 {
 		t.Fatalf("expected 2 providers, got %d: %s", len(res.Providers), w.Body.String())
 	}
-	if res.Providers[0].ID != "acme" || res.Providers[0].Auth != "oauth2" || !res.Providers[0].Configured {
+	if res.Providers[0].ID != "acme" || res.Providers[0].Auth != "oauth2" || !res.Providers[0].Configured || !res.Providers[0].Installable {
 		t.Errorf("unexpected first provider: %+v", res.Providers[0])
 	}
 	if len(res.Providers[0].Scopes) != 2 {
 		t.Errorf("expected 2 scopes, got %v", res.Providers[0].Scopes)
 	}
-	if res.Providers[1].ID != "hook" || res.Providers[1].Auth != "none" || !res.Providers[1].Configured {
+	if res.Providers[1].ID != "hook" || res.Providers[1].Auth != "none" || !res.Providers[1].Configured || res.Providers[1].Installable {
 		t.Errorf("unexpected second provider: %+v", res.Providers[1])
 	}
 
