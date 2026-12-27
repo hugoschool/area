@@ -1,11 +1,10 @@
 // Package admin implements the persistent state used by the administration
-// area: disabled users and services, role bootstrap helpers, and the audit log.
+// area: disabled users and services, role promotion helpers, and the audit log.
 package admin
 
 import (
 	"context"
 	"errors"
-	"os"
 	"strconv"
 	"strings"
 	"time"
@@ -30,65 +29,41 @@ type ServiceStatus struct {
 	Changed    bool
 }
 
-// ConfiguredAdminUsernames returns the usernames listed in ADMIN_USERNAMES.
-func ConfiguredAdminUsernames() map[string]bool {
-	raw := os.Getenv("ADMIN_USERNAMES")
-	out := make(map[string]bool)
-	for _, item := range strings.Split(raw, ",") {
-		if name := strings.TrimSpace(item); name != "" {
-			out[name] = true
-		}
+// PromoteUser grants the administrator role to the existing user with the
+// given username and records a system-attributed role-grant audit entry in the
+// same transaction. It returns the updated user and whether the role changed.
+func PromoteUser(ctx context.Context, username, source string) (models.User, bool, error) {
+	if strings.TrimSpace(username) == "" {
+		return models.User{}, false, errors.New("admin: username is required")
 	}
-	return out
-}
-
-// IsConfiguredAdmin reports whether username is listed in ADMIN_USERNAMES.
-func IsConfiguredAdmin(username string) bool {
-	return ConfiguredAdminUsernames()[username]
-}
-
-// PromoteConfiguredAdmins grants the administrator role to existing users named
-// in ADMIN_USERNAMES. It returns how many users were promoted.
-func PromoteConfiguredAdmins(ctx context.Context, names map[string]bool) (int64, error) {
-	if len(names) == 0 {
-		return 0, nil
-	}
-	list := make([]string, 0, len(names))
-	for name := range names {
-		list = append(list, name)
-	}
-	var users []models.User
+	var user models.User
+	changed := false
 	err := database.DB().WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).
-			Select("id", "username", "role").
-			Where("username IN ? AND role <> ?", list, models.RoleAdmin).
-			Order("id").
-			Find(&users).Error; err != nil {
+			Select("id", "username", "role", "disabled", "disabled_at", "created_at").
+			Where("username = ?", username).
+			First(&user).Error; err != nil {
+			if errors.Is(err, gorm.ErrRecordNotFound) {
+				return ErrUserNotFound
+			}
 			return err
 		}
-		now := time.Now().UTC()
-		for _, user := range users {
-			if err := tx.Model(&models.User{}).
-				Where("id = ?", user.ID).
-				Update("role", models.RoleAdmin).Error; err != nil {
-				return err
-			}
-			if err := appendRoleGrantAudit(tx, user.ID, user.Username, "ADMIN_USERNAMES:startup", now); err != nil {
-				return err
-			}
+		if user.Role == models.RoleAdmin {
+			return nil
 		}
-		return nil
+		if err := tx.Model(&models.User{}).
+			Where("id = ?", user.ID).
+			Update("role", models.RoleAdmin).Error; err != nil {
+			return err
+		}
+		user.Role = models.RoleAdmin
+		changed = true
+		return appendRoleGrantAudit(tx, user.ID, user.Username, source, time.Now().UTC())
 	})
 	if err != nil {
-		return 0, err
+		return models.User{}, false, err
 	}
-	return int64(len(users)), nil
-}
-
-// AppendRoleGrantAudit records a system-attributed administrator role grant.
-// It is exported so user registration can append the entry in its transaction.
-func AppendRoleGrantAudit(tx *gorm.DB, targetID int64, username, source string) error {
-	return appendRoleGrantAudit(tx, targetID, username, source, time.Now().UTC())
+	return user, changed, nil
 }
 
 func appendRoleGrantAudit(tx *gorm.DB, targetID int64, username, source string, at time.Time) error {

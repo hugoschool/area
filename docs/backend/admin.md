@@ -10,18 +10,35 @@ with `403`.
 
 ## Administrator role
 
-Users have a `role` column (`user` or `admin`). To bootstrap administrators
-without opening the database, set `ADMIN_USERNAMES` to a comma-separated list of
-usernames:
+Users have a `role` column (`user` or `admin`). Public registration always
+creates a normal `user`; the role cannot be self-assigned and is never read
+from environment variables. `GET /users/me` returns the caller's role.
+
+Promote an existing user into an administrator with the `promote-admin` script
+from the `backend/` directory:
 
 ```sh
-ADMIN_USERNAMES="alice,bob"
+./scripts/promote-admin.sh alice
 ```
 
-Existing matching users are promoted when the backend starts, and matching
-users created through `POST /register` are created with the `admin` role.
-Normal registrations receive the `user` role. `GET /users/me` returns the
-caller's role.
+The script loads `DATABASE_URL` from the environment or `backend/.env`,
+promotes the matching user, and records a system-attributed `user.role_grant`
+audit entry in the same transaction. Running it again for an existing
+administrator is a no-op, and an unknown username fails without changing
+anything.
+
+With the container image built from `backend/Dockerfile`, run the bundled
+command in the container:
+
+```sh
+docker compose exec backend ./promote-admin alice
+```
+
+In Kubernetes, execute the same command in a backend pod:
+
+```sh
+kubectl exec -n area deploy/backend -- ./promote-admin alice
+```
 
 ## API
 
@@ -100,6 +117,8 @@ details and creation time:
 | `service.enable` | `service` with the service ID |
 
 Repeated requests that do not change state do not append an audit entry.
-Administrator role grants performed from `ADMIN_USERNAMES` at startup or
-registration append a `user.role_grant` entry with actor user ID `0` and
-username `system`.
+Promoting a user with the `promote-admin` script appends a `user.role_grant`
+entry with actor user ID `0` and username `system`; its details include the
+promoted username, role and `source` (`script:promote-admin`). Running the
+script for a user who is already an administrator does not append another
+entry.

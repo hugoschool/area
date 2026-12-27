@@ -13,7 +13,6 @@ import (
 	"golang.org/x/crypto/bcrypt"
 	"gorm.io/gorm"
 
-	"github.com/hugoschool/area/backend/admin"
 	"github.com/hugoschool/area/backend/database"
 	"github.com/hugoschool/area/backend/models"
 )
@@ -85,21 +84,8 @@ func RegisterHandler(c *gin.Context) {
 		return
 	}
 
-	role := models.RoleUser
-	if admin.IsConfiguredAdmin(creds.Username) {
-		role = models.RoleAdmin
-	}
-	user := models.User{Username: creds.Username, PasswordHash: string(hash), Role: role}
-	err = database.DB().WithContext(c.Request.Context()).Transaction(func(tx *gorm.DB) error {
-		if err := tx.Create(&user).Error; err != nil {
-			return err
-		}
-		if role == models.RoleAdmin {
-			return admin.AppendRoleGrantAudit(tx, user.ID, user.Username, "registration:ADMIN_USERNAMES")
-		}
-		return nil
-	})
-	if err != nil {
+	user := models.User{Username: creds.Username, PasswordHash: string(hash), Role: models.RoleUser}
+	if err := database.DB().WithContext(c.Request.Context()).Create(&user).Error; err != nil {
 		if errors.Is(err, gorm.ErrDuplicatedKey) {
 			c.JSON(http.StatusConflict, errorResponse{Error: "username already taken"})
 			return
