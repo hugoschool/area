@@ -75,6 +75,17 @@ func builtins() []Provider {
 			},
 		},
 		{
+			ID:          "discord",
+			Name:        "Discord",
+			Description: "Messages and reactions in Discord channels.",
+			Auth:        AuthOAuth2,
+			OAuth2: &OAuth2Config{
+				AuthURL:  "https://discord.com/oauth2/authorize",
+				TokenURL: "https://discord.com/api/oauth2/token",
+				Scopes:   []string{"identify", "email", "guilds"},
+			},
+		},
+		{
 			ID:          "rss",
 			Name:        "RSS / Atom",
 			Description: "Public feeds and their new items.",

@@ -59,6 +59,7 @@ type Auth struct {
 type Connectors struct {
 	GitHubAPIBaseURL    string
 	GoogleAPIBaseURL    string
+	DiscordAPIBaseURL   string
 	AllowPrivateTargets bool
 }
 
@@ -89,6 +90,7 @@ func Load(lookup func(string) string) Config {
 		Connectors: Connectors{
 			GitHubAPIBaseURL:    lookup("GITHUB_API_BASE_URL"),
 			GoogleAPIBaseURL:    lookup("GOOGLE_API_BASE_URL"),
+			DiscordAPIBaseURL:   lookup("DISCORD_API_BASE_URL"),
 			AllowPrivateTargets: strings.EqualFold(lookup("WEBHOOK_ALLOW_PRIVATE_TARGETS"), "true"),
 		},
 	}

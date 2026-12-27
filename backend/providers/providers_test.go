@@ -189,3 +189,89 @@ func TestOAuth2Providers(t *testing.T) {
 		}
 	}
 }
+
+func TestDiscordProviderLoadsAndBuildsAuthURL(t *testing.T) {
+	env := map[string]string{
+		"OAUTH_DISCORD_CLIENT_ID":     "discord-id",
+		"OAUTH_DISCORD_CLIENT_SECRET": "discord-secret",
+	}
+	registry, err := providers.Load(func(key string) string { return env[key] })
+	if err != nil {
+		t.Fatalf("load: %v", err)
+	}
+
+	discord, ok := registry.Get("discord")
+	if !ok {
+		t.Fatal("discord provider missing")
+	}
+	if discord.Name != "Discord" {
+		t.Errorf("name = %q", discord.Name)
+	}
+	if !strings.Contains(strings.ToLower(discord.Description), "message") ||
+		!strings.Contains(strings.ToLower(discord.Description), "reaction") {
+		t.Errorf("description should mention messages and reactions: %q", discord.Description)
+	}
+	if discord.Auth != providers.AuthOAuth2 || discord.OAuth2 == nil {
+		t.Fatalf("discord should be OAuth 2.0: %+v", discord)
+	}
+	if discord.OAuth2.AuthURL != "https://discord.com/oauth2/authorize" {
+		t.Errorf("auth URL = %q", discord.OAuth2.AuthURL)
+	}
+	if discord.OAuth2.TokenURL != "https://discord.com/api/oauth2/token" {
+		t.Errorf("token URL = %q", discord.OAuth2.TokenURL)
+	}
+	for _, scope := range []string{"identify", "email", "guilds"} {
+		found := false
+		for _, candidate := range discord.OAuth2.Scopes {
+			if candidate == scope {
+				found = true
+				break
+			}
+		}
+		if !found {
+			t.Errorf("scope %q missing from %v", scope, discord.OAuth2.Scopes)
+		}
+	}
+	if !discord.Configured() {
+		t.Error("discord should be configured")
+	}
+
+	cfg, err := discord.OAuth2Config("https://api.example.com/providers/discord/callback")
+	if err != nil {
+		t.Fatalf("oauth config: %v", err)
+	}
+	authURL, err := url.Parse(cfg.AuthCodeURL("state"))
+	if err != nil {
+		t.Fatalf("parse auth URL: %v", err)
+	}
+	if authURL.Scheme != "https" || authURL.Host != "discord.com" || authURL.Path != "/oauth2/authorize" {
+		t.Errorf("unexpected auth URL: %s", authURL)
+	}
+	query := authURL.Query()
+	if query.Get("client_id") != "discord-id" {
+		t.Errorf("client_id = %q", query.Get("client_id"))
+	}
+	if query.Get("state") != "state" {
+		t.Errorf("state = %q", query.Get("state"))
+	}
+	if query.Get("redirect_uri") != "https://api.example.com/providers/discord/callback" {
+		t.Errorf("redirect_uri = %q", query.Get("redirect_uri"))
+	}
+	for _, scope := range []string{"identify", "email", "guilds"} {
+		if !strings.Contains(query.Get("scope"), scope) {
+			t.Errorf("scope %q missing from authorization URL: %q", scope, query.Get("scope"))
+		}
+	}
+
+	unconfigured, err := providers.Load(func(string) string { return "" })
+	if err != nil {
+		t.Fatalf("load empty: %v", err)
+	}
+	discord, _ = unconfigured.Get("discord")
+	if discord.Configured() {
+		t.Error("discord should not be configured without credentials")
+	}
+	if _, err := discord.OAuth2Config("https://example.com/callback"); !errors.Is(err, providers.ErrNotConfigured) {
+		t.Errorf("expected ErrNotConfigured, got %v", err)
+	}
+}

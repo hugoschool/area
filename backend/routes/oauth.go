@@ -62,8 +62,9 @@ func NewOAuthHandler(registry *providers.Registry, db *gorm.DB, cfg config.Confi
 
 func defaultFetchers(cfg config.Config) map[string]oauth.Fetcher {
 	return map[string]oauth.Fetcher{
-		"github": oauth.NewGitHubFetcher(cfg.Connectors.GitHubAPIBaseURL),
-		"google": oauth.NewGoogleFetcher(cfg.Connectors.GoogleAPIBaseURL),
+		"discord": oauth.NewDiscordFetcher(cfg.Connectors.DiscordAPIBaseURL),
+		"github":  oauth.NewGitHubFetcher(cfg.Connectors.GitHubAPIBaseURL),
+		"google":  oauth.NewGoogleFetcher(cfg.Connectors.GoogleAPIBaseURL),
 	}
 }
 
