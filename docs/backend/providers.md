@@ -6,17 +6,20 @@ and how to add a new one.
 
 ## Overview
 
-Provider code lives in three packages:
+Provider code lives in four packages:
 
 | Package             | Responsibility                                                                               |
 | ------------------- | -------------------------------------------------------------------------------------------- |
+| `backend/config`    | Loads environment-backed settings, including OAuth provider credentials, once at startup      |
 | `backend/providers` | Declares what a provider is, loads the built-in list, stores them in a registry              |
 | `backend/oauth`     | Turns an OAuth 2.0 access token into a user `Profile` and links it with its token to a user  |
 | `backend/routes`    | Exposes the registry, the account-link flow and the linked-providers endpoint                 |
 
 The flow is: **declaration** (`providers.Provider`) → **registry**
 (`providers.Registry`) → **HTTP** (`routes`) → **identity** (`oauth.Fetcher`) →
-**link and token storage** (`oauth.LinkAccount`).
+**link and token storage** (`oauth.LinkAccount`). Dependencies are built once in
+`main` and passed explicitly through `config.Config`, `routes.Dependencies` and
+the connector runtime.
 
 Executable workflow capabilities (actions, conditions, reactions), their
 parameters and the keys they publish live in `backend/connectors` and are
@@ -119,13 +122,14 @@ providers known by the server. The current list is:
 | `timer`   | `none`      | Time-based triggers and delays           |
 | `webhook` | `none`      | Inbound webhooks and outbound HTTP calls |
 
-On first use, `providers.Default()` loads this list once (via `sync.Once`) with
-`providers.Load(os.Getenv)`:
+At startup, `config.Load(os.Getenv)` reads the environment once and builds the
+OAuth 2.0 credential map for every provider returned by
+`providers.BuiltinOAuth2IDs()`. `main` then calls `providers.Load(credentials)`,
+which:
 
-1. start an empty registry,
-2. for each built-in provider, `applyCredentials` reads its OAuth 2.0 client
-   ID/secret from the environment,
-3. register the provider.
+1. starts an empty registry,
+2. applies the configured client ID/secret to each built-in provider,
+3. registers the provider.
 
 Credentials use `EnvName(providerID, credential)`, which produces
 `OAUTH_<ID>_<CREDENTIAL>` with the ID upper-cased and `-` replaced by `_`:
@@ -137,7 +141,9 @@ Credentials use `EnvName(providerID, credential)`, which produces
 | `google`    | `OAUTH_GOOGLE_CLIENT_ID`     |
 | `google`    | `OAUTH_GOOGLE_CLIENT_SECRET` |
 
-An invalid built-in declaration makes `Default()` panic at startup.
+An invalid built-in declaration makes `providers.Load` return an error and
+`main` panic at startup. The registry is injected explicitly into route handlers
+and the connector runtime; there is no process-wide provider singleton.
 
 ## HTTP routes
 
@@ -201,9 +207,11 @@ issuer — see [auth](./auth.md)) and then link provider access to that account
 using `POST /providers/:provider/link`. The provider link flow never creates a
 user and is deliberately separate from external login.
 
-`OAuthHandler` (in `backend/routes/oauth.go`) is built by `NewOAuthHandler`,
-which reads `PUBLIC_BASE_URL`, `OAUTH_COOKIE_SECURE`, and holds a
-`map[string]oauth.Fetcher` keyed by provider ID.
+`OAuthHandler` (in `backend/routes/oauth.go`) is built by
+`NewOAuthHandler(registry, db, cfg)`. It receives the database handle, JWT
+secret, `PUBLIC_BASE_URL`, `FRONTEND_URL`, cookie policy and a
+`map[string]oauth.Fetcher` keyed by provider ID from the loaded
+`config.Config`; it does not read the environment after startup.
 
 Link (`POST /providers/:provider/link`):
 
@@ -227,7 +235,7 @@ Callback (`GET /providers/:provider/callback`):
 2. find the fetcher for this provider (missing → `501`),
 3. exchange the code for a token (`502` on failure),
 4. `fetcher.Fetch(ctx, token)` to get an `oauth.Profile` (`502` on failure),
-5. `oauth.LinkAccount(ctx, userID, providerID, profile, token)`:
+5. `oauth.LinkAccount(ctx, db, userID, providerID, profile, token)`:
    - `ErrAccountLinked` → `409` (identity already linked to another user),
    - `ErrProviderAlreadyLinked` → `409` (user already has a different identity
      linked for this provider),
@@ -368,17 +376,21 @@ Rules to follow, as in the GitHub fetcher:
 
 ### 4. Register the fetcher
 
-Register it in `NewOAuthHandler` in `backend/routes/oauth.go`:
+Register it in `defaultFetchers` in `backend/routes/oauth.go`:
 
 ```go
-Fetchers: map[string]oauth.Fetcher{
-    "github": oauth.NewGitHubFetcher(""),
-    "gitlab": oauth.NewGitLabFetcher(""),
-},
+func defaultFetchers(cfg config.Config) map[string]oauth.Fetcher {
+    return map[string]oauth.Fetcher{
+        "github": oauth.NewGitHubFetcher(cfg.Connectors.GitHubAPIBaseURL),
+        "gitlab": oauth.NewGitLabFetcher(""),
+    }
+}
 ```
 
 The key **must** match the provider `ID`. A provider without a fetcher is
 rejected at the link step with `501 not implemented` (and again at the callback).
+Provider base URLs come from `config.Connectors`, loaded once from environment
+variables such as `GITHUB_API_BASE_URL` and `GOOGLE_API_BASE_URL`.
 
 ### 5. Configure the provider application
 

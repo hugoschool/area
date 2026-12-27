@@ -3,6 +3,24 @@
 This document describes the workflow model, the execution engine, the public
 API and the semantics that connectors must follow.
 
+## Backend structure
+
+Environment-backed settings are loaded once through `config.Load` and passed
+explicitly to the application. `main` builds the database handle, the provider
+registry, the connector runtime and `routes.Dependencies`; handlers and
+connectors receive these dependencies instead of reading process-wide state.
+
+Inside `backend/workflow`, `Service` is the public API used by HTTP handlers. It
+owns workflow persistence and validation and delegates:
+
+- run queueing, worker execution, leases and pending/stale-run recovery to the
+  run `runner` (`runner.go`);
+- trigger synchronisation, timer/RSS scheduling and provider webhook lifecycle
+  handling to `triggerManager` (`triggers.go`, `rss.go`).
+
+`connectors.Runtime` owns the database handle, provider registry, GitHub API
+base URL and guarded outbound HTTP client configured once at startup.
+
 ## Model
 
 A workflow is owned by one user and contains:
@@ -157,9 +175,10 @@ Webhook semantics:
     `github:push:<repo>:<branch>:<sha>`.
 - The payload repository and branch must match the trigger parameters.
   Workflow event-key deduplication prevents a replay from creating a second run.
-- The GitHub API client uses bounded responses, request timeouts and the shared
-  guarded outbound HTTP client. Repository webhook failures surface to the
-  workflow mutation instead of leaving an enabled workflow unregistered.
+- The GitHub API client uses bounded responses, request timeouts and the
+  connector runtime's guarded outbound HTTP client. Repository webhook failures
+  surface to the workflow mutation instead of leaving an enabled workflow
+  unregistered.
 - Reactions return provider errors as reaction errors. The account token is
   resolved server-side from the user's linked GitHub account and is never written
   to run payloads, step outputs or errors. The webhook secret is stored
@@ -238,10 +257,10 @@ The engine must not treat one occurrence as a new event indefinitely.
   once; missed intervals or cron occurrences are not replayed. When a due cron
   slot fires, its next slot is computed after the current time.
 - **RSS**: the `rss/new_item` action polls a static RSS 2.0 or Atom feed URL on
-  its configured `interval_seconds`. Feed requests use the guarded outbound
-  HTTP client (SSRF checks, timeout, 1 MiB response limit and non-2xx
-  rejection). The first successful poll records the current feed items as a
-  baseline and emits nothing, so enabling a workflow does not replay existing
+  its configured `interval_seconds`. Feed requests use the connector runtime's
+  guarded outbound HTTP client (SSRF checks, timeout, 1 MiB response limit and
+  non-2xx rejection). The first successful poll records the current feed items
+  as a baseline and emits nothing, so enabling a workflow does not replay existing
   entries. Every later poll emits one run per new item (oldest listed item
   first), using the item's RSS `guid`, Atom `id`, link or a stable hash as its
   identifier and `rss:<trigger-node>:<item-id>` as the event key.
@@ -351,9 +370,12 @@ curl -X POST "$WEBHOOK_URL" \
 
 ## Adding a connector
 
-Connectors are registered once at startup by `connectors.Register`. The engine,
-validation and API all read from the same `workflow.Catalog`, so adding a
-capability does not require an engine switch statement.
+Connectors are registered once at startup by `connectors.Register(catalog,
+runtime)`. `routes.NewWorkflowService` builds the `connectors.Runtime` from the
+loaded `config.Config`, database handle and provider registry, with a guarded
+outbound HTTP client configured for the SSRF policy. The engine, validation and
+API all read from the same `workflow.Catalog`, so adding a capability does not
+require an engine switch statement.
 
 This walkthrough adds a fictional `example` service with:
 
@@ -417,7 +439,7 @@ import (
     "github.com/hugoschool/area/backend/workflow"
 )
 
-func registerExample(catalog *workflow.Catalog) error {
+func registerExample(catalog *workflow.Catalog, runtime *Runtime) error {
     if err := catalog.RegisterAction(workflow.ActionDefinition{
         Service:         "example",
         Name:            "event_received",
@@ -452,18 +474,17 @@ func registerExample(catalog *workflow.Catalog) error {
             {Key: "delivered", Type: workflow.PublishBoolean, Description: "Delivery result."},
             {Key: "message_id", Type: workflow.PublishString, Description: "Provider-side identifier."},
         },
-    }, workflow.ReactionFunc(sendExampleMessage))
+    }, workflow.ReactionFunc(runtime.sendExampleMessage))
 }
 
-func sendExampleMessage(ctx context.Context, node workflow.NodeContext) (map[string]any, error) {
+func (r *Runtime) sendExampleMessage(ctx context.Context, node workflow.NodeContext) (map[string]any, error) {
     message, _ := node.Node.Params["message"].(string)
     if strings.TrimSpace(message) == "" {
         return nil, fmt.Errorf("example: message is required")
     }
 
-    // Replace this block with the real API call. When making an HTTP request,
-    // use the package's guarded outbound client so timeouts and the SSRF guard
-    // apply.
+    // Replace this block with the real API call. Use r.client for outbound HTTP
+    // requests so the configured timeout, size limits and SSRF guard apply.
     _ = ctx
 
     return map[string]any{
@@ -505,14 +526,14 @@ Important rules:
 Update `backend/connectors/connectors.go`:
 
 ```go
-func Register(catalog *workflow.Catalog) error {
-    if err := registerWebhook(catalog); err != nil {
+func Register(catalog *workflow.Catalog, runtime *Runtime) error {
+    if err := registerWebhook(catalog, runtime); err != nil {
         return err
     }
     if err := registerTimer(catalog); err != nil {
         return err
     }
-    if err := registerExample(catalog); err != nil {
+    if err := registerExample(catalog, runtime); err != nil {
         return err
     }
     return registerCoreConditions(catalog)
@@ -576,7 +597,7 @@ Add a test that registers the definitions:
 ```go
 func TestRegisterExample(t *testing.T) {
     catalog := workflow.NewCatalog()
-    if err := registerExample(catalog); err != nil {
+    if err := registerExample(catalog, NewRuntime(Dependencies{})); err != nil {
         t.Fatalf("register example: %v", err)
     }
     if _, ok := catalog.Action("example", "event_received"); !ok {
