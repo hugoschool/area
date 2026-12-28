@@ -130,6 +130,7 @@
                 "timer": "Timer",
                 "core": "Core",
                 "github": "GitHub",
+                "google": "Google",
                 "discord": "Discord",
                 "rss": "RSS / Atom"
             },
@@ -218,6 +219,57 @@
                             },
                             "emoji": {
                                 "label": "Emoji"
+                            }
+                        }
+                    }
+                },
+                "google": {
+                    "email_received": {
+                        "name": "Email received",
+                        "description": "Starts when a new email arrives in the inbox of the linked Google account.",
+                        "params": {
+                            "from": {
+                                "label": "From contains"
+                            },
+                            "subject": {
+                                "label": "Subject contains"
+                            }
+                        }
+                    },
+                    "event_created": {
+                        "name": "Calendar event created",
+                        "description": "Starts when a new event is created in the primary Google Calendar."
+                    },
+                    "send_email": {
+                        "name": "Send email",
+                        "description": "Sends a plain-text email from the linked Gmail account.",
+                        "params": {
+                            "to": {
+                                "label": "To"
+                            },
+                            "subject": {
+                                "label": "Subject"
+                            },
+                            "body": {
+                                "label": "Body"
+                            }
+                        }
+                    },
+                    "create_event": {
+                        "name": "Create calendar event",
+                        "description": "Creates an event in the primary Google Calendar of the linked account.",
+                        "params": {
+                            "summary": {
+                                "label": "Title"
+                            },
+                            "description": {
+                                "label": "Description"
+                            },
+                            "start": {
+                                "label": "Start (RFC 3339)"
+                            },
+                            "duration_minutes": {
+                                "label": "Duration (minutes)"
                             }
                         }
                     }

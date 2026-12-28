@@ -130,6 +130,7 @@
                 "timer": "Minuteur",
                 "core": "Cœur",
                 "github": "GitHub",
+                "google": "Google",
                 "discord": "Discord",
                 "rss": "RSS / Atom"
             },
@@ -218,6 +219,57 @@
                             },
                             "emoji": {
                                 "label": "Emoji"
+                            }
+                        }
+                    }
+                },
+                "google": {
+                    "email_received": {
+                        "name": "E-mail reçu",
+                        "description": "Se déclenche lorsqu'un nouvel e-mail arrive dans la boîte de réception du compte Google lié.",
+                        "params": {
+                            "from": {
+                                "label": "Expéditeur contient"
+                            },
+                            "subject": {
+                                "label": "Objet contient"
+                            }
+                        }
+                    },
+                    "event_created": {
+                        "name": "Événement Agenda créé",
+                        "description": "Se déclenche lorsqu'un nouvel événement est créé dans l'Agenda Google principal."
+                    },
+                    "send_email": {
+                        "name": "Envoyer un e-mail",
+                        "description": "Envoie un e-mail en texte brut depuis le compte Gmail lié.",
+                        "params": {
+                            "to": {
+                                "label": "À"
+                            },
+                            "subject": {
+                                "label": "Objet"
+                            },
+                            "body": {
+                                "label": "Corps"
+                            }
+                        }
+                    },
+                    "create_event": {
+                        "name": "Créer un événement Agenda",
+                        "description": "Crée un événement dans l'Agenda Google principal du compte lié.",
+                        "params": {
+                            "summary": {
+                                "label": "Titre"
+                            },
+                            "description": {
+                                "label": "Description"
+                            },
+                            "start": {
+                                "label": "Début (RFC 3339)"
+                            },
+                            "duration_minutes": {
+                                "label": "Durée (minutes)"
                             }
                         }
                     }
