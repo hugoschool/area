@@ -71,8 +71,9 @@ Three authorization flows exist:
   https://discord.com/oauth2/authorize?client_id=<client-id>&permissions=68672&scope=bot
   ```
 
-  The API requires a bearer token, returns `503` when credentials are missing
-  and `400` when the provider is unknown, not OAuth 2.0 or not installable. The
+  The API requires a bearer token, returns `503` when credentials are missing,
+  `403` when the service is disabled by an administrator, and `400` when the
+  provider is unknown, not OAuth 2.0 or not installable. The
   URL never includes the client secret and does not set an OAuth state cookie.
   `GET /providers` reports `installable: true` for Discord.
 

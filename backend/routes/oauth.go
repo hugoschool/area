@@ -164,17 +164,28 @@ func (h *OAuthHandler) Link(c *gin.Context) {
 // @Success 200 {object} oauthInstallResponse
 // @Failure 400 {object} errorResponse
 // @Failure 401 {object} errorResponse
+// @Failure 403 {object} errorResponse
 // @Failure 500 {object} errorResponse
 // @Failure 503 {object} errorResponse
 // @Router /providers/{provider}/install [post]
 func (h *OAuthHandler) Install(c *gin.Context) {
-	provider, _, ok := h.provider(c)
+	provider, providerID, ok := h.provider(c)
 	if !ok {
 		return
 	}
 
 	if _, ok := currentUser(c); !ok {
 		c.JSON(http.StatusUnauthorized, errorResponse{Error: "missing bearer token"})
+		return
+	}
+
+	disabled, err := admin.IsServiceDisabled(c.Request.Context(), h.DB, providerID)
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, errorResponse{Error: "internal error"})
+		return
+	}
+	if disabled {
+		c.JSON(http.StatusForbidden, errorResponse{Error: "provider is disabled"})
 		return
 	}
 

@@ -902,6 +902,7 @@ func TestOAuthExternalLoginDoesNotIncludeBotScope(t *testing.T) {
 
 func newInstallTestHandler(t *testing.T, configured bool) *routes.OAuthHandler {
 	t.Helper()
+	setup(t)
 
 	discord := &providers.OAuth2Config{
 		AuthURL:  "https://discord.example/authorize",
@@ -939,7 +940,7 @@ func newInstallTestHandler(t *testing.T, configured bool) *routes.OAuthHandler {
 		}
 	}
 
-	handler := routes.NewOAuthHandler(registry, nil, config.Config{})
+	handler := routes.NewOAuthHandler(registry, testDB(t), config.Config{})
 	handler.PublicBaseURL = "http://localhost:8080"
 	handler.FrontendURL = "http://frontend.example"
 	handler.CookieSecure = false
@@ -951,7 +952,7 @@ func TestOAuthInstallRequiresAuthentication(t *testing.T) {
 
 	handler := newInstallTestHandler(t, true)
 	router := gin.New()
-	router.POST("/providers/:provider/install", routes.AuthMiddleware(nil, "test-secret"), handler.Install)
+	router.POST("/providers/:provider/install", routes.AuthMiddleware(handler.DB, "test-secret"), handler.Install)
 
 	w := doRequest(router, http.MethodPost, "/providers/discord/install", "", nil)
 	if w.Code != http.StatusUnauthorized {
@@ -1019,5 +1020,33 @@ func TestOAuthInstallReturnsServiceUnavailableWhenUnconfigured(t *testing.T) {
 	}
 	if strings.Contains(w.Body.String(), "discord-install-secret") {
 		t.Fatalf("unconfigured response leaks secret: %s", w.Body.String())
+	}
+}
+
+func TestOAuthInstallRejectsDisabledService(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+
+	handler := newInstallTestHandler(t, true)
+	clearDisabled := func() {
+		t.Helper()
+		if err := testDB(t).Where("service = ?", "discord").Delete(&models.DisabledService{}).Error; err != nil {
+			t.Fatalf("clear disabled service: %v", err)
+		}
+	}
+	clearDisabled()
+	t.Cleanup(clearDisabled)
+	if err := testDB(t).Create(&models.DisabledService{Service: "discord", DisabledAt: time.Now().UTC()}).Error; err != nil {
+		t.Fatalf("disable discord: %v", err)
+	}
+
+	router := gin.New()
+	router.POST("/providers/:provider/install", oauthFakeUserContext(42), handler.Install)
+
+	w := doRequest(router, http.MethodPost, "/providers/discord/install", "", nil)
+	if w.Code != http.StatusForbidden {
+		t.Fatalf("expected %d, got %d: %s", http.StatusForbidden, w.Code, w.Body.String())
+	}
+	if strings.Contains(w.Body.String(), "discord-install-secret") {
+		t.Fatalf("disabled response leaks secret: %s", w.Body.String())
 	}
 }
