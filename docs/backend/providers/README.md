@@ -161,7 +161,7 @@ providers known by the server. The current list is:
 | --------- | ----------- | ---------------------------------------- | ------------- |
 | `discord` | `oauth2`    | Discord messages and reactions           | [Discord](./discord.md) |
 | `github`  | `oauth2`    | Repositories, issues and pull requests   | [GitHub](./github.md) |
-| `google`  | `oauth2`    | Google account and calendar events       | [Google](./google.md) |
+| `google`  | `oauth2`    | Gmail and Google Calendar events/actions | [Google](./google.md) |
 | `rss`     | `none`      | Public feeds and their new items         | [Built-in services](../workflows/builtin.md#rss) |
 | `timer`   | `none`      | Time-based triggers and delays           | [Built-in services](../workflows/builtin.md#timer) |
 | `webhook` | `none`      | Inbound webhooks and outbound HTTP calls | [Built-in services](../workflows/builtin.md#webhook) |

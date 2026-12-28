@@ -48,6 +48,18 @@ described in [workflows/README.md](./README.md).
   so providers can invalidate per-user local caches (Discord clears cached guild
   membership results).
 
+Events may optionally target one user (`ProviderEvent.UserID`) and source
+account (`ProviderEvent.AccountID`). Targeted events are persisted with
+`target_user_id` and `target_account_id` in `workflow_provider_event_outbox`
+and are dispatched only to enabled workflows owned by that user while the
+matching OAuth account still exists; unlink deletes pending events through the
+account foreign key. Untargeted events keep the existing fan-out and validation
+behaviour. Account-private pollers such as Google use targeting, and store
+opaque per-account pagination/sync state in `workflow_provider_cursors`
+(deleted with the OAuth account and reset when no enabled workflow subscribes
+to that resource). Polling cursors advance only after events are durably
+enqueued; replays are absorbed by event key deduplication.
+
 ## Event ingestion and the durable outbox
 
 Sources hand events to `Service.EnqueueProviderEvent`, which performs a fast
