@@ -11,6 +11,8 @@ import (
 	"sync"
 	"testing"
 
+	"golang.org/x/oauth2"
+
 	"github.com/hugoschool/area/backend/models"
 	"github.com/hugoschool/area/backend/workflow"
 )
@@ -436,6 +438,18 @@ func TestDiscordChannelAccessRejectsNonMessageChannelTypes(t *testing.T) {
 				t.Fatalf("expected non message-capable channel error, got %v", err)
 			}
 		})
+	}
+}
+
+func TestDiscordRefreshWithoutRefreshTokenIsPermanent(t *testing.T) {
+	r := &Runtime{}
+	_, err := r.discordRefreshOAuthToken(context.Background(), &oauth2.Token{AccessToken: "expired"}, "expired", "")
+	if err == nil || !strings.Contains(err.Error(), "relink Discord") {
+		t.Fatalf("expected permanent relink error, got %v", err)
+	}
+	var transient *discordTransientError
+	if errors.As(err, &transient) {
+		t.Fatalf("missing refresh token must not be transient: %v", err)
 	}
 }
 

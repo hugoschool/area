@@ -660,6 +660,9 @@ func (r *Runtime) discordAccessTokenLocked(ctx context.Context, conn *sql.Conn, 
 }
 
 func (r *Runtime) discordRefreshOAuthToken(ctx context.Context, stored *oauth2.Token, oldAccess, oldRefresh string) (*oauth2.Token, error) {
+	if stored == nil || strings.TrimSpace(stored.RefreshToken) == "" {
+		return nil, errors.New("discord: linked Discord account has no refresh token; relink Discord")
+	}
 	if r.providers == nil {
 		return nil, errors.New("discord: provider is not registered")
 	}
