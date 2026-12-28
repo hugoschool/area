@@ -29,8 +29,18 @@ Register these callback URLs in the Google OAuth application:
 <PUBLIC_BASE_URL>/providers/google/callback        # account linking
 ```
 
-Enable the **Gmail API** and **Google Calendar API** in the Google Cloud
-project owning the OAuth client. The provider requests these scopes:
+### Enable Google Cloud APIs
+
+In the [Google Cloud Console](https://console.cloud.google.com/), select the
+project that owns the OAuth client, open **APIs & Services > Library**, and
+enable these APIs:
+
+- **Gmail API** (`gmail.googleapis.com`) for `email_received` polling and the
+  `send_email` reaction;
+- **Google Calendar API** (`www.googleapis.com/calendar/v3`) for
+  `event_created` polling and the `create_event` reaction.
+
+The provider requests these OAuth scopes:
 
 - `openid` and `email` for login identity;
 - `https://www.googleapis.com/auth/calendar.events`;
