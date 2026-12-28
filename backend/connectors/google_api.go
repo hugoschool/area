@@ -20,8 +20,9 @@ const (
 	defaultGoogleGmailAPIBase    = "https://gmail.googleapis.com/gmail/v1"
 	defaultGoogleCalendarAPIBase = "https://www.googleapis.com/calendar/v3"
 	googleAPITimeout             = 15 * time.Second
-	googleMaxResponseBytes       = 2 << 20
-	googleMaxEmailBodyBytes      = 256 << 10
+	// Calendar pages and full Gmail messages can legitimately exceed 2 MiB.
+	googleMaxResponseBytes  = 8 << 20
+	googleMaxEmailBodyBytes = 256 << 10
 )
 
 type googleAPIError struct {

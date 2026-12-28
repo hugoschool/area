@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"net/http"
 	"strings"
 	"time"
 
@@ -272,8 +273,16 @@ func googlePermanentPollFailure(err error) bool {
 		return false
 	}
 	var apiErr *googleAPIError
-	if errors.As(err, &apiErr) && (apiErr.scopeMissing() || apiErr.Status == 403) {
-		return true
+	if errors.As(err, &apiErr) {
+		if apiErr.scopeMissing() {
+			return true
+		}
+		if apiErr.rateLimited() {
+			return false
+		}
+		if apiErr.Status == http.StatusForbidden {
+			return true
+		}
 	}
 	return strings.Contains(strings.ToLower(err.Error()), "relink google")
 }

@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"net/url"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 
@@ -17,8 +18,9 @@ import (
 )
 
 const (
-	googleCalendarPollPageLimit = 200
-	googleCalendarOverlap       = 5 * time.Minute
+	googleCalendarPollPageLimit   = 200
+	googleCalendarPollPageResults = 500
+	googleCalendarOverlap         = 5 * time.Minute
 )
 
 type googleCalendarEvent struct {
@@ -113,7 +115,7 @@ func (r *Runtime) googleCalendarListEvents(ctx context.Context, accessToken, syn
 		query := url.Values{}
 		query.Set("singleEvents", "true")
 		query.Set("showDeleted", "true")
-		query.Set("maxResults", "2500")
+		query.Set("maxResults", strconv.Itoa(googleCalendarPollPageResults))
 		if syncToken != "" {
 			query.Set("syncToken", syncToken)
 		}

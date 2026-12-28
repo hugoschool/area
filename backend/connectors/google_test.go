@@ -4,10 +4,12 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -351,5 +353,141 @@ func TestGoogleCalendarPollingEmitsOnlyNewEvents(t *testing.T) {
 	}
 	if len(events) != 1 || events[0].Payload["event_id"] != "new" || events[0].UserID != user.ID {
 		t.Fatalf("unexpected events %+v", events)
+	}
+}
+
+func TestGooglePermanentPollFailureClassification(t *testing.T) {
+	tests := []struct {
+		name string
+		err  error
+		want bool
+	}{
+		{name: "nil", err: nil, want: false},
+		{name: "context canceled", err: context.Canceled, want: false},
+		{name: "missing scope", err: &googleAPIError{Status: http.StatusForbidden, Reason: "insufficientPermissions"}, want: true},
+		{name: "forbidden rate limit", err: &googleAPIError{Status: http.StatusForbidden, Reason: "rateLimitExceeded"}, want: false},
+		{name: "forbidden user rate limit", err: &googleAPIError{Status: http.StatusForbidden, Reason: "userRateLimitExceeded"}, want: false},
+		{name: "forbidden quota", err: &googleAPIError{Status: http.StatusForbidden, Reason: "quotaExceeded"}, want: false},
+		{name: "forbidden generic", err: &googleAPIError{Status: http.StatusForbidden, Message: "forbidden"}, want: true},
+		{name: "too many requests", err: &googleAPIError{Status: http.StatusTooManyRequests}, want: false},
+		{name: "backend error", err: &googleAPIError{Status: http.StatusBadGateway}, want: false},
+		{name: "transient relink", err: markProviderTransient(errors.New("google: temporary error; relink Google")), want: false},
+		{name: "refresh relink", err: errors.New("google: linked Google account has no refresh token; relink Google"), want: true},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			if got := googlePermanentPollFailure(test.err); got != test.want {
+				t.Fatalf("googlePermanentPollFailure(%v) = %v, want %v", test.err, got, test.want)
+			}
+		})
+	}
+}
+
+func TestGoogleCalendarListUsesBoundedPageAndAcceptsLargeResponse(t *testing.T) {
+	largeSummary := strings.Repeat("a", (2<<20)+1024)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/calendar/calendars/primary/events" {
+			http.NotFound(w, r)
+			return
+		}
+		query := r.URL.Query()
+		if got := query.Get("maxResults"); got != fmt.Sprint(googleCalendarPollPageResults) {
+			t.Errorf("maxResults = %q, want %d", got, googleCalendarPollPageResults)
+		}
+		if query.Get("singleEvents") != "true" || query.Get("showDeleted") != "true" {
+			t.Errorf("unexpected query: %s", r.URL.RawQuery)
+		}
+		_, _ = fmt.Fprintf(w, `{"items":[{"id":"big","status":"confirmed","summary":%q,"created":"2026-01-01T00:00:00Z"}],"nextSyncToken":"sync-big"}`, largeSummary)
+	}))
+	t.Cleanup(server.Close)
+
+	runtime := NewRuntime(Dependencies{GoogleCalendarAPIBaseURL: server.URL + "/calendar", AllowPrivateTargets: true})
+	listed, err := runtime.googleCalendarListEvents(context.Background(), "token", "")
+	if err != nil {
+		t.Fatalf("list events: %v", err)
+	}
+	if len(listed.Items) != 1 {
+		t.Fatalf("items = %d, want 1", len(listed.Items))
+	}
+	if listed.Items[0].Summary != largeSummary || listed.NextSyncToken != "sync-big" {
+		t.Fatalf("unexpected list result: summary_len=%d next=%q", len(listed.Items[0].Summary), listed.NextSyncToken)
+	}
+}
+
+func TestGoogleAccountTokenRefreshConcurrentRefreshIsSerialized(t *testing.T) {
+	db := setupDiscordTestDB(t)
+	user := createDiscordTestUser(t, db)
+	expired := time.Now().Add(-time.Hour)
+	account := models.OAuthAccount{
+		UserID:         user.ID,
+		Provider:       googleService,
+		ProviderUserID: fmt.Sprintf("google-concurrent-refresh-%d", time.Now().UnixNano()),
+		AccessToken:    "expired-access",
+		RefreshToken:   "refresh-old",
+		TokenType:      "Bearer",
+		TokenExpiry:    &expired,
+	}
+	if err := db.Create(&account).Error; err != nil {
+		t.Fatalf("create google account: %v", err)
+	}
+	t.Cleanup(func() { db.Where("id = ?", account.ID).Delete(&models.OAuthAccount{}) })
+
+	var tokenCalls atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		tokenCalls.Add(1)
+		time.Sleep(100 * time.Millisecond)
+		if err := r.ParseForm(); err != nil || r.Form.Get("grant_type") != "refresh_token" || r.Form.Get("refresh_token") != "refresh-old" {
+			t.Errorf("unexpected token form: %v", r.Form)
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"access_token":"fresh-access","token_type":"Bearer","refresh_token":"refresh-new","expires_in":3600}`))
+	}))
+	t.Cleanup(server.Close)
+
+	registry := providers.NewRegistry()
+	if err := registry.Register(providers.Provider{
+		ID: "google", Name: "Google", Auth: providers.AuthOAuth2,
+		OAuth2: &providers.OAuth2Config{
+			ClientID: "client", ClientSecret: "secret",
+			AuthURL: server.URL + "/auth", TokenURL: server.URL + "/token",
+			Scopes: []string{"email"},
+		},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	runtime := NewRuntime(Dependencies{DB: db, Providers: registry, AllowPrivateTargets: true})
+
+	var wg sync.WaitGroup
+	errs := make(chan error, 4)
+	for i := 0; i < 4; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			token, err := runtime.accountTokenForProvider(context.Background(), user.ID, account.ID, googleService, "")
+			if err != nil {
+				errs <- err
+				return
+			}
+			if token != "fresh-access" {
+				errs <- fmt.Errorf("token = %q, want fresh-access", token)
+			}
+		}()
+	}
+	wg.Wait()
+	close(errs)
+	for err := range errs {
+		if err != nil {
+			t.Fatalf("concurrent token refresh: %v", err)
+		}
+	}
+	if calls := tokenCalls.Load(); calls != 1 {
+		t.Fatalf("token endpoint calls = %d, want 1", calls)
+	}
+	var updated models.OAuthAccount
+	if err := db.First(&updated, account.ID).Error; err != nil {
+		t.Fatal(err)
+	}
+	if updated.AccessToken != "fresh-access" || updated.RefreshToken != "refresh-new" {
+		t.Fatalf("tokens not persisted: %+v", updated)
 	}
 }

@@ -60,7 +60,7 @@ func builtins() []Provider {
 		{
 			ID:          "google",
 			Name:        "Google",
-			Description: "Google account and calendar events.",
+			Description: "Gmail and Google Calendar events and actions.",
 			Auth:        AuthOAuth2,
 			OAuth2: &OAuth2Config{
 				AuthURL:  "https://accounts.google.com/o/oauth2/v2/auth",
