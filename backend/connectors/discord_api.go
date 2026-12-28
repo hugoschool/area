@@ -593,59 +593,70 @@ func (r *Runtime) discordAccessTokenForAccount(ctx context.Context, userID, acco
 }
 
 func (r *Runtime) discordAccessTokenLocked(ctx context.Context, conn *sql.Conn, userID, accountID int64) (string, error) {
-	var accessToken, refreshToken, tokenType string
-	var expiry sql.NullTime
-	err := conn.QueryRowContext(ctx,
-		"SELECT access_token, refresh_token, token_type, token_expiry FROM oauth_accounts WHERE id = $1 AND user_id = $2 AND provider = $3",
-		accountID, userID, discordService,
-	).Scan(&accessToken, &refreshToken, &tokenType, &expiry)
-	if err != nil {
-		if errors.Is(err, sql.ErrNoRows) {
-			return "", errors.New("discord: a linked Discord account is required")
+	for attempt := 0; attempt < 2; attempt++ {
+		var accessToken, refreshToken, tokenType string
+		var expiry sql.NullTime
+		err := conn.QueryRowContext(ctx,
+			"SELECT access_token, refresh_token, token_type, token_expiry FROM oauth_accounts WHERE id = $1 AND user_id = $2 AND provider = $3",
+			accountID, userID, discordService,
+		).Scan(&accessToken, &refreshToken, &tokenType, &expiry)
+		if err != nil {
+			if errors.Is(err, sql.ErrNoRows) {
+				return "", errors.New("discord: a linked Discord account is required")
+			}
+			return "", markDiscordTransient(errors.New("discord: loading linked Discord account failed"))
 		}
-		return "", markDiscordTransient(errors.New("discord: loading linked Discord account failed"))
-	}
-	stored := &oauth2.Token{
-		AccessToken:  accessToken,
-		RefreshToken: refreshToken,
-		TokenType:    tokenType,
-	}
-	if expiry.Valid {
-		stored.Expiry = expiry.Time
-	}
-	if !discordTokenNeedsRefresh(stored) {
-		return stored.AccessToken, nil
-	}
-	fresh, err := r.discordRefreshOAuthToken(ctx, stored, accessToken, refreshToken)
-	if err != nil {
-		return "", err
-	}
-	var expiryArg any
-	if !fresh.Expiry.IsZero() {
-		expiryArg = fresh.Expiry.UTC()
-	}
-	saveCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), discordTokenSaveTimeout)
-	defer cancel()
-	result, err := conn.ExecContext(saveCtx,
-		`UPDATE oauth_accounts
-		 SET access_token = $1::text,
-		     refresh_token = CASE WHEN $2::text <> '' THEN $2::text ELSE refresh_token END,
-		     token_type = CASE WHEN $3::text <> '' THEN $3::text ELSE token_type END,
-		     token_expiry = $4::timestamptz
-		 WHERE id = $5 AND user_id = $6 AND provider = $7`,
-		fresh.AccessToken, fresh.RefreshToken, fresh.TokenType, expiryArg, accountID, userID, discordService,
-	)
-	if err != nil {
-		discardDiscordConn(conn)
-		return "", markDiscordTransient(errors.New("discord: saving refreshed linked account token failed"))
-	}
-	affected, err := result.RowsAffected()
-	if err != nil || affected == 0 {
+		stored := &oauth2.Token{
+			AccessToken:  accessToken,
+			RefreshToken: refreshToken,
+			TokenType:    tokenType,
+		}
+		if expiry.Valid {
+			stored.Expiry = expiry.Time
+		}
+		if !discordTokenNeedsRefresh(stored) {
+			return stored.AccessToken, nil
+		}
+		fresh, err := r.discordRefreshOAuthToken(ctx, stored, accessToken, refreshToken)
+		if err != nil {
+			return "", err
+		}
+		var expiryArg any
+		if !fresh.Expiry.IsZero() {
+			expiryArg = fresh.Expiry.UTC()
+		}
+		saveCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), discordTokenSaveTimeout)
+		result, err := conn.ExecContext(saveCtx,
+			`UPDATE oauth_accounts
+			 SET access_token = $1::text,
+			     refresh_token = CASE WHEN $2::text <> '' THEN $2::text ELSE refresh_token END,
+			     token_type = CASE WHEN $3::text <> '' THEN $3::text ELSE token_type END,
+			     token_expiry = $4::timestamptz
+			 WHERE id = $5 AND user_id = $6 AND provider = $7
+			   AND access_token = $8::text AND refresh_token = $9::text`,
+			fresh.AccessToken, fresh.RefreshToken, fresh.TokenType, expiryArg,
+			accountID, userID, discordService, accessToken, refreshToken,
+		)
+		cancel()
+		if err != nil {
+			discardDiscordConn(conn)
+			return "", markDiscordTransient(errors.New("discord: saving refreshed linked account token failed"))
+		}
+		affected, err := result.RowsAffected()
+		if err != nil {
+			discardDiscordConn(conn)
+			return "", markDiscordTransient(errors.New("discord: checking refreshed linked account token update failed"))
+		}
+		if affected == 0 {
+			// A concurrent re-link or token save changed the row. Re-read it so
+			// the newer token is preserved instead of overwriting it.
+			invalidateDiscordUserCache(userID)
+			continue
+		}
 		invalidateDiscordUserCache(userID)
-		return "", errors.New("discord: a linked Discord account is required")
+		return fresh.AccessToken, nil
 	}
-	invalidateDiscordUserCache(userID)
-	return fresh.AccessToken, nil
+	return "", markDiscordTransient(errors.New("discord: linked account token changed during refresh; retry"))
 }
 
 func (r *Runtime) discordRefreshOAuthToken(ctx context.Context, stored *oauth2.Token, oldAccess, oldRefresh string) (*oauth2.Token, error) {
