@@ -17,6 +17,14 @@ type ProviderEvent struct {
 	Occurrence string
 	Payload    map[string]any
 	ReceivedAt time.Time
+	// UserID optionally restricts the event to workflows owned by that user.
+	// Providers with account-private events (such as email) set it; public
+	// events such as Discord gateway messages leave it zero.
+	UserID int64
+	// AccountID optionally identifies the linked provider account that produced
+	// an account-private event. It is validated during dispatch and removed
+	// with the OAuth account when the user unlinks it.
+	AccountID int64
 }
 
 // ProviderEventRequest is passed to a trigger handler to decide whether a
@@ -27,6 +35,8 @@ type ProviderEventRequest struct {
 	Occurrence string
 	Payload    map[string]any
 	ReceivedAt time.Time
+	UserID     int64
+	AccountID  int64
 }
 
 // ProviderEventMatch is the normalized event to trigger a workflow with.

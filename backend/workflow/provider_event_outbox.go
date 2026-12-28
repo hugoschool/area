@@ -29,13 +29,24 @@ func (s *Store) EnqueueProviderEvent(ctx context.Context, event ProviderEvent) e
 	if event.ReceivedAt.IsZero() {
 		event.ReceivedAt = now
 	}
+	var targetUserID, targetAccountID *int64
+	if event.UserID > 0 {
+		id := event.UserID
+		targetUserID = &id
+	}
+	if event.AccountID > 0 {
+		id := event.AccountID
+		targetAccountID = &id
+	}
 	record := models.ProviderEventOutbox{
-		Service:     event.Service,
-		Event:       event.Event,
-		Occurrence:  event.Occurrence,
-		Payload:     cloneMap(event.Payload),
-		ReceivedAt:  event.ReceivedAt,
-		AvailableAt: now,
+		Service:         event.Service,
+		TargetUserID:    targetUserID,
+		TargetAccountID: targetAccountID,
+		Event:           event.Event,
+		Occurrence:      event.Occurrence,
+		Payload:         cloneMap(event.Payload),
+		ReceivedAt:      event.ReceivedAt,
+		AvailableAt:     now,
 	}
 	return s.db.WithContext(ctx).Create(&record).Error
 }
@@ -353,12 +364,21 @@ func (s *Service) processOutboxBatch(ctx context.Context, events []models.Provid
 			s.releaseOutboxEvents(events[index:])
 			return false
 		}
+		var targetUserID, targetAccountID int64
+		if record.TargetUserID != nil {
+			targetUserID = *record.TargetUserID
+		}
+		if record.TargetAccountID != nil {
+			targetAccountID = *record.TargetAccountID
+		}
 		event := ProviderEvent{
 			Service:    record.Service,
 			Event:      record.Event,
 			Occurrence: record.Occurrence,
 			Payload:    record.Payload,
 			ReceivedAt: record.ReceivedAt,
+			UserID:     targetUserID,
+			AccountID:  targetAccountID,
 		}
 		dispatchErr := s.DispatchProviderEvent(batchCtx, event)
 		keeper.remove(record.ID)
