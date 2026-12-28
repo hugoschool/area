@@ -400,9 +400,10 @@ func isProviderValidationDenied(err error) bool {
 
 // DispatchProviderEvent sends a provider event to every enabled workflow whose
 // TriggerEvent action uses the event's service. Disabled/deleted workflows,
-// unmatched events, duplicate events and ValidationError validation denials are
-// permanent skips. Transient failures are aggregated and returned so the
-// outbox retries them with backoff; workflow_event_keys makes retries safe.
+// disabled users/services, unmatched events, duplicate events and
+// ValidationError validation denials are permanent skips. Transient failures
+// are aggregated and returned so the outbox retries them with backoff;
+// workflow_event_keys makes retries safe.
 func (s *Service) DispatchProviderEvent(ctx context.Context, event ProviderEvent) error {
 	event.Service = strings.TrimSpace(event.Service)
 	if event.Service == "" {
@@ -518,7 +519,7 @@ func (s *Service) DispatchProviderEvent(ctx context.Context, event ProviderEvent
 		}
 		for _, match := range unseen {
 			if _, _, err := s.triggerGraph(ctx, graph, trigger, event.Service, match.EventKey, match.Payload, true); err != nil {
-				if errors.Is(err, ErrDisabled) {
+				if errors.Is(err, ErrDisabled) || errors.Is(err, ErrUserDisabled) || errors.Is(err, ErrServiceDisabled) {
 					continue
 				}
 				if ctx.Err() != nil {

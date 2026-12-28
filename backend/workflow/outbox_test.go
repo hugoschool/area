@@ -537,6 +537,68 @@ func TestDispatchProviderEventClassifiesValidatorOutcomes(t *testing.T) {
 	}
 }
 
+func TestDispatchProviderEventSkipsDisabledServiceAndUser(t *testing.T) {
+	db := workflowTestDB(t)
+	catalog := NewCatalog()
+	registerOutboxTestCatalog(catalog, ProviderEventHandlerFunc(func(_ context.Context, request ProviderEventRequest) ([]ProviderEventMatch, error) {
+		id, _ := request.Payload["id"].(string)
+		return []ProviderEventMatch{{EventKey: "test:disabled:" + id, Payload: map[string]any{"id": id}}}, nil
+	}), nil)
+	service := NewService(db, catalog, Options{Sync: true})
+
+	t.Run("disabled service is a permanent skip", func(t *testing.T) {
+		user := createRollbackTestUser(t)
+		view, err := service.CreateWorkflow(context.Background(), user.ID, outboxTestWorkflowInput(fmt.Sprintf("disabled service %d", time.Now().UnixNano())))
+		if err != nil {
+			t.Fatalf("create workflow: %v", err)
+		}
+		t.Cleanup(func() { _ = service.store.DeleteWorkflow(context.Background(), user.ID, view.ID) })
+		if err := db.Where("service = ?", "test").Delete(&models.DisabledService{}).Error; err != nil {
+			t.Fatalf("clear disabled service: %v", err)
+		}
+		t.Cleanup(func() { db.Where("service = ?", "test").Delete(&models.DisabledService{}) })
+		if err := db.Create(&models.DisabledService{Service: "test", DisabledAt: time.Now().UTC()}).Error; err != nil {
+			t.Fatalf("disable test service: %v", err)
+		}
+		if err := service.DispatchProviderEvent(context.Background(), ProviderEvent{
+			Service: "test", Event: "EVENT", Payload: map[string]any{"id": "disabled-service"},
+		}); err != nil {
+			t.Fatalf("disabled service event should be skipped, got %v", err)
+		}
+		runs, err := service.ListRuns(context.Background(), user.ID, view.ID, 10)
+		if err != nil {
+			t.Fatalf("list runs: %v", err)
+		}
+		if len(runs) != 0 {
+			t.Fatalf("disabled service created %d runs", len(runs))
+		}
+	})
+
+	t.Run("disabled user is a permanent skip", func(t *testing.T) {
+		user := createRollbackTestUser(t)
+		view, err := service.CreateWorkflow(context.Background(), user.ID, outboxTestWorkflowInput(fmt.Sprintf("disabled user %d", time.Now().UnixNano())))
+		if err != nil {
+			t.Fatalf("create workflow: %v", err)
+		}
+		t.Cleanup(func() { _ = service.store.DeleteWorkflow(context.Background(), user.ID, view.ID) })
+		if err := db.Model(&models.User{}).Where("id = ?", user.ID).Update("disabled", true).Error; err != nil {
+			t.Fatalf("disable user: %v", err)
+		}
+		if err := service.DispatchProviderEvent(context.Background(), ProviderEvent{
+			Service: "test", Event: "EVENT", Payload: map[string]any{"id": "disabled-user"},
+		}); err != nil {
+			t.Fatalf("disabled user event should be skipped, got %v", err)
+		}
+		runs, err := service.ListRuns(context.Background(), user.ID, view.ID, 10)
+		if err != nil {
+			t.Fatalf("list runs: %v", err)
+		}
+		if len(runs) != 0 {
+			t.Fatalf("disabled user created %d runs", len(runs))
+		}
+	})
+}
+
 func TestProviderEventOutboxRetriesTransientFailure(t *testing.T) {
 	db := workflowTestDB(t)
 	prefix := fmt.Sprintf("outbox-retry-%d-", time.Now().UnixNano())
