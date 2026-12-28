@@ -61,26 +61,36 @@ type ConditionDefinition struct {
 }
 
 type Catalog struct {
-	actions           map[string]ActionDefinition
-	conditions        map[string]ConditionDefinition
-	reactions         map[string]ReactionDefinition
-	actionWebhooks    map[string]WebhookHandler
-	webhookLifecycles map[string]ProviderWebhookLifecycle
-	webhookReceivers  map[string]ProviderWebhookReceiver
-	conditionFns      map[string]ConditionHandler
-	reactionFns       map[string]ReactionHandler
+	actions            map[string]ActionDefinition
+	conditions         map[string]ConditionDefinition
+	reactions          map[string]ReactionDefinition
+	actionWebhooks     map[string]WebhookHandler
+	actionEventFns     map[string]ProviderEventHandler
+	webhookLifecycles  map[string]ProviderWebhookLifecycle
+	webhookReceivers   map[string]ProviderWebhookReceiver
+	eventSources       map[string]ProviderEventSource
+	nodeValidators     map[string]ProviderNodeValidator
+	accountRefreshers  map[string]AccountTokenRefresher
+	accountUnlinkHooks map[string]AccountUnlinkHook
+	conditionFns       map[string]ConditionHandler
+	reactionFns        map[string]ReactionHandler
 }
 
 func NewCatalog() *Catalog {
 	return &Catalog{
-		actions:           make(map[string]ActionDefinition),
-		conditions:        make(map[string]ConditionDefinition),
-		reactions:         make(map[string]ReactionDefinition),
-		actionWebhooks:    make(map[string]WebhookHandler),
-		webhookLifecycles: make(map[string]ProviderWebhookLifecycle),
-		webhookReceivers:  make(map[string]ProviderWebhookReceiver),
-		conditionFns:      make(map[string]ConditionHandler),
-		reactionFns:       make(map[string]ReactionHandler),
+		actions:            make(map[string]ActionDefinition),
+		conditions:         make(map[string]ConditionDefinition),
+		reactions:          make(map[string]ReactionDefinition),
+		actionWebhooks:     make(map[string]WebhookHandler),
+		actionEventFns:     make(map[string]ProviderEventHandler),
+		webhookLifecycles:  make(map[string]ProviderWebhookLifecycle),
+		webhookReceivers:   make(map[string]ProviderWebhookReceiver),
+		eventSources:       make(map[string]ProviderEventSource),
+		nodeValidators:     make(map[string]ProviderNodeValidator),
+		accountRefreshers:  make(map[string]AccountTokenRefresher),
+		accountUnlinkHooks: make(map[string]AccountUnlinkHook),
+		conditionFns:       make(map[string]ConditionHandler),
+		reactionFns:        make(map[string]ReactionHandler),
 	}
 }
 
@@ -92,7 +102,7 @@ func (c *Catalog) RegisterAction(def ActionDefinition) error {
 	if err := validateCapability(def.Service, def.Name, def.DisplayName, def.Params, def.Publishes); err != nil {
 		return err
 	}
-	if def.Trigger != TriggerWebhook && def.Trigger != TriggerTimer && def.Trigger != TriggerRSS {
+	if def.Trigger != TriggerWebhook && def.Trigger != TriggerTimer && def.Trigger != TriggerRSS && def.Trigger != TriggerEvent {
 		return invalid("action %q has unknown trigger %q", capabilityKey(def.Service, def.Name), def.Trigger)
 	}
 
@@ -193,6 +203,115 @@ func (c *Catalog) RegisterActionWebhookHandler(service, name string, handler Web
 func (c *Catalog) ActionWebhookHandler(service, name string) (WebhookHandler, bool) {
 	handler, ok := c.actionWebhooks[capabilityKey(service, name)]
 	return handler, ok
+}
+
+// RegisterActionEventHandler attaches provider event filtering to an already
+// registered TriggerEvent action.
+func (c *Catalog) RegisterActionEventHandler(service, name string, handler ProviderEventHandler) error {
+	key := capabilityKey(service, name)
+	def, ok := c.actions[key]
+	if !ok {
+		return invalid("action %q is not registered", key)
+	}
+	if def.Trigger != TriggerEvent {
+		return invalid("action %q is not an event trigger", key)
+	}
+	if handler == nil {
+		return invalid("event action %q has no handler", key)
+	}
+	if _, exists := c.actionEventFns[key]; exists {
+		return invalid("event handler %q is already registered", key)
+	}
+	c.actionEventFns[key] = handler
+	return nil
+}
+
+func (c *Catalog) ActionEventHandler(service, name string) (ProviderEventHandler, bool) {
+	handler, ok := c.actionEventFns[capabilityKey(service, name)]
+	return handler, ok
+}
+
+func (c *Catalog) RegisterProviderEventSource(source ProviderEventSource) error {
+	if source == nil {
+		return invalid("event source is nil")
+	}
+	provider := source.Provider()
+	if provider == "" {
+		return invalid("event source has an empty provider")
+	}
+	if _, exists := c.eventSources[provider]; exists {
+		return invalid("event source %q is already registered", provider)
+	}
+	c.eventSources[provider] = source
+	return nil
+}
+
+func (c *Catalog) ProviderEventSources() []ProviderEventSource {
+	list := make([]ProviderEventSource, 0, len(c.eventSources))
+	for _, source := range c.eventSources {
+		list = append(list, source)
+	}
+	sort.Slice(list, func(i, j int) bool {
+		return list[i].Provider() < list[j].Provider()
+	})
+	return list
+}
+
+func (c *Catalog) RegisterProviderNodeValidator(service string, validator ProviderNodeValidator) error {
+	if service == "" {
+		return invalid("node validator has an empty service")
+	}
+	if validator == nil {
+		return invalid("node validator %q has no implementation", service)
+	}
+	if _, exists := c.nodeValidators[service]; exists {
+		return invalid("node validator %q is already registered", service)
+	}
+	c.nodeValidators[service] = validator
+	return nil
+}
+
+func (c *Catalog) ProviderNodeValidator(service string) (ProviderNodeValidator, bool) {
+	validator, ok := c.nodeValidators[service]
+	return validator, ok
+}
+
+func (c *Catalog) RegisterAccountTokenRefresher(service string, refresher AccountTokenRefresher) error {
+	if service == "" {
+		return invalid("account refresher has an empty service")
+	}
+	if refresher == nil {
+		return invalid("account refresher %q has no implementation", service)
+	}
+	if _, exists := c.accountRefreshers[service]; exists {
+		return invalid("account refresher %q is already registered", service)
+	}
+	c.accountRefreshers[service] = refresher
+	return nil
+}
+
+func (c *Catalog) AccountTokenRefresher(service string) (AccountTokenRefresher, bool) {
+	refresher, ok := c.accountRefreshers[service]
+	return refresher, ok
+}
+
+func (c *Catalog) RegisterAccountUnlinkHook(service string, hook AccountUnlinkHook) error {
+	if service == "" {
+		return invalid("account unlink hook has an empty service")
+	}
+	if hook == nil {
+		return invalid("account unlink hook %q has no implementation", service)
+	}
+	if _, exists := c.accountUnlinkHooks[service]; exists {
+		return invalid("account unlink hook %q is already registered", service)
+	}
+	c.accountUnlinkHooks[service] = hook
+	return nil
+}
+
+func (c *Catalog) AccountUnlinkHook(service string) (AccountUnlinkHook, bool) {
+	hook, ok := c.accountUnlinkHooks[service]
+	return hook, ok
 }
 
 func (c *Catalog) RegisterProviderWebhookLifecycle(service string, lifecycle ProviderWebhookLifecycle) error {

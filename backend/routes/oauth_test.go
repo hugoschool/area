@@ -16,6 +16,7 @@ import (
 	"github.com/gin-gonic/gin"
 	"golang.org/x/oauth2"
 
+	"github.com/hugoschool/area/backend/config"
 	"github.com/hugoschool/area/backend/models"
 	"github.com/hugoschool/area/backend/oauth"
 	"github.com/hugoschool/area/backend/providers"
@@ -730,5 +731,322 @@ func TestOAuthLinkRejectsUnconfiguredProvider(t *testing.T) {
 	w := oauthLinkRequest(router, token)
 	if w.Code != http.StatusServiceUnavailable {
 		t.Errorf("expected %d, got %d: %s", http.StatusServiceUnavailable, w.Code, w.Body.String())
+	}
+}
+
+func oauthFakeUserContext(userID int64) gin.HandlerFunc {
+	return func(c *gin.Context) {
+		c.Set("user", models.User{ID: userID})
+		c.Next()
+	}
+}
+
+func oauthDiscordRegistry(t *testing.T) *providers.Registry {
+	t.Helper()
+	registry, err := providers.Load(map[string]providers.OAuth2Credentials{
+		"discord": {ClientID: "discord-id", ClientSecret: "discord-secret"},
+	})
+	if err != nil {
+		t.Fatalf("load providers: %v", err)
+	}
+	return registry
+}
+
+func oauthLinkResponseURL(t *testing.T, w *httptest.ResponseRecorder) *url.URL {
+	t.Helper()
+	if w.Code != http.StatusOK {
+		t.Fatalf("expected %d, got %d: %s", http.StatusOK, w.Code, w.Body.String())
+	}
+	var res struct {
+		URL string `json:"url"`
+	}
+	if err := json.Unmarshal(w.Body.Bytes(), &res); err != nil || res.URL == "" {
+		t.Fatalf("invalid response %q: %v", w.Body.String(), err)
+	}
+	parsed, err := url.Parse(res.URL)
+	if err != nil {
+		t.Fatalf("parse URL %q: %v", res.URL, err)
+	}
+	return parsed
+}
+
+func TestOAuthLinkDiscordIncludesBotScopeAndPermissions(t *testing.T) {
+	setup(t)
+	t.Setenv("JWT_SECRET", "test-secret")
+	gin.SetMode(gin.TestMode)
+
+	handler := routes.NewOAuthHandler(oauthDiscordRegistry(t), testDB(t), testConfig())
+	handler.PublicBaseURL = "http://localhost:8080"
+	handler.FrontendURL = "http://frontend.example"
+	handler.CookieSecure = false
+	handler.Fetchers = map[string]oauth.Fetcher{"discord": &fakeFetcher{}}
+
+	router := gin.New()
+	router.POST("/providers/:provider/link", oauthFakeUserContext(42), handler.Link)
+
+	w := doRequest(router, http.MethodPost, "/providers/discord/link", "", nil)
+	authURL := oauthLinkResponseURL(t, w)
+	query := authURL.Query()
+	if query.Get("client_id") != "discord-id" {
+		t.Errorf("client_id = %q", query.Get("client_id"))
+	}
+	if query.Get("permissions") != "68672" {
+		t.Errorf("permissions = %q, want 68672", query.Get("permissions"))
+	}
+	scopes := strings.Fields(query.Get("scope"))
+	counts := map[string]int{}
+	for _, scope := range scopes {
+		counts[scope]++
+	}
+	for _, scope := range []string{"identify", "email", "guilds", "bot"} {
+		if counts[scope] != 1 {
+			t.Errorf("scope %q count = %d in %v", scope, counts[scope], scopes)
+		}
+	}
+	if strings.Contains(w.Body.String(), "discord-secret") || query.Get("client_secret") != "" {
+		t.Fatalf("link response leaks client secret: %s", w.Body.String())
+	}
+}
+
+func TestOAuthLinkMergesLinkScopesAndAppliesSortedParams(t *testing.T) {
+	setup(t)
+	t.Setenv("JWT_SECRET", "test-secret")
+	gin.SetMode(gin.TestMode)
+
+	registry := providers.NewRegistry()
+	if err := registry.Register(providers.Provider{
+		ID:   "discord",
+		Name: "Discord",
+		Auth: providers.AuthOAuth2,
+		OAuth2: &providers.OAuth2Config{
+			ClientID:       "client",
+			ClientSecret:   "secret",
+			AuthURL:        "https://discord.example/authorize",
+			TokenURL:       "https://discord.example/token",
+			Scopes:         []string{"identify", "email"},
+			LinkScopes:     []string{"bot", "email", "bot"},
+			LinkAuthParams: map[string]string{"z": "last", "a": "first", "permissions": "68672"},
+		},
+	}); err != nil {
+		t.Fatalf("register provider: %v", err)
+	}
+
+	handler := routes.NewOAuthHandler(registry, testDB(t), testConfig())
+	handler.PublicBaseURL = "http://localhost:8080"
+	handler.FrontendURL = "http://frontend.example"
+	handler.CookieSecure = false
+	handler.Fetchers = map[string]oauth.Fetcher{"discord": &fakeFetcher{}}
+
+	router := gin.New()
+	router.POST("/providers/:provider/link", oauthFakeUserContext(42), handler.Link)
+
+	w := doRequest(router, http.MethodPost, "/providers/discord/link", "", nil)
+	authURL := oauthLinkResponseURL(t, w)
+	query := authURL.Query()
+	if got := query.Get("scope"); got != "identify email bot" {
+		t.Errorf("scope = %q, want %q", got, "identify email bot")
+	}
+	if query.Get("a") != "first" || query.Get("z") != "last" || query.Get("permissions") != "68672" {
+		t.Errorf("unexpected link auth params: %s", authURL.String())
+	}
+	if query.Get("client_secret") != "" || strings.Contains(authURL.String(), "secret") {
+		t.Errorf("link URL leaks client secret: %s", authURL.String())
+	}
+	if a, z := strings.Index(authURL.RawQuery, "a=first"), strings.Index(authURL.RawQuery, "z=last"); a == -1 || z == -1 || a > z {
+		t.Errorf("link auth params are not sorted: %s", authURL.RawQuery)
+	}
+}
+
+func TestOAuthExternalLoginDoesNotIncludeBotScope(t *testing.T) {
+	setup(t)
+	t.Setenv("JWT_SECRET", "test-secret")
+	gin.SetMode(gin.TestMode)
+
+	handler := routes.NewAuthHandler(oauthDiscordRegistry(t), testDB(t), testConfig())
+	handler.PublicBaseURL = "http://localhost:8080"
+	handler.FrontendURL = "http://frontend.example"
+	handler.CookieSecure = false
+	handler.Fetchers = map[string]oauth.Fetcher{"discord": &fakeFetcher{}}
+	handler.OIDCProviders = nil
+
+	router := gin.New()
+	router.POST("/auth/providers/:provider/login", handler.LoginRequest)
+
+	w := doRequest(router, http.MethodPost, "/auth/providers/discord/login", "", nil)
+	authURL := oauthLinkResponseURL(t, w)
+	query := authURL.Query()
+	scopes := strings.Fields(query.Get("scope"))
+	for _, scope := range scopes {
+		if scope == "bot" {
+			t.Fatalf("external login must not request bot scope: %s", authURL.String())
+		}
+	}
+	for _, scope := range []string{"identify", "email", "guilds"} {
+		found := false
+		for _, candidate := range scopes {
+			if candidate == scope {
+				found = true
+			}
+		}
+		if !found {
+			t.Errorf("external login missing scope %q: %v", scope, scopes)
+		}
+	}
+	if query.Get("permissions") != "" {
+		t.Errorf("external login must not include link install permissions: %s", authURL.String())
+	}
+	if strings.Contains(w.Body.String(), "discord-secret") || query.Get("client_secret") != "" {
+		t.Fatalf("login response leaks client secret: %s", w.Body.String())
+	}
+}
+
+func newInstallTestHandler(t *testing.T, configured bool) *routes.OAuthHandler {
+	t.Helper()
+	setup(t)
+
+	discord := &providers.OAuth2Config{
+		AuthURL:  "https://discord.example/authorize",
+		TokenURL: "https://discord.example/token",
+		Scopes:   []string{"identify", "email", "guilds"},
+		Install: &providers.InstallConfig{
+			Scopes:     []string{"bot"},
+			AuthParams: map[string]string{"permissions": "68672"},
+		},
+	}
+	if configured {
+		discord.ClientID = "discord-install-client"
+		discord.ClientSecret = "discord-install-secret"
+	}
+
+	registry := providers.NewRegistry()
+	for _, p := range []providers.Provider{
+		{ID: "discord", Name: "Discord", Auth: providers.AuthOAuth2, OAuth2: discord},
+		{
+			ID:   "github",
+			Name: "GitHub",
+			Auth: providers.AuthOAuth2,
+			OAuth2: &providers.OAuth2Config{
+				ClientID:     "github-id",
+				ClientSecret: "github-secret",
+				AuthURL:      "https://github.example/authorize",
+				TokenURL:     "https://github.example/token",
+				Scopes:       []string{"read:user"},
+			},
+		},
+		{ID: "webhook", Name: "Webhook", Auth: providers.AuthNone},
+	} {
+		if err := registry.Register(p); err != nil {
+			t.Fatalf("register %s: %v", p.ID, err)
+		}
+	}
+
+	handler := routes.NewOAuthHandler(registry, testDB(t), config.Config{})
+	handler.PublicBaseURL = "http://localhost:8080"
+	handler.FrontendURL = "http://frontend.example"
+	handler.CookieSecure = false
+	return handler
+}
+
+func TestOAuthInstallRequiresAuthentication(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+
+	handler := newInstallTestHandler(t, true)
+	router := gin.New()
+	router.POST("/providers/:provider/install", routes.AuthMiddleware(handler.DB, "test-secret"), handler.Install)
+
+	w := doRequest(router, http.MethodPost, "/providers/discord/install", "", nil)
+	if w.Code != http.StatusUnauthorized {
+		t.Errorf("expected %d, got %d: %s", http.StatusUnauthorized, w.Code, w.Body.String())
+	}
+}
+
+func TestOAuthInstallReturnsURLWithoutSecrets(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+
+	handler := newInstallTestHandler(t, true)
+	router := gin.New()
+	router.POST("/providers/:provider/install", oauthFakeUserContext(42), handler.Install)
+
+	w := doRequest(router, http.MethodPost, "/providers/discord/install", "", nil)
+	installURL := oauthLinkResponseURL(t, w)
+	if installURL.Scheme != "https" || installURL.Host != "discord.example" || installURL.Path != "/authorize" {
+		t.Fatalf("unexpected install URL: %s", installURL)
+	}
+	query := installURL.Query()
+	if query.Get("client_id") != "discord-install-client" {
+		t.Errorf("client_id = %q", query.Get("client_id"))
+	}
+	if query.Get("scope") != "bot" {
+		t.Errorf("scope = %q, want bot", query.Get("scope"))
+	}
+	if query.Get("permissions") != "68672" {
+		t.Errorf("permissions = %q, want 68672", query.Get("permissions"))
+	}
+	if query.Get("client_secret") != "" ||
+		strings.Contains(installURL.String(), "discord-install-secret") ||
+		strings.Contains(w.Body.String(), "discord-install-secret") {
+		t.Fatalf("install response leaks client secret: %s", w.Body.String())
+	}
+}
+
+func TestOAuthInstallRejectsUnsupportedProviders(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+
+	handler := newInstallTestHandler(t, true)
+	router := gin.New()
+	router.POST("/providers/:provider/install", oauthFakeUserContext(42), handler.Install)
+
+	for _, providerID := range []string{"github", "webhook", "missing"} {
+		w := doRequest(router, http.MethodPost, "/providers/"+providerID+"/install", "", nil)
+		if w.Code != http.StatusBadRequest && w.Code != http.StatusNotFound {
+			t.Errorf("%s: expected 400 or 404, got %d: %s", providerID, w.Code, w.Body.String())
+		}
+		if strings.Contains(w.Body.String(), "github-secret") || strings.Contains(w.Body.String(), "discord-install-secret") {
+			t.Errorf("%s: response leaks a secret: %s", providerID, w.Body.String())
+		}
+	}
+}
+
+func TestOAuthInstallReturnsServiceUnavailableWhenUnconfigured(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+
+	handler := newInstallTestHandler(t, false)
+	router := gin.New()
+	router.POST("/providers/:provider/install", oauthFakeUserContext(42), handler.Install)
+
+	w := doRequest(router, http.MethodPost, "/providers/discord/install", "", nil)
+	if w.Code != http.StatusServiceUnavailable {
+		t.Fatalf("expected %d, got %d: %s", http.StatusServiceUnavailable, w.Code, w.Body.String())
+	}
+	if strings.Contains(w.Body.String(), "discord-install-secret") {
+		t.Fatalf("unconfigured response leaks secret: %s", w.Body.String())
+	}
+}
+
+func TestOAuthInstallRejectsDisabledService(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+
+	handler := newInstallTestHandler(t, true)
+	clearDisabled := func() {
+		t.Helper()
+		if err := testDB(t).Where("service = ?", "discord").Delete(&models.DisabledService{}).Error; err != nil {
+			t.Fatalf("clear disabled service: %v", err)
+		}
+	}
+	clearDisabled()
+	t.Cleanup(clearDisabled)
+	if err := testDB(t).Create(&models.DisabledService{Service: "discord", DisabledAt: time.Now().UTC()}).Error; err != nil {
+		t.Fatalf("disable discord: %v", err)
+	}
+
+	router := gin.New()
+	router.POST("/providers/:provider/install", oauthFakeUserContext(42), handler.Install)
+
+	w := doRequest(router, http.MethodPost, "/providers/discord/install", "", nil)
+	if w.Code != http.StatusForbidden {
+		t.Fatalf("expected %d, got %d: %s", http.StatusForbidden, w.Code, w.Body.String())
+	}
+	if strings.Contains(w.Body.String(), "discord-install-secret") {
+		t.Fatalf("disabled response leaks secret: %s", w.Body.String())
 	}
 }

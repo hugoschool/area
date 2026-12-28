@@ -10,44 +10,53 @@ linking:
   the user's behalf*. Access and refresh tokens are stored in `oauth_accounts`
   and used by workflows.
 
-A successful external login through a workflow OAuth 2.0 provider (GitHub,
-Google, or a future OAuth 2.0 provider registered with a fetcher) also creates
-or refreshes the matching workflow connection in `oauth_accounts` in the same
-database transaction, so a new account created through GitHub or Google starts
-with that provider linked and stores the exchanged delegated token. Existing
-connections and tokens are preserved; a later login that returns no refresh
-token does not overwrite the stored refresh token. Google login requests
-offline access with a consent prompt so a newly auto-linked account receives a
-usable refresh token. Generic OIDC login is identity-only: its tokens are
-validated and discarded, and it never creates or updates an `oauth_accounts`
-row. No token is ever returned by the API.
+A successful external login through a workflow OAuth 2.0 provider with a
+profile fetcher also creates or refreshes the matching workflow connection in
+`oauth_accounts` in the same database transaction, so a new account created
+through a built-in OAuth provider starts with that provider linked and stores
+the exchanged delegated token. Existing connections and tokens are preserved;
+a later login that returns no refresh token does not overwrite the stored
+refresh token. Provider pages document login-specific parameters when a
+provider needs them (for example, Google requests offline access with a consent
+prompt so a newly auto-linked account receives a usable refresh token). Generic
+OIDC login is identity-only: its tokens are validated and discarded, and it
+never creates or updates an `oauth_accounts` row. No token is ever returned by
+the API.
 
 ## Supported providers
 
 External login works with the built-in OAuth 2.0 providers that have a profile
-fetcher (GitHub and Google) and with one generic OpenID Connect provider.
+fetcher and with one generic OpenID Connect provider.
 
-### GitHub and Google
+| Provider | Provider guide | Profile identity |
+| --- | --- | --- |
+| GitHub | [providers/github.md](./providers/github.md) | OAuth 2.0 user API (`GET /user`), numeric user id |
+| Google | [providers/google.md](./providers/google.md) | OpenID Connect userinfo endpoint (`sub`) |
+| Discord | [providers/discord.md](./providers/discord.md) | OAuth 2.0 user API (`GET /users/@me`), snowflake string id |
 
-The existing provider settings are reused:
+### Built-in OAuth providers
 
-```sh
-OAUTH_GITHUB_CLIENT_ID=""
-OAUTH_GITHUB_CLIENT_SECRET=""
-OAUTH_GOOGLE_CLIENT_ID=""
-OAUTH_GOOGLE_CLIENT_SECRET=""
-```
+The existing provider settings are reused. Credentials use
+`OAUTH_<ID>_CLIENT_ID` and `OAUTH_<ID>_CLIENT_SECRET`; each provider page lists
+its exact environment variables, scopes and any additional settings (such as
+Discord's bot token and API/Gateway URLs).
 
 Register the login callback URL in each provider's developer console:
 
-```
-<PUBLIC_BASE_URL>/auth/providers/github/callback
-<PUBLIC_BASE_URL>/auth/providers/google/callback
+```text
+<PUBLIC_BASE_URL>/auth/providers/<provider>/callback
 ```
 
-GitHub does not implement OIDC; its OAuth 2.0 user API is used to establish the
-GitHub identity (numeric user id). Google uses its OpenID Connect userinfo
-endpoint (`sub`).
+Provider account linking (separate from login) uses
+`<PUBLIC_BASE_URL>/providers/<provider>/callback`. Register both callback URLs
+when a provider supports both flows; the provider pages list their concrete
+URLs.
+
+Provider-specific scopes, login parameters, bot installation and fetcher
+behaviour are documented on the provider pages. In particular, Discord external
+login requests the `identify`, `email` and `guilds` scopes, does **not**
+request the `bot` scope and does not install the bot; linking or the standalone
+**Add bot to server** action is required for Discord workflow capabilities.
 
 ### Generic OpenID Connect
 
@@ -70,12 +79,13 @@ HTTP(S) URLs. ID tokens are verified against the JWKS (signature, issuer,
 audience, expiry and nonce) and the userinfo `sub`, when available, must match
 the ID token subject. The external login callback is
 `<PUBLIC_BASE_URL>/auth/providers/<OIDC_PROVIDER_ID>/callback`. Provider
-account linking keeps its separate `/providers/:provider/callback` route.
+account linking keeps its separate `/providers/:provider/callback` route; the
+provider pages list the callback URLs to register for each built-in provider.
 
 `OIDC_PROVIDER_ID` is optional and defaults to `oidc`. It must be 1-64
 lower-case ASCII letters, digits or hyphens, start and end with a letter or
-digit, and must not equal a built-in or registered provider ID (`github`,
-`google`, `rss`, `timer`, `webhook`, or any ID present in the provider
+digit, and must not equal a built-in or registered provider ID (`discord`,
+`github`, `google`, `rss`, `timer`, `webhook`, or any ID present in the provider
 registry). An invalid or reserved ID refuses the OIDC provider instead of
 silently shadowing a registered provider or colliding with state-cookie routes.
 
@@ -89,6 +99,8 @@ silently shadowing a registered provider or colliding with state-cookie routes.
 | `POST /auth/providers/:provider/link`          | bearer       | Link an external identity to the current local user   |
 | `GET /auth/providers/:provider/callback`       | state cookie | Complete the external login callback                  |
 | `POST /auth/exchange`                          | none         | Exchange a one-time login code for `{ "token": ... }` |
+| `POST /providers/:provider/link`               | bearer       | Start workflow provider account linking |
+| `POST /providers/:provider/install`            | bearer       | Return standalone bot installation URL for installable providers |
 | `DELETE /users/me/providers/:provider`         | bearer       | Unlink the workflow provider connection (not login)   |
 
 Login/registration starts with the Authorization Code flow (PKCE S256 where the
@@ -110,11 +122,11 @@ configured. Tokens and codes are never logged.
 External identities are stored in `user_identities` and keyed by
 `(issuer, subject)`, with a unique `(user_id, provider)` constraint so a local
 user has at most one identity per provider. For generic OIDC the issuer is the
-configured issuer URL; for built-in GitHub and Google the issuer is the
-provider ID (`github`, `google`). Changing `OIDC_ISSUER_URL` therefore creates
-a distinct identity key and cannot map the new issuer's subject onto a user
-linked under the old issuer. Existing identities never have their issuer
-rewritten.
+configured issuer URL; for built-in OAuth providers the issuer is the provider
+ID (`github`, `google`, `discord`). Changing `OIDC_ISSUER_URL`
+therefore creates a distinct identity key and cannot map the new issuer's
+subject onto a user linked under the old issuer. Existing identities never
+have their issuer rewritten.
 
 The first successful login creates a local user automatically. Usernames are
 derived from the provider profile and made unique on collision; generated
@@ -125,7 +137,7 @@ when a token was returned and preserving existing links/tokens (including the
 refresh token when the provider omits it). Generic OIDC login and identity
 linking only write `user_identities` and never create an `oauth_accounts` row.
 
-Users who linked a GitHub or Google account to a local user before login
+Users who linked a built-in OAuth provider account to a local user before login
 identities existed (an `oauth_accounts` row without a matching
 `user_identities` row) are still supported: their next external login adopts
 the matching provider identity for that same local user in the same transaction.

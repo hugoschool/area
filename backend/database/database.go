@@ -15,8 +15,10 @@ const (
 	DefaultMaxOpenConns    = 20
 	DefaultMaxIdleConns    = 5
 	DefaultConnMaxLifetime = 30 * time.Minute
-	// Leave room for the two leader-loop advisory lock connections and at least
-	// one query connection for workflow/task progress.
+	// Effective minimum is 4 + configured provider event sources: two leader-loop
+	// advisory lock connections, one workflow lock slot, one query connection,
+	// and one long-lived leader connection per configured event source (none
+	// when the workflow service runs in Sync mode).
 	minMaxOpenConns = 4
 )
 

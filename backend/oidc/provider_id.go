@@ -12,6 +12,7 @@ var ErrInvalidProviderID = errors.New("oidc: invalid provider ID")
 const maxProviderIDLength = 64
 
 var reservedProviderIDs = map[string]struct{}{
+	"discord": {},
 	"github":  {},
 	"google":  {},
 	"rss":     {},

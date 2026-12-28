@@ -110,6 +110,100 @@ func TestAdvisoryLockMutualExclusion(t *testing.T) {
 	}
 }
 
+type fakeEventSource struct {
+	provider string
+	mu       sync.Mutex
+	running  bool
+	starts   chan struct{}
+}
+
+func (s *fakeEventSource) Provider() string { return s.provider }
+
+func (s *fakeEventSource) Configured() bool { return true }
+
+func (s *fakeEventSource) Run(ctx context.Context, _ ProviderEventDispatcher) error {
+	s.mu.Lock()
+	s.running = true
+	s.mu.Unlock()
+	select {
+	case s.starts <- struct{}{}:
+	default:
+	}
+	<-ctx.Done()
+	s.mu.Lock()
+	s.running = false
+	s.mu.Unlock()
+	return ctx.Err()
+}
+
+func (s *fakeEventSource) isRunning() bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.running
+}
+
+func waitForEventSourceRunning(t *testing.T, source *fakeEventSource, want bool) {
+	t.Helper()
+	deadline := time.Now().Add(5 * time.Second)
+	for time.Now().Before(deadline) {
+		if source.isRunning() == want {
+			return
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	t.Fatalf("timed out waiting for event source running=%v", want)
+}
+
+func TestEventSourceUsesLeaderElection(t *testing.T) {
+	db := workflowTestDB(t)
+	prefix := fmt.Sprintf("test:event-source:%d:%d", os.Getpid(), time.Now().UnixNano())
+	provider := prefix
+	sourceA := &fakeEventSource{provider: provider, starts: make(chan struct{}, 1)}
+	sourceB := &fakeEventSource{provider: provider, starts: make(chan struct{}, 1)}
+	newReplica := func(id string, source ProviderEventSource) *Service {
+		catalog := NewCatalog()
+		if err := catalog.RegisterProviderEventSource(source); err != nil {
+			t.Fatalf("register event source: %v", err)
+		}
+		service := NewService(db, catalog, Options{
+			Workers:           1,
+			WorkerID:          id,
+			SchedulerInterval: time.Hour,
+			PurgeInterval:     time.Hour,
+			EventSourceHealth: 50 * time.Millisecond,
+			EventSourceRetry:  50 * time.Millisecond,
+		})
+		service.timerKey = prefix + ":timers"
+		service.purgeKey = prefix + ":purge"
+		return service
+	}
+
+	serviceA := newReplica("event-replica-a", sourceA)
+	serviceA.Start(context.Background())
+	defer serviceA.Stop()
+	waitForEventSourceRunning(t, sourceA, true)
+	waitForAdvisoryLockState(t, db, eventSourceLockKey(provider), true)
+
+	serviceB := newReplica("event-replica-b", sourceB)
+	serviceB.Start(context.Background())
+	defer serviceB.Stop()
+	time.Sleep(150 * time.Millisecond)
+	if sourceB.isRunning() {
+		t.Fatal("second replica connected while first replica held the event source lock")
+	}
+
+	serviceA.Stop()
+	waitForEventSourceRunning(t, sourceB, true)
+	select {
+	case <-sourceB.starts:
+	default:
+	}
+
+	serviceB.Stop()
+	waitForEventSourceRunning(t, sourceB, false)
+	waitForAdvisoryLockState(t, db, eventSourceLockKey(provider), false)
+}
+
 func TestLeaderElectionAcrossReplicas(t *testing.T) {
 	db := workflowTestDB(t)
 	prefix := fmt.Sprintf("test:leader:%d:%d", os.Getpid(), time.Now().UnixNano())

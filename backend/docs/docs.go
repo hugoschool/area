@@ -847,6 +847,12 @@ const docTemplate = `{
                             "$ref": "#/definitions/routes.errorResponse"
                         }
                     },
+                    "403": {
+                        "description": "Forbidden",
+                        "schema": {
+                            "$ref": "#/definitions/routes.errorResponse"
+                        }
+                    },
                     "500": {
                         "description": "Internal Server Error",
                         "schema": {
@@ -1193,6 +1199,59 @@ const docTemplate = `{
                     },
                     "502": {
                         "description": "Bad Gateway",
+                        "schema": {
+                            "$ref": "#/definitions/routes.errorResponse"
+                        }
+                    },
+                    "503": {
+                        "description": "Service Unavailable",
+                        "schema": {
+                            "$ref": "#/definitions/routes.errorResponse"
+                        }
+                    }
+                }
+            }
+        },
+        "/providers/{provider}/install": {
+            "post": {
+                "description": "Returns the bot-only authorization/install URL for a configured installable provider. The URL includes the provider client ID and install scopes/parameters, never the client secret.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "Providers"
+                ],
+                "summary": "Start provider bot installation",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "Provider ID",
+                        "name": "provider",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/routes.oauthInstallResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/routes.errorResponse"
+                        }
+                    },
+                    "401": {
+                        "description": "Unauthorized",
+                        "schema": {
+                            "$ref": "#/definitions/routes.errorResponse"
+                        }
+                    },
+                    "500": {
+                        "description": "Internal Server Error",
                         "schema": {
                             "$ref": "#/definitions/routes.errorResponse"
                         }
@@ -2382,6 +2441,14 @@ const docTemplate = `{
                 }
             }
         },
+        "routes.oauthInstallResponse": {
+            "type": "object",
+            "properties": {
+                "url": {
+                    "type": "string"
+                }
+            }
+        },
         "routes.oauthLinkResponse": {
             "type": "object",
             "properties": {
@@ -2415,6 +2482,9 @@ const docTemplate = `{
                 },
                 "id": {
                     "type": "string"
+                },
+                "installable": {
+                    "type": "boolean"
                 },
                 "name": {
                     "type": "string"

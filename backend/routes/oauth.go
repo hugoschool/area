@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
+	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -32,6 +33,10 @@ const (
 )
 
 type oauthLinkResponse struct {
+	URL string `json:"url"`
+}
+
+type oauthInstallResponse struct {
 	URL string `json:"url"`
 }
 
@@ -62,8 +67,9 @@ func NewOAuthHandler(registry *providers.Registry, db *gorm.DB, cfg config.Confi
 
 func defaultFetchers(cfg config.Config) map[string]oauth.Fetcher {
 	return map[string]oauth.Fetcher{
-		"github": oauth.NewGitHubFetcher(cfg.Connectors.GitHubAPIBaseURL),
-		"google": oauth.NewGoogleFetcher(cfg.Connectors.GoogleAPIBaseURL),
+		"discord": oauth.NewDiscordFetcher(cfg.Connectors.DiscordAPIBaseURL),
+		"github":  oauth.NewGitHubFetcher(cfg.Connectors.GitHubAPIBaseURL),
+		"google":  oauth.NewGoogleFetcher(cfg.Connectors.GoogleAPIBaseURL),
 	}
 }
 
@@ -114,6 +120,9 @@ func (h *OAuthHandler) Link(c *gin.Context) {
 		writeOAuthConfigError(c, err)
 		return
 	}
+	if provider.OAuth2 != nil {
+		cfg.Scopes = providers.MergeScopes(provider.OAuth2.Scopes, provider.OAuth2.LinkScopes)
+	}
 
 	state, err := newOAuthState()
 	if err != nil {
@@ -129,7 +138,75 @@ func (h *OAuthHandler) Link(c *gin.Context) {
 
 	setOAuthStateCookie(c.Writer, providerID, signedState, h.stateCookiePath(providerID), h.CookieSecure)
 	// Offline access and a fresh consent make Google return a refresh token; GitHub ignores both.
-	c.JSON(http.StatusOK, oauthLinkResponse{URL: cfg.AuthCodeURL(state, oauth2.AccessTypeOffline, oauth2.SetAuthURLParam("prompt", "consent"))})
+	options := []oauth2.AuthCodeOption{
+		oauth2.AccessTypeOffline,
+		oauth2.SetAuthURLParam("prompt", "consent"),
+	}
+	if provider.OAuth2 != nil {
+		keys := make([]string, 0, len(provider.OAuth2.LinkAuthParams))
+		for key := range provider.OAuth2.LinkAuthParams {
+			keys = append(keys, key)
+		}
+		sort.Strings(keys)
+		for _, key := range keys {
+			options = append(options, oauth2.SetAuthURLParam(key, provider.OAuth2.LinkAuthParams[key]))
+		}
+	}
+	c.JSON(http.StatusOK, oauthLinkResponse{URL: cfg.AuthCodeURL(state, options...)})
+}
+
+// OAuthInstallHandler godoc
+// @Summary Start provider bot installation
+// @Description Returns the bot-only authorization/install URL for a configured installable provider. The URL includes the provider client ID and install scopes/parameters, never the client secret.
+// @Tags Providers
+// @Produce json
+// @Param provider path string true "Provider ID"
+// @Success 200 {object} oauthInstallResponse
+// @Failure 400 {object} errorResponse
+// @Failure 401 {object} errorResponse
+// @Failure 403 {object} errorResponse
+// @Failure 500 {object} errorResponse
+// @Failure 503 {object} errorResponse
+// @Router /providers/{provider}/install [post]
+func (h *OAuthHandler) Install(c *gin.Context) {
+	provider, providerID, ok := h.provider(c)
+	if !ok {
+		return
+	}
+
+	if _, ok := currentUser(c); !ok {
+		c.JSON(http.StatusUnauthorized, errorResponse{Error: "missing bearer token"})
+		return
+	}
+
+	disabled, err := admin.IsServiceDisabled(c.Request.Context(), h.DB, providerID)
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, errorResponse{Error: "internal error"})
+		return
+	}
+	if disabled {
+		c.JSON(http.StatusForbidden, errorResponse{Error: "provider is disabled"})
+		return
+	}
+
+	if !provider.Installable() {
+		c.JSON(http.StatusBadRequest, errorResponse{Error: "provider does not support bot installation"})
+		return
+	}
+
+	installURL, err := provider.InstallURL()
+	if err != nil {
+		switch {
+		case errors.Is(err, providers.ErrNotConfigured):
+			writeOAuthConfigError(c, err)
+		case errors.Is(err, providers.ErrNotInstallable), errors.Is(err, providers.ErrNotOAuth2):
+			c.JSON(http.StatusBadRequest, errorResponse{Error: "provider does not support bot installation"})
+		default:
+			c.JSON(http.StatusInternalServerError, errorResponse{Error: "internal error"})
+		}
+		return
+	}
+	c.JSON(http.StatusOK, oauthInstallResponse{URL: installURL})
 }
 
 // OAuthCallbackHandler godoc

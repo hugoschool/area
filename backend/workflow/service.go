@@ -20,12 +20,16 @@ import (
 )
 
 const (
-	runRetention             = 30 * 24 * time.Hour
-	eventRetention           = 7 * 24 * time.Hour
-	defaultSchedulerInterval = 10 * time.Second
-	defaultPurgeInterval     = 6 * time.Hour
-	timerLeaderLockKey       = "area:leader:timers"
-	purgeLeaderLockKey       = "area:leader:purge"
+	runRetention                = 30 * 24 * time.Hour
+	eventRetention              = 7 * 24 * time.Hour
+	defaultSchedulerInterval    = 10 * time.Second
+	defaultPurgeInterval        = 6 * time.Hour
+	defaultEventSourceHealth    = 5 * time.Second
+	defaultEventSourceRetry     = time.Second
+	rollbackTimeout             = 15 * time.Second
+	timerLeaderLockKey          = "area:leader:timers"
+	purgeLeaderLockKey          = "area:leader:purge"
+	eventSourceLeaderLockPrefix = "area:leader:events:"
 )
 
 type Options struct {
@@ -40,6 +44,11 @@ type Options struct {
 	StaleRecoveryInterval time.Duration
 	SchedulerInterval     time.Duration
 	PurgeInterval         time.Duration
+	EventSourceHealth     time.Duration
+	EventSourceRetry      time.Duration
+	OutboxInterval        time.Duration
+	OutboxLeaseDuration   time.Duration
+	OutboxBatchSize       int
 }
 
 type TriggerRequest struct {
@@ -57,8 +66,9 @@ type Service struct {
 	db      *gorm.DB
 	opts    Options
 
-	runner   *runner
-	triggers *triggerManager
+	runner     *runner
+	triggers   *triggerManager
+	outboxWake chan struct{}
 
 	// lockSlots bounds concurrent workflow lock holders so they cannot exhaust
 	// the database pool that their own queries need.
@@ -99,21 +109,95 @@ func NewService(db *gorm.DB, catalog *Catalog, opts Options) *Service {
 	if opts.PurgeInterval <= 0 {
 		opts.PurgeInterval = defaultPurgeInterval
 	}
+	if opts.EventSourceHealth <= 0 {
+		opts.EventSourceHealth = defaultEventSourceHealth
+	}
+	if opts.EventSourceRetry <= 0 {
+		opts.EventSourceRetry = defaultEventSourceRetry
+	}
+	if opts.OutboxInterval <= 0 {
+		opts.OutboxInterval = defaultOutboxInterval
+	}
+	if opts.OutboxLeaseDuration <= 0 {
+		opts.OutboxLeaseDuration = defaultOutboxLeaseDuration
+	}
+	if opts.OutboxBatchSize <= 0 {
+		opts.OutboxBatchSize = defaultOutboxBatchSize
+	}
 	opts.PublicBaseURL = strings.TrimRight(opts.PublicBaseURL, "/")
 	store := NewStore(db)
-	engine := NewEngine(catalog, WithAccountResolver(store))
+	eventSources := 0
+	if !opts.Sync {
+		eventSources = configuredEventSourceCount(catalog)
+	}
+	engine := NewEngine(catalog, WithAccountResolver(serviceAccountResolver{store: store, catalog: catalog}))
 	service := &Service{
-		store:     store,
-		catalog:   catalog,
-		db:        db,
-		opts:      opts,
-		lockSlots: newAdvisoryLockSlots(db),
-		timerKey:  timerLeaderLockKey,
-		purgeKey:  purgeLeaderLockKey,
+		store:      store,
+		catalog:    catalog,
+		db:         db,
+		opts:       opts,
+		outboxWake: make(chan struct{}, 1),
+		lockSlots:  newAdvisoryLockSlots(db, eventSources),
+		timerKey:   timerLeaderLockKey,
+		purgeKey:   purgeLeaderLockKey,
 	}
 	service.runner = newRunner(store, catalog, engine, opts, service.lockWorkflow, service.checkGraphAvailability)
 	service.triggers = newTriggerManager(db, store, catalog, opts, service.triggerGraph, service.checkGraphAvailability)
 	return service
+}
+
+type serviceAccountResolver struct {
+	store   *Store
+	catalog *Catalog
+}
+
+func (r serviceAccountResolver) ResolveAccount(ctx context.Context, userID int64, accountID *int64, provider string) (*AccountCredentials, error) {
+	id := accountID
+	if id == nil {
+		account, err := r.store.AccountForService(ctx, userID, provider)
+		if err != nil {
+			return nil, err
+		}
+		id = &account.ID
+	}
+	var (
+		token string
+		err   error
+	)
+	if r.catalog != nil {
+		if refresher, ok := r.catalog.AccountTokenRefresher(provider); ok && refresher != nil {
+			token, err = refresher.RefreshAccountToken(ctx, userID, *id, provider)
+		} else {
+			token, err = r.store.AccessToken(ctx, userID, *id, provider)
+		}
+	} else {
+		token, err = r.store.AccessToken(ctx, userID, *id, provider)
+	}
+	if err != nil {
+		return nil, err
+	}
+	return &AccountCredentials{
+		ID:          *id,
+		Provider:    provider,
+		AccessToken: token,
+	}, nil
+}
+
+func configuredEventSourceCount(catalog *Catalog) int {
+	if catalog == nil {
+		return 0
+	}
+	count := 0
+	for _, source := range catalog.ProviderEventSources() {
+		if source.Configured() {
+			count++
+		}
+	}
+	return count
+}
+
+func rollbackContext(ctx context.Context) (context.Context, context.CancelFunc) {
+	return context.WithTimeout(context.WithoutCancel(ctx), rollbackTimeout)
 }
 
 func defaultWorkerID() string {
@@ -132,8 +216,36 @@ func (s *Service) Catalog() *Catalog {
 	return s.catalog
 }
 
+// NotifyProviderAccountUnlinked invokes the provider's optional local cache
+// invalidation hook after a linked account has been removed.
+func (s *Service) NotifyProviderAccountUnlinked(userID int64, provider string) {
+	if s == nil || s.catalog == nil || userID <= 0 || provider == "" {
+		return
+	}
+	if hook, ok := s.catalog.AccountUnlinkHook(provider); ok && hook != nil {
+		hook.AccountUnlinked(userID)
+	}
+}
+
 func (s *Service) Start(ctx context.Context) {
-	s.runner.start(ctx, s.scheduler, s.purgeLoop)
+	background := []func(context.Context){s.scheduler, s.purgeLoop, s.outboxLoop}
+	for _, source := range sourceRegistry(s.catalog) {
+		if !source.Configured() {
+			continue
+		}
+		source := source
+		background = append(background, func(ctx context.Context) {
+			s.eventSourceLoop(ctx, source)
+		})
+	}
+	s.runner.start(ctx, background...)
+}
+
+func sourceRegistry(catalog *Catalog) []ProviderEventSource {
+	if catalog == nil {
+		return nil
+	}
+	return catalog.ProviderEventSources()
 }
 
 // Stop signals in-flight dispatchers, cancels background work and waits for
@@ -158,6 +270,11 @@ func (s *Service) purgeLoop(ctx context.Context) {
 	s.leaderLoop(ctx, s.purgeKey, s.opts.PurgeInterval, func(ctx context.Context, now time.Time) {
 		_ = s.store.PurgeEvents(ctx, now.Add(-eventRetention))
 		_ = s.store.PurgeRuns(ctx, now.Add(-runRetention))
+		if purged, err := s.store.PurgeProviderEvents(ctx, now.Add(-eventRetention)); err != nil {
+			log.Printf("workflow: purging provider event outbox: %v", err)
+		} else if purged > 0 {
+			log.Printf("workflow: purged %d undelivered provider events older than retention", purged)
+		}
 	})
 }
 
@@ -204,6 +321,224 @@ func (s *Service) leaderLoop(ctx context.Context, key string, interval time.Dura
 			return
 		}
 	}
+}
+
+func eventSourceLockKey(provider string) string {
+	return eventSourceLeaderLockPrefix + provider
+}
+
+func (s *Service) eventSourceLoop(ctx context.Context, source ProviderEventSource) {
+	key := eventSourceLockKey(source.Provider())
+	for ctx.Err() == nil {
+		lock, err := acquireAdvisoryLock(ctx, s.db, key)
+		if err != nil {
+			if ctx.Err() != nil {
+				return
+			}
+			log.Printf("workflow: acquiring event source lock %s: %v", key, err)
+			if !sleepContext(ctx, s.opts.EventSourceRetry) {
+				return
+			}
+			continue
+		}
+		runErr := s.runEventSource(ctx, source, lock)
+		if err := lock.Release(context.Background()); err != nil {
+			log.Printf("workflow: releasing event source lock %s: %v", key, err)
+		}
+		if ctx.Err() != nil {
+			return
+		}
+		if runErr != nil && !errors.Is(runErr, context.Canceled) {
+			log.Printf("workflow: provider event source %s stopped: %v", source.Provider(), runErr)
+		}
+		if !sleepContext(ctx, s.opts.EventSourceRetry) {
+			return
+		}
+	}
+}
+
+func (s *Service) runEventSource(ctx context.Context, source ProviderEventSource, lock *advisoryLock) error {
+	sourceCtx, cancel := context.WithCancel(ctx)
+	defer cancel()
+
+	done := make(chan error, 1)
+	go func() {
+		done <- source.Run(sourceCtx, s.EnqueueProviderEvent)
+	}()
+
+	health := time.NewTicker(s.opts.EventSourceHealth)
+	defer health.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			cancel()
+			waitEventSource(done)
+			return ctx.Err()
+		case err := <-done:
+			return err
+		case <-health.C:
+			if !lock.Healthy(ctx) {
+				cancel()
+				waitEventSource(done)
+				return errors.New("provider event source lost leader lock")
+			}
+		}
+	}
+}
+
+func waitEventSource(done <-chan error) {
+	select {
+	case <-done:
+	case <-time.After(10 * time.Second):
+	}
+}
+
+func isProviderValidationDenied(err error) bool {
+	var validation *ValidationError
+	return errors.As(err, &validation)
+}
+
+// DispatchProviderEvent sends a provider event to every enabled workflow whose
+// TriggerEvent action uses the event's service. Disabled/deleted workflows,
+// disabled users/services, unmatched events, duplicate events and
+// ValidationError validation denials are permanent skips. Transient failures
+// are aggregated and returned so the outbox retries them with backoff;
+// workflow_event_keys makes retries safe.
+func (s *Service) DispatchProviderEvent(ctx context.Context, event ProviderEvent) error {
+	event.Service = strings.TrimSpace(event.Service)
+	if event.Service == "" {
+		return errors.New("workflow: provider event has no service")
+	}
+	if event.Payload == nil {
+		event.Payload = map[string]any{}
+	}
+	if event.ReceivedAt.IsZero() {
+		event.ReceivedAt = time.Now().UTC()
+	}
+
+	ids, err := s.store.EnabledWorkflowIDsByTriggerService(ctx, event.Service)
+	if err != nil {
+		return err
+	}
+	var retryable []error
+	for _, workflowID := range ids {
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		graph, err := s.store.GetWorkflowByID(ctx, workflowID)
+		if err != nil {
+			if errors.Is(err, ErrNotFound) {
+				continue
+			}
+			if ctx.Err() != nil {
+				return ctx.Err()
+			}
+			log.Printf("workflow: loading workflow %d for %s event: %v", workflowID, event.Service, err)
+			retryable = append(retryable, fmt.Errorf("workflow %d graph load: %w", workflowID, err))
+			continue
+		}
+		if !graph.Workflow.Enabled {
+			continue
+		}
+		trigger, ok := graph.TriggerNode()
+		if !ok || trigger.Kind != KindAction || trigger.Service != event.Service {
+			continue
+		}
+		def, known := s.catalog.Action(trigger.Service, trigger.Name)
+		if !known || def.Trigger != TriggerEvent {
+			continue
+		}
+		handler, ok := s.catalog.ActionEventHandler(trigger.Service, trigger.Name)
+		if !ok {
+			continue
+		}
+		matches, err := handler.Match(ctx, ProviderEventRequest{
+			Node:       *trigger,
+			Event:      event.Event,
+			Occurrence: event.Occurrence,
+			Payload:    cloneMap(event.Payload),
+			ReceivedAt: event.ReceivedAt,
+		})
+		if err != nil {
+			if ctx.Err() != nil {
+				return ctx.Err()
+			}
+			if isProviderValidationDenied(err) {
+				log.Printf("workflow: ignoring invalid %s event for workflow %d: %v", event.Service, workflowID, err)
+				continue
+			}
+			log.Printf("workflow: matching %s event for workflow %d failed: %v", event.Service, workflowID, err)
+			retryable = append(retryable, fmt.Errorf("workflow %d event match: %w", workflowID, err))
+			continue
+		}
+		if len(matches) == 0 {
+			continue
+		}
+		unseen := make([]ProviderEventMatch, 0, len(matches))
+		matchFailed := false
+		for _, match := range matches {
+			if strings.TrimSpace(match.EventKey) == "" {
+				log.Printf("workflow: %s event for workflow %d has no event key", event.Service, workflowID)
+				continue
+			}
+			seen, err := s.store.EventKeySeen(ctx, workflowID, trigger.ID, match.EventKey)
+			if err != nil {
+				if ctx.Err() != nil {
+					return ctx.Err()
+				}
+				log.Printf("workflow: checking %s event key for workflow %d: %v", event.Service, workflowID, err)
+				retryable = append(retryable, fmt.Errorf("workflow %d event dedup: %w", workflowID, err))
+				matchFailed = true
+				break
+			}
+			if seen {
+				continue
+			}
+			unseen = append(unseen, match)
+		}
+		if matchFailed || len(unseen) == 0 {
+			continue
+		}
+		if validator, ok := s.catalog.ProviderNodeValidator(trigger.Service); ok {
+			if err := validator.ValidateNode(ctx, ProviderNodeValidationRequest{
+				UserID:  graph.Workflow.UserID,
+				Node:    *trigger,
+				Enabled: true,
+			}); err != nil {
+				if ctx.Err() != nil {
+					return ctx.Err()
+				}
+				if isProviderValidationDenied(err) {
+					log.Printf("workflow: %s trigger validation denied for workflow %d: %v", event.Service, workflowID, err)
+					continue
+				}
+				log.Printf("workflow: validating %s trigger for workflow %d failed: %v", event.Service, workflowID, err)
+				retryable = append(retryable, fmt.Errorf("workflow %d trigger validation: %w", workflowID, err))
+				continue
+			}
+		}
+		for _, match := range unseen {
+			if _, _, err := s.triggerGraph(ctx, graph, trigger, event.Service, match.EventKey, match.Payload, true); err != nil {
+				if errors.Is(err, ErrDisabled) || errors.Is(err, ErrUserDisabled) || errors.Is(err, ErrServiceDisabled) {
+					continue
+				}
+				if ctx.Err() != nil {
+					return ctx.Err()
+				}
+				if isProviderValidationDenied(err) {
+					log.Printf("workflow: skipping %s event for workflow %d after validation: %v", event.Service, workflowID, err)
+					continue
+				}
+				log.Printf("workflow: dispatching %s event to workflow %d failed: %v", event.Service, workflowID, err)
+				retryable = append(retryable, fmt.Errorf("workflow %d dispatch: %w", workflowID, err))
+				continue
+			}
+		}
+	}
+	if len(retryable) > 0 {
+		return fmt.Errorf("workflow: %s event had %d retryable failure(s): %w", event.Service, len(retryable), errors.Join(retryable...))
+	}
+	return nil
 }
 
 func sleepContext(ctx context.Context, duration time.Duration) bool {
@@ -454,6 +789,9 @@ func (s *Service) lockWorkflow(ctx context.Context, workflowID int64) (func(), e
 func (s *Service) acquireLockSlot(ctx context.Context) (func(), error) {
 	if s.lockSlots == nil {
 		return func() {}, nil
+	}
+	if cap(s.lockSlots) == 0 {
+		return nil, errors.New("workflow: database connection pool is too small for workflow locks")
 	}
 	select {
 	case s.lockSlots <- struct{}{}:

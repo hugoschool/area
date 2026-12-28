@@ -75,6 +75,30 @@ func builtins() []Provider {
 			},
 		},
 		{
+			ID:          "discord",
+			Name:        "Discord",
+			Description: "Messages and reactions in Discord channels.",
+			Auth:        AuthOAuth2,
+			OAuth2: &OAuth2Config{
+				AuthURL:  "https://discord.com/oauth2/authorize",
+				TokenURL: "https://discord.com/api/oauth2/token",
+				Scopes:   []string{"identify", "email", "guilds"},
+				// Linking also prompts for the bot installation in the same
+				// authorization flow: View Channel, Send Messages, Add
+				// Reactions and Read Message History (permission integer 68672).
+				LinkScopes: []string{"bot"},
+				LinkAuthParams: map[string]string{
+					"permissions": "68672",
+				},
+				Install: &InstallConfig{
+					Scopes: []string{"bot"},
+					AuthParams: map[string]string{
+						"permissions": "68672",
+					},
+				},
+			},
+		},
+		{
 			ID:          "rss",
 			Name:        "RSS / Atom",
 			Description: "Public feeds and their new items.",

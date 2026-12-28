@@ -29,6 +29,9 @@ func TestLoadReadsEnvironment(t *testing.T) {
 		"OIDC_CLIENT_SECRET":            "oidc-secret",
 		"GITHUB_API_BASE_URL":           "https://github.example",
 		"GOOGLE_API_BASE_URL":           "https://google.example",
+		"DISCORD_API_BASE_URL":          "https://discord.example",
+		"DISCORD_GATEWAY_URL":           "wss://gateway.example",
+		"DISCORD_BOT_TOKEN":             "discord-bot-token",
 		"WEBHOOK_ALLOW_PRIVATE_TARGETS": "TRUE",
 	}
 
@@ -61,6 +64,9 @@ func TestLoadReadsEnvironment(t *testing.T) {
 	}
 	if cfg.Connectors.GitHubAPIBaseURL != "https://github.example" ||
 		cfg.Connectors.GoogleAPIBaseURL != "https://google.example" ||
+		cfg.Connectors.DiscordAPIBaseURL != "https://discord.example" ||
+		cfg.Connectors.DiscordGatewayURL != "wss://gateway.example" ||
+		cfg.Connectors.DiscordBotToken != "discord-bot-token" ||
 		!cfg.Connectors.AllowPrivateTargets {
 		t.Errorf("unexpected connector config: %+v", cfg.Connectors)
 	}

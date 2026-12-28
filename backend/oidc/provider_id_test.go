@@ -24,6 +24,7 @@ func TestValidateProviderID(t *testing.T) {
 		"bad/id",
 		"bad_id",
 		"BadIdp",
+		"discord",
 		"github",
 		"google",
 		"rss",

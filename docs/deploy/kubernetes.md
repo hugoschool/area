@@ -31,8 +31,12 @@ Non-secret settings live in `k8s/configmap.yaml`:
 - `FRONTEND_URL=http://area.local`
 - `CORS_ALLOWED_ORIGINS=http://area.local`
 - the PostgreSQL user and database names,
-- the optional OAuth client IDs,
-- the per-process PostgreSQL pool limit (`DB_MAX_OPEN_CONNS`, default `20`, minimum `4`),
+- the optional OAuth client IDs for the built-in providers (GitHub, Google, Discord) and
+  optional Discord API/Gateway URLs; see the respective provider pages in
+  [`docs/backend/providers/`](../backend/providers/README.md) for scopes, callbacks and bot setup,
+- the per-process PostgreSQL pool limit (`DB_MAX_OPEN_CONNS`, default `20`, minimum `4`;
+  the effective minimum is `4 + configured event sources` because each configured
+  provider event source reserves one additional long-lived leader connection),
 - the `APP_VERSION` placeholder, which the deploy script sets to the selected release tag
   (or `local-<short-sha>[-dirty]` in `--local` mode).
 
@@ -42,10 +46,13 @@ Secrets are never committed. Create the local secret file and fill in the values
 cp k8s/secret.env.example k8s/secret.env
 ```
 
-Set at least `POSTGRES_PASSWORD` and `JWT_SECRET` in `k8s/secret.env`. The
-`k8s/.gitignore` file prevents this file from being committed. Kustomize turns
-it into the `area-secrets` Secret, and the pods consume configuration and
-secrets through cluster objects only.
+Set at least `POSTGRES_PASSWORD` and `JWT_SECRET` in `k8s/secret.env`. For Discord
+workflows also set `OAUTH_DISCORD_CLIENT_SECRET` and `DISCORD_BOT_TOKEN` and invite
+the bot with `permissions=68672`; see the
+[Discord provider guide](../backend/providers/discord.md) for permissions, intents,
+linking and bot-install behaviour. The `k8s/.gitignore` file prevents this file
+from being committed. Kustomize turns it into the `area-secrets` Secret, and the
+pods consume configuration and secrets through cluster objects only.
 
 The frontend reads its API URL at runtime from `/config.js`, which is mounted
 from the `frontend-config` ConfigMap over the default file built into the image:
@@ -214,6 +221,9 @@ is coordinated through the database:
   it executes; expired leases are failed after about 30 seconds,
 - timer scheduling and event purging run only on the replica holding a
   PostgreSQL advisory lock, with another replica taking over if it stops,
+- provider event sources connect only on the replica holding their per-provider
+  advisory lock, while each replica runs an outbox worker claiming rows with
+  leases; see the [provider-events guide](../backend/workflows/provider-events.md),
 - workflow edits and runs are serialized across replicas with advisory locks.
 
 Total PostgreSQL connections are roughly `replicas × DB_MAX_OPEN_CONNS` (plus

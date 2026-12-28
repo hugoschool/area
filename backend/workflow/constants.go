@@ -16,10 +16,12 @@ const (
 	SourceRSS     = "rss"
 	SourceManual  = "manual"
 	SourceGitHub  = "github"
+	SourceDiscord = "discord"
 
 	TriggerWebhook = "webhook"
 	TriggerTimer   = "timer"
 	TriggerRSS     = "rss"
+	TriggerEvent   = "event"
 
 	ParamString  = "string"
 	ParamText    = "text"

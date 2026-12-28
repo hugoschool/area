@@ -45,7 +45,7 @@ export interface CatalogCapability {
     params: CatalogParam[];
     publishes: CatalogPublish[];
     requiresAccount?: boolean;
-    trigger?: "webhook" | "timer";
+    trigger?: "webhook" | "timer" | "rss" | "event";
 }
 
 export interface CatalogService {

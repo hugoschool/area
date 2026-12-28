@@ -28,6 +28,9 @@ func NewWorkflowService(db *gorm.DB, registry *providers.Registry, cfg config.Co
 		DB:                  db,
 		Providers:           registry,
 		GitHubAPIBaseURL:    cfg.Connectors.GitHubAPIBaseURL,
+		DiscordAPIBaseURL:   cfg.Connectors.DiscordAPIBaseURL,
+		DiscordGatewayURL:   cfg.Connectors.DiscordGatewayURL,
+		DiscordBotToken:     cfg.Connectors.DiscordBotToken,
 		AllowPrivateTargets: cfg.Connectors.AllowPrivateTargets,
 	})
 	if err := connectors.Register(catalog, runtime); err != nil {
@@ -75,6 +78,7 @@ func RegisterRoutes(router gin.IRouter, deps Dependencies) {
 	router.GET("/providers", ProvidersHandler(registry))
 	router.GET("/providers/:provider/callback", oauthHandler.Callback)
 	router.POST("/providers/:provider/link", auth, oauthHandler.Link)
+	router.POST("/providers/:provider/install", auth, oauthHandler.Install)
 
 	// Catalog
 	router.GET("/catalog", CatalogHandler(registry, deps.Workflows.Catalog()))

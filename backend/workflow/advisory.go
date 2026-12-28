@@ -12,8 +12,10 @@ import (
 
 const (
 	advisoryLockRetryInterval = 50 * time.Millisecond
-	// Workflow lock holders are capped below the pool size so the two leader
-	// loops plus at least one query connection keep a pool slot free.
+	// Workflow lock holders are capped below the pool size so the two fixed
+	// leader loops (timer/RSS and purge), every configured long-lived event
+	// source leader connection, and at least one query connection keep pool
+	// slots free.
 	advisoryLockReserveConns = 3
 )
 
@@ -35,9 +37,11 @@ func discardConn(conn *sql.Conn) {
 }
 
 // newAdvisoryLockSlots bounds concurrent workflow lock holders while leaving
-// room in the pool for the leader loops and query connections. It returns nil
-// when the pool has no configured limit.
-func newAdvisoryLockSlots(db *gorm.DB) chan struct{} {
+// room in the pool for the fixed leader loops, configured event source leader
+// connections, and query connections. It returns nil when the pool has no
+// configured limit. A non-nil zero-capacity channel means the pool has no
+// capacity for workflow locks; callers must fail fast instead of blocking.
+func newAdvisoryLockSlots(db *gorm.DB, eventSourceCount ...int) chan struct{} {
 	sqlDB, err := db.DB()
 	if err != nil {
 		return nil
@@ -46,9 +50,13 @@ func newAdvisoryLockSlots(db *gorm.DB) chan struct{} {
 	if maxOpen <= 0 {
 		return nil
 	}
-	limit := maxOpen - advisoryLockReserveConns
-	if limit < 1 {
-		limit = 1
+	sources := 0
+	if len(eventSourceCount) > 0 && eventSourceCount[0] > 0 {
+		sources = eventSourceCount[0]
+	}
+	limit := maxOpen - advisoryLockReserveConns - sources
+	if limit < 0 {
+		limit = 0
 	}
 	return make(chan struct{}, limit)
 }

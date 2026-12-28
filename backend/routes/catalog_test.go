@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 
 	"github.com/gin-gonic/gin"
@@ -200,6 +201,86 @@ func TestCatalogExposesGitHubCapabilities(t *testing.T) {
 	for _, name := range []string{"create_issue", "add_comment"} {
 		if _, ok := reactionKeys[name]; !ok {
 			t.Errorf("reaction %s missing from catalog", name)
+		}
+	}
+}
+
+func TestCatalogExposesDiscordCapabilities(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+
+	registry, err := providers.Load(map[string]providers.OAuth2Credentials{
+		"discord": {ClientID: "discord-id", ClientSecret: "discord-secret"},
+	})
+	if err != nil {
+		t.Fatalf("load providers: %v", err)
+	}
+	catalog := workflow.NewCatalog()
+	if err := connectors.Register(catalog, connectors.NewRuntime(connectors.Dependencies{Providers: registry})); err != nil {
+		t.Fatalf("register connectors: %v", err)
+	}
+	router := gin.New()
+	router.GET("/catalog", routes.CatalogHandler(registry, catalog))
+
+	w := httptest.NewRecorder()
+	router.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/catalog", nil))
+	if w.Code != http.StatusOK {
+		t.Fatalf("expected %d, got %d: %s", http.StatusOK, w.Code, w.Body.String())
+	}
+	type capability struct {
+		Name            string       `json:"name"`
+		Trigger         string       `json:"trigger"`
+		RequiresAccount bool         `json:"requires_account"`
+		Params          []catalogKey `json:"params"`
+		Publishes       []catalogKey `json:"publishes"`
+	}
+	type serviceResponse struct {
+		ID          string       `json:"id"`
+		Name        string       `json:"name"`
+		Description string       `json:"description"`
+		Auth        string       `json:"auth"`
+		Configured  bool         `json:"configured"`
+		Actions     []capability `json:"actions"`
+		Reactions   []capability `json:"reactions"`
+	}
+	var decoded struct {
+		Services []serviceResponse `json:"services"`
+	}
+	if err := json.Unmarshal(w.Body.Bytes(), &decoded); err != nil {
+		t.Fatalf("decode catalog: %v", err)
+	}
+	var service *serviceResponse
+	for index := range decoded.Services {
+		if decoded.Services[index].ID == "discord" {
+			service = &decoded.Services[index]
+			break
+		}
+	}
+	if service == nil {
+		t.Fatal("discord service missing from catalog")
+	}
+	if service.Name != "Discord" || service.Auth != "oauth2" || !service.Configured {
+		t.Errorf("unexpected discord service: %+v", service)
+	}
+	if !strings.Contains(strings.ToLower(service.Description), "reaction") {
+		t.Errorf("unexpected discord description: %q", service.Description)
+	}
+	if len(service.Actions) != 2 {
+		t.Fatalf("expected 2 discord actions, got %+v", service.Actions)
+	}
+	for _, action := range service.Actions {
+		if action.Trigger != workflow.TriggerEvent || !action.RequiresAccount {
+			t.Errorf("unexpected discord action: %+v", action)
+		}
+		if len(action.Params) == 0 || len(action.Publishes) == 0 {
+			t.Errorf("discord action %s missing params/publishes", action.Name)
+		}
+	}
+	if len(service.Reactions) != 2 {
+		t.Fatalf("expected 2 discord reactions, got %+v", service.Reactions)
+	}
+	for _, reaction := range service.Reactions {
+		if !reaction.RequiresAccount || len(reaction.Params) == 0 || len(reaction.Publishes) == 0 {
+			t.Errorf("unexpected discord reaction: %+v", reaction)
 		}
 	}
 }

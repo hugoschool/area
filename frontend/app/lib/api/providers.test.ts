@@ -3,6 +3,7 @@ import { server } from "~/test/server";
 import {
     getLinkedProviders,
     getProviders,
+    installProvider,
     linkProvider,
     ProviderError,
     unlinkProvider,
@@ -22,6 +23,7 @@ describe("providers API", () => {
                             description: "Code host",
                             auth: "oauth2",
                             configured: true,
+                            installable: true,
                             scopes: ["repo"],
                         },
                         {
@@ -43,6 +45,7 @@ describe("providers API", () => {
                 description: "Code host",
                 auth: "oauth2",
                 configured: true,
+                installable: true,
                 scopes: ["repo"],
             },
             {
@@ -51,6 +54,7 @@ describe("providers API", () => {
                 description: "Code host",
                 auth: "oauth2",
                 configured: false,
+                installable: false,
                 scopes: [],
             },
         ]);
@@ -147,6 +151,41 @@ describe("providers API", () => {
         await expect(linkProvider("token", "github")).rejects.toMatchObject({
             status: 500,
         });
+    });
+
+    it("installs a provider with credentials and an encoded id", async () => {
+        server.use(
+            http.post(
+                `${base}/providers/discord%20bot/install`,
+                ({ request }) => {
+                    expect(request.method).toBe("POST");
+                    expect(request.headers.get("Authorization")).toBe(
+                        "Bearer token-5",
+                    );
+                    return HttpResponse.json({
+                        url: "https://discord.example/install",
+                    });
+                },
+            ),
+        );
+
+        await expect(installProvider("token-5", "discord bot")).resolves.toBe(
+            "https://discord.example/install",
+        );
+    });
+
+    it("throws ProviderError when installing fails", async () => {
+        server.use(
+            http.post(`${base}/providers/discord/install`, () =>
+                HttpResponse.json({}, { status: 503 }),
+            ),
+        );
+
+        await expect(installProvider("token", "discord")).rejects.toMatchObject(
+            {
+                status: 503,
+            },
+        );
     });
 
     it("unlinks a provider", async () => {
