@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
 	"time"
 
 	"golang.org/x/oauth2"
@@ -46,6 +47,9 @@ func LinkAccountInTx(db *gorm.DB, userID int64, providerID string, profile Profi
 		if account.UserID != userID {
 			return ErrAccountLinked
 		}
+		if err := saveProfile(db, account.ID, profile); err != nil {
+			return err
+		}
 		return saveToken(db, account.ID, token)
 	case !errors.Is(err, gorm.ErrRecordNotFound):
 		return fmt.Errorf("oauth: looking up linked account: %w", err)
@@ -57,6 +61,9 @@ func LinkAccountInTx(db *gorm.DB, userID int64, providerID string, profile Profi
 	switch {
 	case err == nil:
 		if existing.ProviderUserID == profile.ID {
+			if err := saveProfile(db, existing.ID, profile); err != nil {
+				return err
+			}
 			return saveToken(db, existing.ID, token)
 		}
 		return ErrProviderAlreadyLinked
@@ -68,6 +75,8 @@ func LinkAccountInTx(db *gorm.DB, userID int64, providerID string, profile Profi
 		UserID:         userID,
 		Provider:       providerID,
 		ProviderUserID: profile.ID,
+		Username:       strings.TrimSpace(profile.Username),
+		Email:          strings.TrimSpace(profile.Email),
 	}
 	applyToken(&newAccount, token)
 	err = db.Transaction(func(tx *gorm.DB) error {
@@ -88,6 +97,9 @@ func LinkAccountInTx(db *gorm.DB, userID int64, providerID string, profile Profi
 		if account.UserID != userID {
 			return ErrAccountLinked
 		}
+		if err := saveProfile(db, account.ID, profile); err != nil {
+			return err
+		}
 		return saveToken(db, account.ID, token)
 	}
 	if !errors.Is(findErr, gorm.ErrRecordNotFound) {
@@ -96,6 +108,9 @@ func LinkAccountInTx(db *gorm.DB, userID int64, providerID string, profile Profi
 	existing, providerErr := findAccountForProvider(db, userID, providerID)
 	if providerErr == nil {
 		if existing.ProviderUserID == profile.ID {
+			if err := saveProfile(db, existing.ID, profile); err != nil {
+				return err
+			}
 			return saveToken(db, existing.ID, token)
 		}
 		return ErrProviderAlreadyLinked
@@ -111,6 +126,26 @@ func LinkAccountInTx(db *gorm.DB, userID int64, providerID string, profile Profi
 // token keeps the stored one: Google only sends it on the first consent.
 func SaveToken(ctx context.Context, db *gorm.DB, accountID int64, token *oauth2.Token) error {
 	return saveToken(db.WithContext(ctx), accountID, token)
+}
+
+func saveProfile(db *gorm.DB, accountID int64, profile Profile) error {
+	updates := map[string]any{}
+	if username := strings.TrimSpace(profile.Username); username != "" {
+		updates["username"] = username
+	}
+	if email := strings.TrimSpace(profile.Email); email != "" {
+		updates["email"] = email
+	}
+	if len(updates) == 0 {
+		return nil
+	}
+	err := db.Model(&models.OAuthAccount{}).
+		Where("id = ?", accountID).
+		Updates(updates).Error
+	if err != nil {
+		return fmt.Errorf("oauth: saving profile: %w", err)
+	}
+	return nil
 }
 
 func saveToken(db *gorm.DB, accountID int64, token *oauth2.Token) error {

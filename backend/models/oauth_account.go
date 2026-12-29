@@ -10,6 +10,8 @@ type OAuthAccount struct {
 	UserID         int64      `gorm:"not null;uniqueIndex:idx_oauth_accounts_user_provider" json:"user_id"`
 	Provider       string     `gorm:"not null;uniqueIndex:idx_oauth_accounts_provider_user;uniqueIndex:idx_oauth_accounts_user_provider" json:"provider"`
 	ProviderUserID string     `gorm:"not null;uniqueIndex:idx_oauth_accounts_provider_user" json:"provider_user_id"`
+	Username       string     `gorm:"not null;default:''" json:"-"`
+	Email          string     `gorm:"not null;default:''" json:"-"`
 	AccessToken    string     `gorm:"not null;default:''" json:"-"`
 	RefreshToken   string     `gorm:"not null;default:''" json:"-"`
 	TokenType      string     `gorm:"not null;default:''" json:"-"`

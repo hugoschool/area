@@ -71,8 +71,12 @@ func TestLinkAccountAndSaveTokenBranches(t *testing.T) {
 	if account.AccessToken != "access" || account.RefreshToken != "refresh" || account.TokenType != "Bearer" || account.TokenExpiry == nil {
 		t.Fatalf("account token = %+v", account)
 	}
-	// Existing same identity for the same user updates the token.
-	if err := LinkAccount(ctx, db, first.ID, "github", profile, &oauth2.Token{AccessToken: "new-access"}); err != nil {
+	if account.Username != "octo" || account.Email != "octo@example.com" {
+		t.Fatalf("account profile = username %q email %q", account.Username, account.Email)
+	}
+	// Existing same identity for the same user updates the token and profile.
+	updatedProfile := Profile{ID: profile.ID, Username: "octocat", Email: "new@example.com"}
+	if err := LinkAccount(ctx, db, first.ID, "github", updatedProfile, &oauth2.Token{AccessToken: "new-access"}); err != nil {
 		t.Fatalf("relink same account: %v", err)
 	}
 	if err := db.First(&account, account.ID).Error; err != nil {
@@ -80,6 +84,9 @@ func TestLinkAccountAndSaveTokenBranches(t *testing.T) {
 	}
 	if account.AccessToken != "new-access" || account.RefreshToken != "refresh" {
 		t.Fatalf("updated account access=%q refresh=%q type=%q expiry=%v", account.AccessToken, account.RefreshToken, account.TokenType, account.TokenExpiry)
+	}
+	if account.Username != "octocat" || account.Email != "new@example.com" {
+		t.Fatalf("updated account profile = username %q email %q", account.Username, account.Email)
 	}
 	// Same identity linked to another user.
 	if err := LinkAccount(ctx, db, second.ID, "github", profile, nil); !errors.Is(err, ErrAccountLinked) {

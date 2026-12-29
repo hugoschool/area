@@ -120,6 +120,7 @@ func TestUserProvidersListsOnlyCurrentUserLinks(t *testing.T) {
 	accounts := []models.OAuthAccount{
 		{
 			UserID: userID, Provider: "github", ProviderUserID: userProviderID,
+			Username: "octocat", Email: "octo@example.com",
 			AccessToken: "secret-access-token", RefreshToken: "secret-refresh-token", TokenType: "bearer",
 		},
 		{UserID: otherUserID, Provider: "github", ProviderUserID: otherProviderID},
@@ -141,6 +142,8 @@ func TestUserProvidersListsOnlyCurrentUserLinks(t *testing.T) {
 			ID             string `json:"id"`
 			Name           string `json:"name"`
 			ProviderUserID string `json:"provider_user_id"`
+			Username       string `json:"username"`
+			Email          string `json:"email"`
 		} `json:"providers"`
 	}
 	if err := json.Unmarshal(w.Body.Bytes(), &res); err != nil {
@@ -152,6 +155,51 @@ func TestUserProvidersListsOnlyCurrentUserLinks(t *testing.T) {
 	provider := res.Providers[0]
 	if provider.ID != "github" || provider.Name != "GitHub" || provider.ProviderUserID != userProviderID {
 		t.Errorf("unexpected linked provider: %+v", provider)
+	}
+	if provider.Username != "octocat" || provider.Email != "octo@example.com" {
+		t.Errorf("unexpected linked provider profile: %+v", provider)
+	}
+}
+
+func TestUserProvidersFallsBackToLoginIdentityMetadata(t *testing.T) {
+	setup(t)
+	r := newRouter()
+
+	token, userID := registerLocalUser(t)
+	providerUserID := testUsername(t)
+	account := models.OAuthAccount{
+		UserID: userID, Provider: "google", ProviderUserID: providerUserID,
+	}
+	if err := testDB(t).Create(&account).Error; err != nil {
+		t.Fatalf("creating oauth account: %v", err)
+	}
+	identity := models.UserIdentity{
+		UserID: userID, Provider: "google", Subject: providerUserID,
+		Issuer: "google", Username: "Ada Lovelace", Email: "ada@example.com",
+	}
+	if err := testDB(t).Create(&identity).Error; err != nil {
+		t.Fatalf("creating identity: %v", err)
+	}
+
+	w := doRequest(r, http.MethodGet, "/users/me/providers", token, nil)
+	if w.Code != http.StatusOK {
+		t.Fatalf("expected %d, got %d: %s", http.StatusOK, w.Code, w.Body.String())
+	}
+	var res struct {
+		Providers []struct {
+			ID       string `json:"id"`
+			Username string `json:"username"`
+			Email    string `json:"email"`
+		} `json:"providers"`
+	}
+	if err := json.Unmarshal(w.Body.Bytes(), &res); err != nil {
+		t.Fatalf("invalid response body %q: %v", w.Body.String(), err)
+	}
+	if len(res.Providers) != 1 {
+		t.Fatalf("expected 1 linked provider, got %d: %s", len(res.Providers), w.Body.String())
+	}
+	if res.Providers[0].Username != "Ada Lovelace" || res.Providers[0].Email != "ada@example.com" {
+		t.Errorf("unexpected identity fallback: %+v", res.Providers[0])
 	}
 }
 

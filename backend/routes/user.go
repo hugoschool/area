@@ -44,6 +44,8 @@ type userProviderResponse struct {
 	ID             string `json:"id"`
 	Name           string `json:"name"`
 	ProviderUserID string `json:"provider_user_id"`
+	Username       string `json:"username,omitempty"`
+	Email          string `json:"email,omitempty"`
 }
 
 type userProvidersResponse struct {
@@ -75,12 +77,49 @@ func UserProvidersHandler(db *gorm.DB, registry *providers.Registry) gin.Handler
 			return
 		}
 
+		// Older provider links may have profile metadata only in the login
+		// identity table. Use it as a fallback when the account row has none.
+		var identities []models.UserIdentity
+		if err := db.WithContext(c.Request.Context()).
+			Select("provider", "subject", "username", "email").
+			Where("user_id = ?", user.ID).
+			Find(&identities).Error; err != nil {
+			writeInternalError(c)
+			return
+		}
+		type identityKey struct {
+			provider string
+			subject  string
+		}
+		identityByProviderSubject := make(map[identityKey]models.UserIdentity, len(identities))
+		for _, identity := range identities {
+			key := identityKey{provider: identity.Provider, subject: identity.Subject}
+			if _, exists := identityByProviderSubject[key]; !exists {
+				identityByProviderSubject[key] = identity
+			}
+		}
+
 		out := make([]userProviderResponse, 0, len(accounts))
 		for _, account := range accounts {
+			username := account.Username
+			email := account.Email
+			if identity, ok := identityByProviderSubject[identityKey{
+				provider: account.Provider,
+				subject:  account.ProviderUserID,
+			}]; ok {
+				if username == "" {
+					username = identity.Username
+				}
+				if email == "" {
+					email = identity.Email
+				}
+			}
 			item := userProviderResponse{
 				ID:             account.Provider,
 				Name:           account.Provider,
 				ProviderUserID: account.ProviderUserID,
+				Username:       username,
+				Email:          email,
 			}
 			if provider, ok := registry.Get(account.Provider); ok {
 				item.Name = provider.Name

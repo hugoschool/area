@@ -425,6 +425,7 @@ func TestOAuthCallbackLinksExistingUser(t *testing.T) {
 	fetcher := &fakeFetcher{profile: oauth.Profile{
 		ID:       providerUserID,
 		Username: profileUsername,
+		Email:    "octo@example.com",
 	}}
 	handler := newOAuthTestHandler(t, tokenServer.URL+"/token", fetcher)
 	oauthRouter := newOAuthTestRouter(handler)
@@ -451,6 +452,9 @@ func TestOAuthCallbackLinksExistingUser(t *testing.T) {
 	}
 	if account.RefreshToken != "test-refresh-token" {
 		t.Errorf("refresh token = %q, want %q", account.RefreshToken, "test-refresh-token")
+	}
+	if account.Username != profileUsername || account.Email != "octo@example.com" {
+		t.Errorf("account profile = username %q email %q", account.Username, account.Email)
 	}
 	if account.TokenExpiry == nil || !account.TokenExpiry.After(time.Now()) {
 		t.Errorf("token expiry was not persisted: %v", account.TokenExpiry)

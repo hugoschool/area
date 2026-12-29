@@ -33,6 +33,8 @@ type adminLinkedProviderResponse struct {
 	ID             string    `json:"id"`
 	Name           string    `json:"name"`
 	ProviderUserID string    `json:"provider_user_id"`
+	Username       string    `json:"username,omitempty"`
+	Email          string    `json:"email,omitempty"`
 	LinkedAt       time.Time `json:"linked_at"`
 }
 
@@ -156,7 +158,7 @@ func AdminGetUserHandler(db *gorm.DB, registry *providers.Registry) gin.HandlerF
 
 		var accounts []models.OAuthAccount
 		if err := db.WithContext(c.Request.Context()).
-			Select("provider", "provider_user_id", "created_at").
+			Select("provider", "provider_user_id", "username", "email", "created_at").
 			Where("user_id = ?", id).
 			Order("provider, id").
 			Find(&accounts).Error; err != nil {
@@ -165,7 +167,7 @@ func AdminGetUserHandler(db *gorm.DB, registry *providers.Registry) gin.HandlerF
 		}
 		var identities []models.UserIdentity
 		if err := db.WithContext(c.Request.Context()).
-			Select("provider", "subject", "created_at").
+			Select("provider", "subject", "username", "email", "created_at").
 			Where("user_id = ?", id).
 			Order("provider, id").
 			Find(&identities).Error; err != nil {
@@ -177,29 +179,37 @@ func AdminGetUserHandler(db *gorm.DB, registry *providers.Registry) gin.HandlerF
 			providerID     string
 			providerUserID string
 		}
-		seen := make(map[providerKey]bool, len(accounts)+len(identities))
-		add := func(providerID, providerUserID string, linkedAt time.Time) {
+		indexByKey := make(map[providerKey]int, len(accounts)+len(identities))
+		add := func(providerID, providerUserID, username, email string, linkedAt time.Time) {
 			key := providerKey{providerID: providerID, providerUserID: providerUserID}
-			if seen[key] {
+			if index, exists := indexByKey[key]; exists {
+				if linked[index].Username == "" {
+					linked[index].Username = username
+				}
+				if linked[index].Email == "" {
+					linked[index].Email = email
+				}
 				return
 			}
-			seen[key] = true
 			item := adminLinkedProviderResponse{
 				ID:             providerID,
 				Name:           providerID,
 				ProviderUserID: providerUserID,
+				Username:       username,
+				Email:          email,
 				LinkedAt:       linkedAt,
 			}
 			if provider, found := registry.Get(providerID); found {
 				item.Name = provider.Name
 			}
+			indexByKey[key] = len(linked)
 			linked = append(linked, item)
 		}
 		for _, account := range accounts {
-			add(account.Provider, account.ProviderUserID, account.CreatedAt)
+			add(account.Provider, account.ProviderUserID, account.Username, account.Email, account.CreatedAt)
 		}
 		for _, identity := range identities {
-			add(identity.Provider, identity.Subject, identity.CreatedAt)
+			add(identity.Provider, identity.Subject, identity.Username, identity.Email, identity.CreatedAt)
 		}
 		sort.Slice(linked, func(i, j int) bool {
 			if linked[i].ID != linked[j].ID {
