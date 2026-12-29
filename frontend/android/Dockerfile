@@ -35,7 +35,7 @@ COPY --from=web /app/node_modules /app/node_modules
 COPY --from=web /app/android /app/android
 
 WORKDIR /app/android
-RUN --mount=type=cache,target=/root/.gradle ./gradlew --no-daemon assembleDebug
+RUN ./gradlew --no-daemon assembleDebug
 
 # Serves the APK so it can be downloaded straight from a device
 FROM nginx:1.31-alpine@sha256:25a0ee122bb000ec1286aa01f6dd34c8e01fb1a2c730e723398c513093cdc2c8
