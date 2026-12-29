@@ -14,6 +14,8 @@ import (
 	"testing"
 	"time"
 
+	"golang.org/x/oauth2"
+
 	"github.com/hugoschool/area/backend/models"
 	"github.com/hugoschool/area/backend/providers"
 	"github.com/hugoschool/area/backend/workflow"
@@ -411,6 +413,44 @@ func TestGoogleCalendarListUsesBoundedPageAndAcceptsLargeResponse(t *testing.T) 
 	}
 	if listed.Items[0].Summary != largeSummary || listed.NextSyncToken != "sync-big" {
 		t.Fatalf("unexpected list result: summary_len=%d next=%q", len(listed.Items[0].Summary), listed.NextSyncToken)
+	}
+}
+
+func TestGoogleRefreshTokenForUnexpiredRejectedTokenCallsEndpoint(t *testing.T) {
+	var tokenCalls atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		tokenCalls.Add(1)
+		if err := r.ParseForm(); err != nil || r.Form.Get("grant_type") != "refresh_token" || r.Form.Get("refresh_token") != "refresh-old" {
+			t.Errorf("unexpected token form: %v", r.Form)
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"access_token":"fresh-access","token_type":"Bearer","expires_in":3600}`))
+	}))
+	defer server.Close()
+	registry := providers.NewRegistry()
+	if err := registry.Register(providers.Provider{
+		ID: "google", Name: "Google", Auth: providers.AuthOAuth2,
+		OAuth2: &providers.OAuth2Config{
+			ClientID: "client", ClientSecret: "secret",
+			AuthURL: server.URL + "/auth", TokenURL: server.URL + "/token",
+			Scopes: []string{"email"},
+		},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	runtime := NewRuntime(Dependencies{Providers: registry, AllowPrivateTargets: true})
+	stored := &oauth2.Token{
+		AccessToken:  "rejected-access",
+		RefreshToken: "refresh-old",
+		TokenType:    "Bearer",
+		Expiry:       time.Now().Add(time.Hour),
+	}
+	fresh, err := runtime.refreshProviderOAuthToken(context.Background(), googleService, stored, "rejected-access", "refresh-old")
+	if err != nil {
+		t.Fatalf("refresh unexpired rejected token: %v", err)
+	}
+	if fresh.AccessToken != "fresh-access" || tokenCalls.Load() != 1 {
+		t.Fatalf("token=%q calls=%d, want fresh-access and 1 token call", fresh.AccessToken, tokenCalls.Load())
 	}
 }
 
