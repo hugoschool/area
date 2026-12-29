@@ -562,6 +562,18 @@ func (s *Store) EnabledWorkflowIDsByTriggerService(ctx context.Context, service 
 	return ids, err
 }
 
+func (s *Store) EnabledWorkflowIDsByTriggerServiceForUser(ctx context.Context, service string, userID int64) ([]int64, error) {
+	var ids []int64
+	err := s.db.WithContext(ctx).
+		Table("workflow_nodes AS n").
+		Joins("JOIN workflows AS w ON w.id = n.workflow_id").
+		Where("w.enabled = ? AND w.user_id = ? AND n.kind = ? AND n.service = ?", true, userID, KindAction, service).
+		Distinct("n.workflow_id").
+		Order("n.workflow_id").
+		Pluck("n.workflow_id", &ids).Error
+	return ids, err
+}
+
 func (s *Store) PurgeEvents(ctx context.Context, before time.Time) error {
 	return s.db.WithContext(ctx).
 		Where("first_seen_at < ?", before).

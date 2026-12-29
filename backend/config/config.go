@@ -57,12 +57,15 @@ type Auth struct {
 
 // Connectors holds settings for outbound connector HTTP requests.
 type Connectors struct {
-	GitHubAPIBaseURL    string
-	GoogleAPIBaseURL    string
-	DiscordAPIBaseURL   string
-	DiscordGatewayURL   string
-	DiscordBotToken     string
-	AllowPrivateTargets bool
+	GitHubAPIBaseURL         string
+	GoogleAPIBaseURL         string
+	GoogleGmailAPIBaseURL    string
+	GoogleCalendarAPIBaseURL string
+	GooglePollInterval       time.Duration
+	DiscordAPIBaseURL        string
+	DiscordGatewayURL        string
+	DiscordBotToken          string
+	AllowPrivateTargets      bool
 }
 
 // Load reads the complete backend configuration from lookup.
@@ -90,12 +93,15 @@ func Load(lookup func(string) string) Config {
 		OIDC:           oidc.ConfigFromEnv(lookup),
 		OAuthProviders: oauthProviders(lookup),
 		Connectors: Connectors{
-			GitHubAPIBaseURL:    lookup("GITHUB_API_BASE_URL"),
-			GoogleAPIBaseURL:    lookup("GOOGLE_API_BASE_URL"),
-			DiscordAPIBaseURL:   lookup("DISCORD_API_BASE_URL"),
-			DiscordGatewayURL:   lookup("DISCORD_GATEWAY_URL"),
-			DiscordBotToken:     lookup("DISCORD_BOT_TOKEN"),
-			AllowPrivateTargets: strings.EqualFold(lookup("WEBHOOK_ALLOW_PRIVATE_TARGETS"), "true"),
+			GitHubAPIBaseURL:         lookup("GITHUB_API_BASE_URL"),
+			GoogleAPIBaseURL:         lookup("GOOGLE_API_BASE_URL"),
+			GoogleGmailAPIBaseURL:    lookup("GOOGLE_GMAIL_API_BASE_URL"),
+			GoogleCalendarAPIBaseURL: lookup("GOOGLE_CALENDAR_API_BASE_URL"),
+			GooglePollInterval:       envDuration(lookup, "GOOGLE_POLL_INTERVAL", 60*time.Second),
+			DiscordAPIBaseURL:        lookup("DISCORD_API_BASE_URL"),
+			DiscordGatewayURL:        lookup("DISCORD_GATEWAY_URL"),
+			DiscordBotToken:          lookup("DISCORD_BOT_TOKEN"),
+			AllowPrivateTargets:      strings.EqualFold(lookup("WEBHOOK_ALLOW_PRIVATE_TARGETS"), "true"),
 		},
 	}
 }
@@ -169,7 +175,7 @@ func envDuration(lookup func(string) string, name string, fallback time.Duration
 	}
 	value, err := time.ParseDuration(raw)
 	if err != nil || value <= 0 {
-		log.Printf("database: invalid %s=%q, using %s", name, raw, fallback)
+		log.Printf("config: invalid %s=%q, using %s", name, raw, fallback)
 		return fallback
 	}
 	return value

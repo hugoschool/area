@@ -29,6 +29,9 @@ func TestLoadReadsEnvironment(t *testing.T) {
 		"OIDC_CLIENT_SECRET":            "oidc-secret",
 		"GITHUB_API_BASE_URL":           "https://github.example",
 		"GOOGLE_API_BASE_URL":           "https://google.example",
+		"GOOGLE_GMAIL_API_BASE_URL":     "https://gmail.example",
+		"GOOGLE_CALENDAR_API_BASE_URL":  "https://calendar.example",
+		"GOOGLE_POLL_INTERVAL":          "45s",
 		"DISCORD_API_BASE_URL":          "https://discord.example",
 		"DISCORD_GATEWAY_URL":           "wss://gateway.example",
 		"DISCORD_BOT_TOKEN":             "discord-bot-token",
@@ -64,6 +67,9 @@ func TestLoadReadsEnvironment(t *testing.T) {
 	}
 	if cfg.Connectors.GitHubAPIBaseURL != "https://github.example" ||
 		cfg.Connectors.GoogleAPIBaseURL != "https://google.example" ||
+		cfg.Connectors.GoogleGmailAPIBaseURL != "https://gmail.example" ||
+		cfg.Connectors.GoogleCalendarAPIBaseURL != "https://calendar.example" ||
+		cfg.Connectors.GooglePollInterval != 45*time.Second ||
 		cfg.Connectors.DiscordAPIBaseURL != "https://discord.example" ||
 		cfg.Connectors.DiscordGatewayURL != "wss://gateway.example" ||
 		cfg.Connectors.DiscordBotToken != "discord-bot-token" ||

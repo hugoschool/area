@@ -25,13 +25,16 @@ type Dependencies struct {
 func NewWorkflowService(db *gorm.DB, registry *providers.Registry, cfg config.Config, sync bool) *workflow.Service {
 	catalog := workflow.NewCatalog()
 	runtime := connectors.NewRuntime(connectors.Dependencies{
-		DB:                  db,
-		Providers:           registry,
-		GitHubAPIBaseURL:    cfg.Connectors.GitHubAPIBaseURL,
-		DiscordAPIBaseURL:   cfg.Connectors.DiscordAPIBaseURL,
-		DiscordGatewayURL:   cfg.Connectors.DiscordGatewayURL,
-		DiscordBotToken:     cfg.Connectors.DiscordBotToken,
-		AllowPrivateTargets: cfg.Connectors.AllowPrivateTargets,
+		DB:                       db,
+		Providers:                registry,
+		GitHubAPIBaseURL:         cfg.Connectors.GitHubAPIBaseURL,
+		GoogleGmailAPIBaseURL:    cfg.Connectors.GoogleGmailAPIBaseURL,
+		GoogleCalendarAPIBaseURL: cfg.Connectors.GoogleCalendarAPIBaseURL,
+		GooglePollInterval:       cfg.Connectors.GooglePollInterval,
+		DiscordAPIBaseURL:        cfg.Connectors.DiscordAPIBaseURL,
+		DiscordGatewayURL:        cfg.Connectors.DiscordGatewayURL,
+		DiscordBotToken:          cfg.Connectors.DiscordBotToken,
+		AllowPrivateTargets:      cfg.Connectors.AllowPrivateTargets,
 	})
 	if err := connectors.Register(catalog, runtime); err != nil {
 		panic(err)

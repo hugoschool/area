@@ -89,6 +89,20 @@ func (WorkflowWebhookToken) TableName() string {
 	return "workflow_webhook_tokens"
 }
 
+// WorkflowProviderCursor stores a provider-specific polling cursor per linked
+// account and resource. It never contains OAuth tokens or other credentials.
+type WorkflowProviderCursor struct {
+	Provider  string         `gorm:"primaryKey" json:"provider"`
+	AccountID int64          `gorm:"primaryKey" json:"account_id"`
+	Resource  string         `gorm:"primaryKey" json:"resource"`
+	Cursor    map[string]any `gorm:"serializer:json;type:jsonb;not null" json:"cursor"`
+	UpdatedAt time.Time      `json:"updated_at"`
+}
+
+func (WorkflowProviderCursor) TableName() string {
+	return "workflow_provider_cursors"
+}
+
 type WorkflowProviderWebhook struct {
 	WorkflowID int64          `gorm:"primaryKey" json:"workflow_id"`
 	NodeID     int64          `gorm:"not null" json:"node_id"`

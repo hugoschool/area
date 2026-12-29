@@ -123,7 +123,7 @@ this milestone is:
 | `timer` | action, reaction | [builtin.md](./builtin.md#timer) |
 | `rss` | action | [builtin.md](./builtin.md#rss) |
 | `core` | condition | [builtin.md](./builtin.md#core-conditions) |
-| `google` | reaction | [providers/google.md](../providers/google.md#workflow-capabilities) |
+| `google` | action, reaction | [providers/google.md](../providers/google.md#workflow-capabilities) |
 | `github` | action, reaction | [providers/github.md](../providers/github.md#workflow-capabilities) |
 | `discord` | action, reaction | [providers/discord.md](../providers/discord.md#workflow-capabilities) |
 

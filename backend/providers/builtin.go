@@ -60,12 +60,18 @@ func builtins() []Provider {
 		{
 			ID:          "google",
 			Name:        "Google",
-			Description: "Google account and calendar events.",
+			Description: "Gmail and Google Calendar events and actions.",
 			Auth:        AuthOAuth2,
 			OAuth2: &OAuth2Config{
 				AuthURL:  "https://accounts.google.com/o/oauth2/v2/auth",
 				TokenURL: "https://oauth2.googleapis.com/token",
-				Scopes:   []string{"openid", "email", "https://www.googleapis.com/auth/calendar.events"},
+				Scopes: []string{
+					"openid",
+					"email",
+					"https://www.googleapis.com/auth/calendar.events",
+					"https://www.googleapis.com/auth/gmail.readonly",
+					"https://www.googleapis.com/auth/gmail.send",
+				},
 				// Google only returns a refresh token with offline access and a
 				// fresh consent prompt.
 				LoginAuthParams: map[string]string{

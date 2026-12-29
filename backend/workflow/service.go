@@ -416,7 +416,29 @@ func (s *Service) DispatchProviderEvent(ctx context.Context, event ProviderEvent
 		event.ReceivedAt = time.Now().UTC()
 	}
 
-	ids, err := s.store.EnabledWorkflowIDsByTriggerService(ctx, event.Service)
+	if event.AccountID > 0 && event.UserID <= 0 {
+		return nil
+	}
+	if event.AccountID > 0 {
+		var count int64
+		if err := s.db.WithContext(ctx).Table("oauth_accounts").
+			Where("id = ? AND user_id = ? AND provider = ?", event.AccountID, event.UserID, event.Service).
+			Count(&count).Error; err != nil {
+			return err
+		}
+		if count == 0 {
+			return nil
+		}
+	}
+	var (
+		ids []int64
+		err error
+	)
+	if event.UserID > 0 {
+		ids, err = s.store.EnabledWorkflowIDsByTriggerServiceForUser(ctx, event.Service, event.UserID)
+	} else {
+		ids, err = s.store.EnabledWorkflowIDsByTriggerService(ctx, event.Service)
+	}
 	if err != nil {
 		return err
 	}
@@ -458,6 +480,8 @@ func (s *Service) DispatchProviderEvent(ctx context.Context, event ProviderEvent
 			Occurrence: event.Occurrence,
 			Payload:    cloneMap(event.Payload),
 			ReceivedAt: event.ReceivedAt,
+			UserID:     event.UserID,
+			AccountID:  event.AccountID,
 		})
 		if err != nil {
 			if ctx.Err() != nil {
