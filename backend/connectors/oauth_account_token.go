@@ -232,10 +232,17 @@ func (r *Runtime) refreshProviderOAuthToken(ctx context.Context, provider string
 		client = newOutboundClient(r.allowPrivateTargets)
 	}
 	refreshCtx := context.WithValue(ctx, oauth2.HTTPClient, client)
+	// Always give TokenSource a token that looks expired: accountTokenLocked
+	// may force a refresh after a provider rejected an access token whose local
+	// expiry is still in the future. Passing stored unchanged lets oauth2's
+	// reuseTokenSource return the rejected token without calling the endpoint.
+	toRefresh := *stored
+	toRefresh.AccessToken = ""
+	toRefresh.Expiry = time.Unix(0, 0)
 	var fresh *oauth2.Token
 	err = withProviderRefreshSlot(ctx, func() error {
 		var tokenErr error
-		fresh, tokenErr = cfg.TokenSource(refreshCtx, stored).Token()
+		fresh, tokenErr = cfg.TokenSource(refreshCtx, &toRefresh).Token()
 		return tokenErr
 	})
 	if err != nil {
