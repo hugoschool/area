@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"crypto/rand"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -16,11 +15,11 @@ import (
 	"time"
 
 	"github.com/gin-gonic/gin"
-	"github.com/joho/godotenv"
 	"gorm.io/gorm"
 
 	"github.com/hugoschool/area/backend/config"
 	"github.com/hugoschool/area/backend/database"
+	"github.com/hugoschool/area/backend/internal/testdb"
 	"github.com/hugoschool/area/backend/providers"
 	"github.com/hugoschool/area/backend/routes"
 	"github.com/hugoschool/area/backend/workflow"
@@ -35,17 +34,12 @@ var (
 )
 
 // setup sets the test environment and connects to the database pointed at by
-// TEST_DATABASE_URL. The variable is read from the environment first and from
-// the repository .env as a fallback. Tests fail when neither provides it.
+// TEST_DATABASE_URL. TestMain loads backend/.env before tests run. Tests fail
+// when neither provides the variable.
 func setup(t *testing.T) {
 	t.Helper()
 	gin.SetMode(gin.TestMode)
 	t.Setenv("JWT_SECRET", "test-secret")
-
-	// godotenv.Load keeps variables that are already exported in the environment.
-	if err := godotenv.Load("../.env"); err != nil && !errors.Is(err, os.ErrNotExist) {
-		t.Fatalf("load .env: %v", err)
-	}
 
 	url := os.Getenv("TEST_DATABASE_URL")
 	if url == "" {
@@ -58,6 +52,7 @@ func setup(t *testing.T) {
 	if connectErr != nil {
 		t.Fatalf("test database: %v", connectErr)
 	}
+	testdb.Track(t, testDatabase)
 }
 
 func testDB(t *testing.T) *gorm.DB {

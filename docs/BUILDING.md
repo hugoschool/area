@@ -77,7 +77,7 @@ To generate a coverage report locally, use the same flags as CI:
 ```sh
 TEST_DATABASE_URL="postgres://user:password@localhost:5432/db?sslmode=disable" \
   go test -covermode=atomic -coverprofile=coverage.out \
-  -coverpkg=./connectors/...,./database/...,./models/...,./oauth/...,./providers/...,./routes/...,./workflow/... \
+  -coverpkg=./admin/...,./buildinfo/...,./config/...,./connectors/...,./database/...,./identity/...,./models/...,./oauth/...,./oidc/...,./providers/...,./routes/...,./workflow/... \
   ./...
 go tool cover -func=coverage.out
 go tool cover -html=coverage.out -o coverage.html

@@ -2,18 +2,17 @@ package workflow
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"os"
 	"sync"
 	"testing"
 	"time"
 
-	"github.com/joho/godotenv"
 	"gorm.io/gorm"
 
 	"github.com/hugoschool/area/backend/config"
 	"github.com/hugoschool/area/backend/database"
+	"github.com/hugoschool/area/backend/internal/testdb"
 )
 
 var (
@@ -24,9 +23,6 @@ var (
 
 func workflowTestDB(t *testing.T) *gorm.DB {
 	t.Helper()
-	if err := godotenv.Load("../.env"); err != nil && !errors.Is(err, os.ErrNotExist) {
-		t.Fatalf("load .env: %v", err)
-	}
 	url := os.Getenv("TEST_DATABASE_URL")
 	if url == "" {
 		t.Fatal("TEST_DATABASE_URL not set")
@@ -38,6 +34,7 @@ func workflowTestDB(t *testing.T) *gorm.DB {
 	if replicaDBErr != nil {
 		t.Fatalf("test database: %v", replicaDBErr)
 	}
+	testdb.Track(t, replicaDB)
 	return replicaDB
 }
 

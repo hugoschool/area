@@ -158,7 +158,7 @@ jobs:
       - name: Running the tests
         run: |
           go test -covermode=atomic -coverprofile=coverage.out \
-            -coverpkg=./connectors/...,./database/...,./models/...,./oauth/...,./providers/...,./routes/...,./workflow/... \
+            -coverpkg=./admin/...,./buildinfo/...,./config/...,./connectors/...,./database/...,./identity/...,./models/...,./oauth/...,./oidc/...,./providers/...,./routes/...,./workflow/... \
             ./...
         working-directory: backend
 
@@ -179,4 +179,41 @@ jobs:
             echo '```'
             echo '</details>'
           } >> "$GITHUB_STEP_SUMMARY"
+        working-directory: backend
+
+  data-race:
+    name: Data race
+    if: ${{ github.repository_owner == 'hugoschool' }}
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:18.7@sha256:64c8b0d31e4ab6ea665e8426ea406a94bf52de3c05b3a4a8bf713704eefa9328
+        env:
+          POSTGRES_USER: area
+          POSTGRES_PASSWORD: area
+          POSTGRES_DB: area
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U area -d area"
+          --health-interval 2s
+          --health-timeout 5s
+          --health-retries 20
+          --health-start-period 10s
+    env:
+      TEST_DATABASE_URL: postgres://area:area@localhost:5432/area?sslmode=disable
+    steps:
+      - name: Checkout repo
+        uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Setup Go
+        uses: actions/setup-go@v7.1.0
+        with:
+          go-version: ${{ env.GO_VERSION }}
+          cache-dependency-path: backend/go.sum
+
+      - name: Run the race detector
+        run: go test -race -count=1 ./...
         working-directory: backend
