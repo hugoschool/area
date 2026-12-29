@@ -99,7 +99,7 @@ export default function RunHistory({
         timeStyle: "short",
     });
     const rowClass =
-        "flex w-full items-center justify-between gap-3 py-2 text-left text-sm";
+        "flex w-full flex-wrap items-center justify-between gap-x-3 gap-y-1 py-2 text-left text-sm";
     const selectedClass = (runId: number) =>
         `${rowClass} ${selectedRunId === runId ? "font-medium" : ""}`;
 

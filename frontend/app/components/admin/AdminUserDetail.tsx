@@ -216,22 +216,34 @@ export default function AdminUserDetail() {
                     </p>
                 ) : (
                     <ul className="flex flex-col gap-2 text-sm">
-                        {user.linkedProviders.map((provider) => (
-                            <li
-                                key={`${provider.id}:${provider.providerUserId}`}
-                                className="flex flex-wrap items-center justify-between gap-2"
-                            >
-                                <span className="font-medium">
-                                    {provider.name}
-                                </span>
-                                <span className="font-mono text-xs text-neutral-500">
-                                    {provider.providerUserId}
-                                </span>
-                                <span className="text-xs text-neutral-500">
-                                    {formatDate(provider.linkedAt)}
-                                </span>
-                            </li>
-                        ))}
+                        {user.linkedProviders.map((provider) => {
+                            const label =
+                                provider.id === "github"
+                                    ? provider.username ||
+                                      provider.email ||
+                                      provider.providerUserId
+                                    : provider.id === "google"
+                                      ? provider.email ||
+                                        provider.username ||
+                                        provider.providerUserId
+                                      : provider.providerUserId;
+                            return (
+                                <li
+                                    key={`${provider.id}:${provider.providerUserId}`}
+                                    className="flex flex-wrap items-center justify-between gap-2"
+                                >
+                                    <span className="font-medium">
+                                        {provider.name}
+                                    </span>
+                                    <span className="font-mono text-xs text-neutral-500">
+                                        {label}
+                                    </span>
+                                    <span className="text-xs text-neutral-500">
+                                        {formatDate(provider.linkedAt)}
+                                    </span>
+                                </li>
+                            );
+                        })}
                     </ul>
                 )}
             </section>

@@ -18,6 +18,8 @@ interface LinkedProviderResponse {
     id: string;
     name: string;
     provider_user_id: string;
+    username?: string;
+    email?: string;
 }
 
 interface LinkedProvidersResponse {
@@ -42,6 +44,8 @@ export interface LinkedProvider {
     id: string;
     name: string;
     providerUserId: string;
+    username?: string;
+    email?: string;
 }
 
 export class ProviderError extends Error {
@@ -87,6 +91,8 @@ export async function getLinkedProviders(
         id: provider.id,
         name: provider.name,
         providerUserId: provider.provider_user_id,
+        ...(provider.username ? { username: provider.username } : {}),
+        ...(provider.email ? { email: provider.email } : {}),
     }));
 }
 

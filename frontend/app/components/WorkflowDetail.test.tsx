@@ -118,6 +118,9 @@ describe("WorkflowDetail", () => {
             await screen.findByRole("heading", { name: "Deploy workflow" }),
         ).toBeInTheDocument();
         expect(screen.getByText("Enabled")).toBeInTheDocument();
+        expect(screen.getByText("Created")).toBeInTheDocument();
+        expect(screen.getByText("Last updated")).toBeInTheDocument();
+        expect(screen.getByText("Nodes")).toBeInTheDocument();
         expect(
             screen.getByRole("link", { name: "Edit workflow" }),
         ).toHaveAttribute("href", "/build?id=7");

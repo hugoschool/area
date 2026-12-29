@@ -108,6 +108,44 @@ describe("providers API", () => {
         await expect(getLinkedProviders("token-2")).resolves.toEqual([]);
     });
 
+    it("maps linked provider profile metadata", async () => {
+        server.use(
+            http.get(`${base}/users/me/providers`, () =>
+                HttpResponse.json({
+                    providers: [
+                        {
+                            id: "github",
+                            name: "GitHub",
+                            provider_user_id: "123",
+                            username: "octocat",
+                        },
+                        {
+                            id: "google",
+                            name: "Google",
+                            provider_user_id: "sub-1",
+                            email: "ada@example.com",
+                        },
+                    ],
+                }),
+            ),
+        );
+
+        await expect(getLinkedProviders("token")).resolves.toEqual([
+            {
+                id: "github",
+                name: "GitHub",
+                providerUserId: "123",
+                username: "octocat",
+            },
+            {
+                id: "google",
+                name: "Google",
+                providerUserId: "sub-1",
+                email: "ada@example.com",
+            },
+        ]);
+    });
+
     it("throws ProviderError when linked providers fail", async () => {
         server.use(
             http.get(`${base}/users/me/providers`, () =>

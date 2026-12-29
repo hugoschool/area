@@ -12,10 +12,10 @@ import type { RunDetail, WorkflowRun, WorkflowView } from "~/lib/workflow";
 import RunHistory from "./RunHistory";
 
 const cardClass =
-    "w-full max-w-2xl flex flex-col gap-6 rounded-2xl border border-neutral-200 bg-white p-8 shadow-sm dark:border-neutral-800 dark:bg-neutral-950";
+    "flex w-full flex-col gap-6 rounded-2xl border border-neutral-200 bg-white p-5 shadow-sm dark:border-neutral-800 dark:bg-neutral-950 sm:p-6";
 
 export default function WorkflowDetail() {
-    const { t } = useTranslation();
+    const { t, i18n } = useTranslation();
     const navigate = useNavigate();
     const { id } = useParams();
     const workflowId = Number(id);
@@ -181,12 +181,21 @@ export default function WorkflowDetail() {
         );
     }
 
+    const dateFormat = new Intl.DateTimeFormat(i18n.language || "en", {
+        dateStyle: "medium",
+        timeStyle: "short",
+    });
+    const formatDate = (value: string) =>
+        Number.isNaN(new Date(value).getTime())
+            ? "—"
+            : dateFormat.format(new Date(value));
+
     return (
         <div className={cardClass}>
-            <div className="flex flex-col gap-3">
-                <div className="flex items-start justify-between gap-4">
-                    <div className="flex min-w-0 flex-col gap-1">
-                        <h2 className="truncate text-xl font-semibold">
+            <div className="flex flex-col gap-4">
+                <div className="flex flex-wrap items-start justify-between gap-3">
+                    <div className="flex min-w-0 flex-1 flex-col gap-1">
+                        <h2 className="break-words text-xl font-semibold">
                             {workflow.name.trim() || t("workflows.untitled")}
                         </h2>
                         <p className="text-sm text-neutral-500">
@@ -197,41 +206,64 @@ export default function WorkflowDetail() {
                             )}
                         </p>
                     </div>
-                    <button
-                        type="button"
-                        onClick={() => void handleToggle()}
-                        disabled={savingToggle}
-                        className={`shrink-0 rounded-lg px-3 py-1.5 text-sm font-medium disabled:opacity-50 ${
-                            workflow.enabled
-                                ? "border border-neutral-300 hover:border-red-500 hover:text-red-600 dark:border-neutral-700 dark:hover:border-red-400 dark:hover:text-red-400"
-                                : "bg-neutral-900 text-white hover:bg-neutral-700 dark:bg-white dark:text-neutral-900 dark:hover:bg-neutral-200"
-                        }`}
-                    >
-                        {savingToggle
-                            ? t("workflows.detail.saving")
-                            : t(
-                                  workflow.enabled
-                                      ? "workflows.detail.deactivate"
-                                      : "workflows.detail.activate",
-                              )}
-                    </button>
+                    <div className="flex w-full flex-wrap gap-2 sm:w-auto">
+                        <Link
+                            to={`/build?id=${workflow.id}`}
+                            className="inline-flex min-h-11 flex-1 items-center justify-center rounded-lg bg-neutral-900 px-4 py-2 text-sm font-medium text-white hover:bg-neutral-700 dark:bg-white dark:text-neutral-900 dark:hover:bg-neutral-200 sm:flex-none"
+                        >
+                            {t("workflows.detail.edit")}
+                        </Link>
+                        <button
+                            type="button"
+                            onClick={() => void handleToggle()}
+                            disabled={savingToggle}
+                            className={`inline-flex min-h-11 flex-1 items-center justify-center rounded-lg px-3 py-2 text-sm font-medium disabled:opacity-50 sm:flex-none ${
+                                workflow.enabled
+                                    ? "border border-neutral-300 hover:border-red-500 hover:text-red-600 dark:border-neutral-700 dark:hover:border-red-400 dark:hover:text-red-400"
+                                    : "border border-neutral-300 hover:bg-neutral-100 dark:border-neutral-700 dark:hover:bg-neutral-800"
+                            }`}
+                        >
+                            {savingToggle
+                                ? t("workflows.detail.saving")
+                                : t(
+                                      workflow.enabled
+                                          ? "workflows.detail.deactivate"
+                                          : "workflows.detail.activate",
+                                  )}
+                        </button>
+                    </div>
                 </div>
                 {toggleError && (
                     <p role="alert" className="text-sm text-red-600">
                         {t(toggleError)}
                     </p>
                 )}
-                <div className="flex flex-wrap gap-4 text-sm">
-                    <Link to={`/build?id=${workflow.id}`} className="underline">
-                        {t("workflows.detail.edit")}
-                    </Link>
-                    <Link
-                        to="/profile/workflow"
-                        className="text-neutral-500 underline hover:text-neutral-900 dark:hover:text-white"
-                    >
-                        {t("workflows.detail.back")}
-                    </Link>
-                </div>
+                <dl className="grid gap-3 border-t border-neutral-200 pt-4 text-sm dark:border-neutral-800 sm:grid-cols-3">
+                    <div className="flex flex-col gap-0.5">
+                        <dt className="text-xs text-neutral-500">
+                            {t("workflows.detail.created")}
+                        </dt>
+                        <dd>{formatDate(workflow.createdAt)}</dd>
+                    </div>
+                    <div className="flex flex-col gap-0.5">
+                        <dt className="text-xs text-neutral-500">
+                            {t("workflows.detail.updated")}
+                        </dt>
+                        <dd>{formatDate(workflow.updatedAt)}</dd>
+                    </div>
+                    <div className="flex flex-col gap-0.5">
+                        <dt className="text-xs text-neutral-500">
+                            {t("workflows.detail.nodes")}
+                        </dt>
+                        <dd>{workflow.nodes.length}</dd>
+                    </div>
+                </dl>
+                <Link
+                    to="/profile/workflow"
+                    className="self-start text-sm text-neutral-500 underline underline-offset-4 hover:text-neutral-900 dark:hover:text-white"
+                >
+                    {t("workflows.detail.back")}
+                </Link>
             </div>
 
             <RunHistory

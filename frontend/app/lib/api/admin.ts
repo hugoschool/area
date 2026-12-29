@@ -29,6 +29,8 @@ export interface AdminLinkedProvider {
     id: string;
     name: string;
     providerUserId: string;
+    username?: string;
+    email?: string;
     linkedAt: string;
 }
 
@@ -77,6 +79,8 @@ interface RawAdminLinkedProvider {
     id: string;
     name: string;
     provider_user_id: string;
+    username?: string;
+    email?: string;
     linked_at: string;
 }
 
@@ -123,6 +127,8 @@ function linkedProviderFromApi(
         id: raw.id,
         name: raw.name,
         providerUserId: raw.provider_user_id,
+        ...(raw.username ? { username: raw.username } : {}),
+        ...(raw.email ? { email: raw.email } : {}),
         linkedAt: raw.linked_at,
     };
 }

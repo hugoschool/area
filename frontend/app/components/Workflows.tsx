@@ -6,7 +6,7 @@ import { listWorkflows } from "~/lib/api/workflows";
 import type { WorkflowSummary } from "~/lib/workflow";
 
 const cardClass =
-    "w-full max-w-2xl flex flex-col gap-6 rounded-2xl border border-neutral-200 bg-white p-8 shadow-sm dark:border-neutral-800 dark:bg-neutral-950";
+    "flex w-full flex-col gap-6 rounded-2xl border border-neutral-200 bg-white p-5 shadow-sm dark:border-neutral-800 dark:bg-neutral-950 sm:p-6";
 
 export default function Workflows() {
     const { t, i18n } = useTranslation();
@@ -118,7 +118,7 @@ export default function Workflows() {
             )}
             <Link
                 to="/build"
-                className="rounded-lg bg-neutral-900 py-2 text-center font-medium text-white hover:bg-neutral-700 dark:bg-white dark:text-neutral-900 dark:hover:bg-neutral-200"
+                className="inline-flex min-h-11 items-center justify-center rounded-lg bg-neutral-900 px-3 py-2 text-center font-medium text-white hover:bg-neutral-700 dark:bg-white dark:text-neutral-900 dark:hover:bg-neutral-200"
             >
                 {t("workflows.create")}
             </Link>

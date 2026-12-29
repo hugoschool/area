@@ -135,6 +135,64 @@ describe("Profile", () => {
         expect(screen.queryByText("Basic auth")).not.toBeInTheDocument();
     });
 
+    it("shows GitHub username and Google email instead of account ids", async () => {
+        localStorage.setItem("token", "token-1");
+        server.use(
+            http.get(`${base}/users/me`, () => HttpResponse.json(userResponse)),
+            http.get(`${base}/providers`, () =>
+                HttpResponse.json({
+                    providers: [
+                        {
+                            id: "github",
+                            name: "GitHub",
+                            description: "Code host",
+                            auth: "oauth2",
+                            configured: true,
+                            installable: false,
+                        },
+                        {
+                            id: "google",
+                            name: "Google",
+                            description: "Google account",
+                            auth: "oauth2",
+                            configured: true,
+                            installable: false,
+                        },
+                    ],
+                }),
+            ),
+            http.get(`${base}/users/me/providers`, () =>
+                HttpResponse.json({
+                    providers: [
+                        {
+                            id: "github",
+                            name: "GitHub",
+                            provider_user_id: "123456",
+                            username: "octocat",
+                        },
+                        {
+                            id: "google",
+                            name: "Google",
+                            provider_user_id: "sub-987654",
+                            email: "ada@example.com",
+                        },
+                    ],
+                }),
+            ),
+        );
+
+        renderProfile();
+
+        expect(
+            await screen.findByText("Linked as octocat"),
+        ).toBeInTheDocument();
+        expect(
+            screen.getByText("Linked as ada@example.com"),
+        ).toBeInTheDocument();
+        expect(screen.queryByText(/123456/)).not.toBeInTheDocument();
+        expect(screen.queryByText(/sub-987654/)).not.toBeInTheDocument();
+    });
+
     it("shows a dash for an invalid creation date", async () => {
         localStorage.setItem("token", "token-1");
         server.use(

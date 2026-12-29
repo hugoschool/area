@@ -14,21 +14,36 @@ import {
 import { getCurrentUser, type User, UserError } from "~/lib/api/users";
 
 const cardClass =
-    "w-full max-w-sm flex flex-col gap-6 rounded-2xl border border-neutral-200 bg-white p-8 shadow-sm dark:border-neutral-800 dark:bg-neutral-950";
+    "flex w-full flex-col gap-6 rounded-2xl border border-neutral-200 bg-white p-5 shadow-sm dark:border-neutral-800 dark:bg-neutral-950 sm:p-6";
 
 const linkButtonClass =
-    "shrink-0 rounded-lg bg-neutral-900 px-3 py-1.5 text-xs font-medium text-white hover:bg-neutral-700 disabled:opacity-50 dark:bg-white dark:text-neutral-900 dark:hover:bg-neutral-200";
+    "inline-flex min-h-9 shrink-0 items-center justify-center rounded-lg bg-neutral-900 px-3 py-2 text-xs font-medium text-white hover:bg-neutral-700 disabled:opacity-50 dark:bg-white dark:text-neutral-900 dark:hover:bg-neutral-200";
 
 const unlinkButtonClass =
-    "shrink-0 rounded-lg border border-neutral-300 px-3 py-1.5 text-xs font-medium hover:border-red-500 hover:text-red-600 disabled:opacity-50 dark:border-neutral-700 dark:hover:border-red-400 dark:hover:text-red-400";
+    "inline-flex min-h-9 shrink-0 items-center justify-center rounded-lg border border-neutral-300 px-3 py-2 text-xs font-medium hover:border-red-500 hover:text-red-600 disabled:opacity-50 dark:border-neutral-700 dark:hover:border-red-400 dark:hover:text-red-400";
 
 const installButtonClass =
-    "shrink-0 rounded-lg border border-neutral-300 px-3 py-1.5 text-xs font-medium hover:bg-neutral-100 disabled:opacity-50 dark:border-neutral-700 dark:hover:bg-neutral-800";
+    "inline-flex min-h-9 shrink-0 items-center justify-center rounded-lg border border-neutral-300 px-3 py-2 text-xs font-medium hover:bg-neutral-100 disabled:opacity-50 dark:border-neutral-700 dark:hover:bg-neutral-800";
 
 type PendingProviderAction = {
     providerId: string;
     action: "link" | "unlink" | "install";
 };
+
+function linkedProviderLabel(
+    providerId: string,
+    linked: LinkedProvider,
+): string {
+    const username = linked.username?.trim();
+    const email = linked.email?.trim();
+    if (providerId === "github") {
+        return username || email || linked.providerUserId;
+    }
+    if (providerId === "google") {
+        return email || username || linked.providerUserId;
+    }
+    return linked.providerUserId;
+}
 
 export default function Profile() {
     const { t, i18n } = useTranslation();
@@ -179,14 +194,22 @@ export default function Profile() {
 
     if (error) {
         return (
-            <p role="alert" className="text-sm text-red-600">
-                {t(error)}
-            </p>
+            <div className={cardClass}>
+                <p role="alert" className="text-sm text-red-600">
+                    {t(error)}
+                </p>
+            </div>
         );
     }
 
     if (!user) {
-        return <p className="text-neutral-500">{t("profile.loading")}</p>;
+        return (
+            <div className={cardClass}>
+                <p className="text-sm text-neutral-500">
+                    {t("profile.loading")}
+                </p>
+            </div>
+        );
     }
 
     const memberSince = Number.isNaN(user.createdAt.getTime())
@@ -206,37 +229,68 @@ export default function Profile() {
     );
 
     return (
-        <div className={cardClass}>
-            <div className="flex flex-col items-center gap-3 text-center">
-                <div
-                    aria-hidden="true"
-                    className="flex h-20 w-20 items-center justify-center rounded-full bg-neutral-900 text-3xl font-semibold uppercase text-white dark:bg-white dark:text-neutral-900"
+        <div className="grid gap-6 lg:grid-cols-[minmax(0,1fr)_minmax(0,1.4fr)] lg:items-start">
+            <section
+                className={cardClass}
+                aria-labelledby="profile-account-heading"
+            >
+                <div className="flex flex-col items-center gap-3 text-center">
+                    <div
+                        aria-hidden="true"
+                        className="flex h-16 w-16 items-center justify-center rounded-full bg-neutral-900 text-2xl font-semibold uppercase text-white dark:bg-white dark:text-neutral-900 sm:h-20 sm:w-20 sm:text-3xl"
+                    >
+                        {user.username.charAt(0)}
+                    </div>
+                    <div>
+                        <h2
+                            id="profile-account-heading"
+                            className="text-xl font-semibold"
+                        >
+                            {user.username}
+                        </h2>
+                        <p className="text-sm text-neutral-500">
+                            {t("profile.title")}
+                        </p>
+                    </div>
+                </div>
+                <dl className="flex flex-col gap-3 text-sm">
+                    <div className="flex flex-wrap justify-between gap-x-4 gap-y-1 border-b border-neutral-200 pb-3 dark:border-neutral-800">
+                        <dt className="text-neutral-500">
+                            {t("profile.memberSince")}
+                        </dt>
+                        <dd className="font-medium">{memberSince}</dd>
+                    </div>
+                    <div className="flex flex-wrap justify-between gap-x-4 gap-y-1">
+                        <dt className="text-neutral-500">
+                            {t("profile.accountId")}
+                        </dt>
+                        <dd className="font-mono">#{user.id}</dd>
+                    </div>
+                </dl>
+                {user.role === "admin" && (
+                    <Link
+                        to="/admin"
+                        className="inline-flex min-h-11 items-center justify-center rounded-lg border border-neutral-300 px-3 py-2 text-sm font-medium hover:bg-neutral-100 dark:border-neutral-700 dark:hover:bg-neutral-800"
+                    >
+                        {t("profile.admin")}
+                    </Link>
+                )}
+                <button
+                    type="button"
+                    onClick={handleLogout}
+                    className="inline-flex min-h-11 items-center justify-center rounded-lg bg-neutral-900 px-3 py-2 text-sm font-medium text-white hover:bg-neutral-700 dark:bg-white dark:text-neutral-900 dark:hover:bg-neutral-200"
                 >
-                    {user.username.charAt(0)}
-                </div>
-                <div>
-                    <h2 className="text-xl font-semibold">{user.username}</h2>
-                    <p className="text-sm text-neutral-500">
-                        {t("profile.title")}
-                    </p>
-                </div>
-            </div>
-            <dl className="flex flex-col gap-3 text-sm">
-                <div className="flex justify-between gap-4 border-b border-neutral-200 pb-3 dark:border-neutral-800">
-                    <dt className="text-neutral-500">
-                        {t("profile.memberSince")}
-                    </dt>
-                    <dd className="font-medium">{memberSince}</dd>
-                </div>
-                <div className="flex justify-between gap-4">
-                    <dt className="text-neutral-500">
-                        {t("profile.accountId")}
-                    </dt>
-                    <dd className="font-mono">#{user.id}</dd>
-                </div>
-            </dl>
-            <section className="flex flex-col gap-3 border-t border-neutral-200 pt-6 dark:border-neutral-800">
-                <h3 className="text-sm font-semibold">
+                    {t("profile.logout")}
+                </button>
+            </section>
+            <section
+                className={cardClass}
+                aria-labelledby="profile-providers-heading"
+            >
+                <h3
+                    id="profile-providers-heading"
+                    className="text-sm font-semibold"
+                >
                     {t("profile.providers")}
                 </h3>
                 {providersError ? (
@@ -252,7 +306,7 @@ export default function Profile() {
                         {t("profile.noProviders")}
                     </p>
                 ) : (
-                    <ul className="flex flex-col gap-3">
+                    <ul className="flex flex-col divide-y divide-neutral-200 dark:divide-neutral-800">
                         {providerList.map((provider) => {
                             const linked = linkedByProvider.get(provider.id);
                             const pendingKind =
@@ -267,7 +321,7 @@ export default function Profile() {
                             return (
                                 <li
                                     key={provider.id}
-                                    className="flex items-center gap-3"
+                                    className="flex flex-wrap items-center gap-3 py-3 first:pt-0 last:pb-0 sm:flex-nowrap"
                                 >
                                     <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-neutral-200 bg-neutral-50 text-neutral-900 dark:border-neutral-800 dark:bg-neutral-900 dark:text-white">
                                         <ProviderIcon
@@ -278,16 +332,19 @@ export default function Profile() {
                                         <span className="text-sm font-medium">
                                             {provider.name}
                                         </span>
-                                        <span className="truncate text-xs text-neutral-500">
+                                        <span className="break-words text-xs text-neutral-500">
                                             {linked
                                                 ? t("profile.linkedAs", {
-                                                      id: linked.providerUserId,
+                                                      id: linkedProviderLabel(
+                                                          provider.id,
+                                                          linked,
+                                                      ),
                                                   })
                                                 : provider.description}
                                         </span>
                                     </div>
                                     {canLink || canInstall ? (
-                                        <div className="flex shrink-0 flex-wrap items-center justify-end gap-2">
+                                        <div className="flex w-full shrink-0 flex-wrap items-center justify-end gap-2 sm:w-auto">
                                             {canLink && (
                                                 <button
                                                     type="button"
@@ -370,27 +427,6 @@ export default function Profile() {
                     </p>
                 )}
             </section>
-            <Link
-                to="/profile/workflow"
-                className="rounded-lg border border-neutral-300 py-2 text-center font-medium hover:bg-neutral-100 dark:border-neutral-700 dark:hover:bg-neutral-800"
-            >
-                {t("profile.workflows")}
-            </Link>
-            {user.role === "admin" && (
-                <Link
-                    to="/admin"
-                    className="rounded-lg border border-neutral-300 py-2 text-center font-medium hover:bg-neutral-100 dark:border-neutral-700 dark:hover:bg-neutral-800"
-                >
-                    {t("profile.admin")}
-                </Link>
-            )}
-            <button
-                type="button"
-                onClick={handleLogout}
-                className="rounded-lg bg-neutral-900 py-2 font-medium text-white hover:bg-neutral-700 dark:bg-white dark:text-neutral-900 dark:hover:bg-neutral-200"
-            >
-                {t("profile.logout")}
-            </button>
         </div>
     );
 }
