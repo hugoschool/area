@@ -16,6 +16,7 @@ import (
 
 	"github.com/hugoschool/area/backend/config"
 	"github.com/hugoschool/area/backend/database"
+	"github.com/hugoschool/area/backend/internal/testdb"
 	"github.com/hugoschool/area/backend/models"
 )
 
@@ -30,6 +31,7 @@ func oauthTestDB(t *testing.T) *gorm.DB {
 	if err != nil {
 		t.Fatalf("connect database: %v", err)
 	}
+	testdb.Track(t, db)
 	return db
 }
 

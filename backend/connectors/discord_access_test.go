@@ -17,6 +17,7 @@ import (
 
 	"github.com/hugoschool/area/backend/config"
 	"github.com/hugoschool/area/backend/database"
+	"github.com/hugoschool/area/backend/internal/testdb"
 	"github.com/hugoschool/area/backend/models"
 )
 
@@ -40,6 +41,7 @@ func setupDiscordTestDB(t *testing.T) *gorm.DB {
 	if discordTestDBErr != nil {
 		t.Fatalf("connect test database: %v", discordTestDBErr)
 	}
+	testdb.Track(t, discordTestDB)
 	return discordTestDB
 }
 

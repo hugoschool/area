@@ -14,6 +14,7 @@ import (
 
 	"github.com/hugoschool/area/backend/config"
 	"github.com/hugoschool/area/backend/database"
+	"github.com/hugoschool/area/backend/internal/testdb"
 )
 
 var (
@@ -38,6 +39,7 @@ func workflowTestDB(t *testing.T) *gorm.DB {
 	if replicaDBErr != nil {
 		t.Fatalf("test database: %v", replicaDBErr)
 	}
+	testdb.Track(t, replicaDB)
 	return replicaDB
 }
 

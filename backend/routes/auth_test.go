@@ -21,6 +21,7 @@ import (
 
 	"github.com/hugoschool/area/backend/config"
 	"github.com/hugoschool/area/backend/database"
+	"github.com/hugoschool/area/backend/internal/testdb"
 	"github.com/hugoschool/area/backend/providers"
 	"github.com/hugoschool/area/backend/routes"
 	"github.com/hugoschool/area/backend/workflow"
@@ -58,6 +59,7 @@ func setup(t *testing.T) {
 	if connectErr != nil {
 		t.Fatalf("test database: %v", connectErr)
 	}
+	testdb.Track(t, testDatabase)
 }
 
 func testDB(t *testing.T) *gorm.DB {
