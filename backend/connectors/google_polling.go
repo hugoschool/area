@@ -2,6 +2,8 @@ package connectors
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -30,11 +32,23 @@ const (
 )
 
 type googlePollSubscription struct {
-	UserID          int64
-	AccountID       int64
-	AccountKey      string
-	GmailEnabled    bool
-	CalendarEnabled bool
+	UserID                int64
+	AccountID             int64
+	AccountKey            string
+	CredentialFingerprint string
+	GmailEnabled          bool
+	CalendarEnabled       bool
+}
+
+func (subscription googlePollSubscription) resources() []string {
+	resources := make([]string, 0, 2)
+	if subscription.GmailEnabled {
+		resources = append(resources, googleCursorResourceGmail)
+	}
+	if subscription.CalendarEnabled {
+		resources = append(resources, googleCursorResourceCalendar)
+	}
+	return resources
 }
 
 type googleGmailCursor struct {
@@ -43,8 +57,9 @@ type googleGmailCursor struct {
 }
 
 type googlePollFailure struct {
-	attempts int
-	next     time.Time
+	attempts              int
+	next                  time.Time
+	credentialFingerprint string
 }
 
 type googleEventSource struct {
@@ -113,23 +128,32 @@ func (s *googleEventSource) pollOnce(ctx context.Context, dispatch workflow.Prov
 	if err := s.removeInactiveCursors(ctx, subscriptions); err != nil {
 		return fmt.Errorf("google: cleaning inactive polling cursors: %w", err)
 	}
+	activeStates := make(map[string]struct{})
+	for _, subscription := range subscriptions {
+		accountKey := fmt.Sprintf("%d", subscription.AccountID)
+		for _, resource := range subscription.resources() {
+			activeStates[accountKey+":"+resource] = struct{}{}
+		}
+	}
+	for stateKey := range failures {
+		if _, ok := activeStates[stateKey]; !ok {
+			delete(failures, stateKey)
+		}
+	}
 	now := time.Now()
 	for _, subscription := range subscriptions {
 		if ctx.Err() != nil {
 			return ctx.Err()
 		}
 		accountKey := fmt.Sprintf("%d", subscription.AccountID)
-		resources := make([]string, 0, 2)
-		if subscription.GmailEnabled {
-			resources = append(resources, googleCursorResourceGmail)
-		}
-		if subscription.CalendarEnabled {
-			resources = append(resources, googleCursorResourceCalendar)
-		}
-		for _, resource := range resources {
+		for _, resource := range subscription.resources() {
 			stateKey := accountKey + ":" + resource
-			if state, ok := failures[stateKey]; ok && now.Before(state.next) {
-				continue
+			if state, ok := failures[stateKey]; ok {
+				if state.credentialFingerprint != subscription.CredentialFingerprint {
+					delete(failures, stateKey)
+				} else if now.Before(state.next) {
+					continue
+				}
 			}
 			var pollErr error
 			for attempt := 0; attempt < 2; attempt++ {
@@ -174,7 +198,11 @@ func (s *googleEventSource) pollOnce(ctx context.Context, dispatch workflow.Prov
 			} else if delay > googleMaxBackoff {
 				delay = googleMaxBackoff
 			}
-			failures[stateKey] = googlePollFailure{attempts: previous.attempts + 1, next: time.Now().Add(delay)}
+			failures[stateKey] = googlePollFailure{
+				attempts:              previous.attempts + 1,
+				next:                  time.Now().Add(delay),
+				credentialFingerprint: subscription.CredentialFingerprint,
+			}
 			if permanent {
 				logf("google: account %d requires relinking for %s; polling paused (retry in %s): %s", subscription.AccountID, resource, delay, googleSafeText(pollErr.Error(), 240))
 			} else {
@@ -190,6 +218,8 @@ func (s *googleEventSource) activeSubscriptions(ctx context.Context) ([]googlePo
 		UserID         int64
 		AccountID      int64
 		ProviderUserID string
+		AccessToken    string
+		RefreshToken   string
 		Action         string
 	}
 	err := s.runtime.db.WithContext(ctx).
@@ -201,7 +231,7 @@ func (s *googleEventSource) activeSubscriptions(ctx context.Context) ([]googlePo
 			true, workflow.KindAction, googleService,
 			[]string{googleActionEmailReceived, googleActionEventCreated}).
 		Where("NOT EXISTS (SELECT 1 FROM disabled_services ds WHERE ds.service = ?)", googleService).
-		Select("w.user_id, a.id AS account_id, a.provider_user_id, n.name AS action").
+		Select("w.user_id, a.id AS account_id, a.provider_user_id, a.access_token, a.refresh_token, n.name AS action").
 		Scan(&rows).Error
 	if err != nil {
 		return nil, err
@@ -215,9 +245,10 @@ func (s *googleEventSource) activeSubscriptions(ctx context.Context) ([]googlePo
 				key = fmt.Sprintf("%d", row.AccountID)
 			}
 			subscription = &googlePollSubscription{
-				UserID:     row.UserID,
-				AccountID:  row.AccountID,
-				AccountKey: key,
+				UserID:                row.UserID,
+				AccountID:             row.AccountID,
+				AccountKey:            key,
+				CredentialFingerprint: googleCredentialFingerprint(row.AccessToken, row.RefreshToken),
 			}
 			byAccount[row.AccountID] = subscription
 		}
@@ -262,6 +293,11 @@ func (s *googleEventSource) removeInactiveCursors(ctx context.Context, subscript
 		}
 	}
 	return nil
+}
+
+func googleCredentialFingerprint(accessToken, refreshToken string) string {
+	sum := sha256.Sum256([]byte(accessToken + "\x00" + refreshToken))
+	return hex.EncodeToString(sum[:16])
 }
 
 func googlePermanentPollFailure(err error) bool {
