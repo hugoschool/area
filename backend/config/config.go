@@ -175,7 +175,7 @@ func envDuration(lookup func(string) string, name string, fallback time.Duration
 	}
 	value, err := time.ParseDuration(raw)
 	if err != nil || value <= 0 {
-		log.Printf("database: invalid %s=%q, using %s", name, raw, fallback)
+		log.Printf("config: invalid %s=%q, using %s", name, raw, fallback)
 		return fallback
 	}
 	return value
