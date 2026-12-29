@@ -29,7 +29,7 @@ func TestOAuthHandlerErrorBranchesExtra(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 	token, userID := registerLocalUser(t)
 	tokenServer := oauthTokenServer(t)
-	handler := newOAuthTestHandler(t, tokenServer.URL+"/token", &fakeFetcher{profile: oauth.Profile{ID: "gh-extra", Username: "octo"}})
+	handler := newOAuthTestHandler(t, tokenServer.URL+"/token", &fakeFetcher{profile: oauth.Profile{ID: testUsername(t), Username: testUsername(t)}})
 	router := newOAuthTestRouter(handler)
 
 	// Unsupported providers.

@@ -436,7 +436,7 @@ func TestAuthLoginGoogle(t *testing.T) {
 	tokenServer := oauthTokenServer(t)
 	providerUserID := testUsername(t)
 	handler := newAuthTestHandler(t, tokenServer.URL+"/token", &fakeFetcher{
-		profile: oauth.Profile{ID: providerUserID, Username: "google-user", Email: "g@example.com"},
+		profile: oauth.Profile{ID: providerUserID, Username: testUsername(t), Email: "g@example.com"},
 	})
 	router := newAuthTestRouter(handler)
 
@@ -648,7 +648,7 @@ func TestAuthLoginExpiredCode(t *testing.T) {
 	setup(t)
 	gin.SetMode(gin.TestMode)
 	tokenServer := oauthTokenServer(t)
-	handler := newAuthTestHandler(t, tokenServer.URL+"/token", &fakeFetcher{profile: oauth.Profile{ID: testUsername(t), Username: "expired"}})
+	handler := newAuthTestHandler(t, tokenServer.URL+"/token", &fakeFetcher{profile: oauth.Profile{ID: testUsername(t), Username: testUsername(t)}})
 	router := newAuthTestRouter(handler)
 
 	_, state, cookie, _ := authStart(t, router, "github")
@@ -1121,7 +1121,7 @@ func TestAuthGoogleReloginPreservesRefreshToken(t *testing.T) {
 	t.Cleanup(tokenServer.Close)
 
 	handler := newAuthTestHandler(t, tokenServer.URL+"/token", &fakeFetcher{
-		profile: oauth.Profile{ID: providerUserID, Username: "google-relogin"},
+		profile: oauth.Profile{ID: providerUserID, Username: testUsername(t)},
 	})
 	router := newAuthTestRouter(handler)
 	login := func() int64 {
@@ -1183,7 +1183,7 @@ func TestAuthUnlinkKeepsIdentityAndRelinksOnNextLogin(t *testing.T) {
 	tokenServer := oauthTokenServer(t)
 	providerUserID := testUsername(t)
 	handler := newAuthTestHandler(t, tokenServer.URL+"/token", &fakeFetcher{
-		profile: oauth.Profile{ID: providerUserID, Username: "relink"},
+		profile: oauth.Profile{ID: providerUserID, Username: testUsername(t)},
 	})
 	router := newAuthTestRouter(handler)
 	login := func() (int64, string) {

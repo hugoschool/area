@@ -703,6 +703,7 @@ func discordTestRegistry(tokenURL string) *providers.Registry {
 
 func discordProfileServer(t *testing.T, profileID string) *httptest.Server {
 	t.Helper()
+	username := testUsername(t)
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path != "/users/@me" {
 			http.NotFound(w, r)
@@ -712,7 +713,7 @@ func discordProfileServer(t *testing.T, profileID string) *httptest.Server {
 			t.Errorf("profile Authorization = %q", got)
 		}
 		w.Header().Set("Content-Type", "application/json")
-		_, _ = fmt.Fprintf(w, `{"id":%q,"username":"discord-user","email":"discord@example.com"}`, profileID)
+		_, _ = fmt.Fprintf(w, `{"id":%q,"username":%q,"email":"discord@example.com"}`, profileID, username)
 	}))
 	t.Cleanup(server.Close)
 	return server
