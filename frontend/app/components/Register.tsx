@@ -41,7 +41,7 @@ export default function Register() {
         <div className="w-full max-w-sm flex flex-col gap-4">
             <form
                 onSubmit={handleSubmit}
-                className="w-full max-w-sm flex flex-col gap-4 rounded-2xl border border-neutral-200 bg-white p-8 shadow-sm dark:border-neutral-800 dark:bg-neutral-950"
+                className="w-full max-w-sm flex flex-col gap-4 rounded-2xl border border-neutral-200 bg-white p-6 shadow-sm dark:border-neutral-800 dark:bg-neutral-950 sm:p-8"
             >
                 <h2 className="text-xl font-semibold">{t("register.title")}</h2>
                 <label className="flex flex-col gap-1 text-sm">

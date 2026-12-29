@@ -41,7 +41,7 @@ export default function ExternalAuthProviders() {
                 <a
                     key={provider.id}
                     href={authLoginUrl(provider.id)}
-                    className="rounded-lg border border-neutral-300 py-2 text-center text-sm font-medium hover:bg-neutral-100 dark:border-neutral-700 dark:hover:bg-neutral-900"
+                    className="inline-flex min-h-11 items-center justify-center rounded-lg border border-neutral-300 px-3 py-2 text-center text-sm font-medium hover:bg-neutral-100 dark:border-neutral-700 dark:hover:bg-neutral-900"
                 >
                     {t("auth.continueWith", { provider: provider.name })}
                 </a>
