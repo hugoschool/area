@@ -16,14 +16,29 @@ import (
 // session advisory lock so they do not run concurrently against the same DB.
 const advisoryLockKey int64 = 0x41524541
 
-// Main serializes test packages that share the database.
-func Main(m *testing.M, envPath string) int {
-	if envPath != "" {
-		_ = godotenv.Load(envPath)
+func databaseURL() string {
+	if url := strings.TrimSpace(os.Getenv("TEST_DATABASE_URL")); url != "" {
+		return url
 	}
-	url := strings.TrimSpace(os.Getenv("TEST_DATABASE_URL"))
+	env, err := godotenv.Read("../.env")
+	if err != nil {
+		return ""
+	}
+	return strings.TrimSpace(env["TEST_DATABASE_URL"])
+}
+
+// Main loads TEST_DATABASE_URL from backend/.env and serializes test packages
+// that share the database. Only that variable is loaded so a local .env cannot
+// leak unrelated settings (such as real provider tokens) into tests. Test
+// binaries run from their package directory, so ../.env is backend/.env for
+// every package that uses this helper.
+func Main(m *testing.M) int {
+	url := databaseURL()
 	if url == "" {
 		return m.Run()
+	}
+	if strings.TrimSpace(os.Getenv("TEST_DATABASE_URL")) == "" {
+		_ = os.Setenv("TEST_DATABASE_URL", url)
 	}
 
 	db, err := sql.Open("postgres", url)
