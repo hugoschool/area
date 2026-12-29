@@ -78,7 +78,10 @@ export default function CatalogPanel({
     }
 
     return (
-        <aside className="flex w-64 flex-col gap-4 overflow-y-auto border-r border-neutral-300 bg-white p-3 text-sm dark:border-neutral-700 dark:bg-neutral-950">
+        <aside
+            id="editor-catalog"
+            className="flex max-h-64 w-full shrink-0 flex-col gap-4 overflow-y-auto border-b border-neutral-300 bg-white p-3 text-sm dark:border-neutral-700 dark:bg-neutral-950 lg:max-h-none lg:min-h-0 lg:w-64 lg:border-b-0 lg:border-r"
+        >
             <div className="flex items-center justify-between">
                 <h2 className="font-medium">{t("build.catalog.title")}</h2>
                 <button

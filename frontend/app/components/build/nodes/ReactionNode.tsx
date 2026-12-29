@@ -2,6 +2,7 @@ import { Handle, type NodeProps, Position } from "@xyflow/react";
 import { useTranslation } from "react-i18next";
 import { capabilityNameKey, serviceNameKey } from "~/lib/catalog";
 import type { FlowNode } from "~/lib/workflow";
+import NodeOutputs from "./NodeOutputs";
 
 export default function ReactionNode({ data, selected }: NodeProps<FlowNode>) {
     const { t } = useTranslation();
@@ -22,6 +23,7 @@ export default function ReactionNode({ data, selected }: NodeProps<FlowNode>) {
         >
             <div className="text-xs text-neutral-500">{service}</div>
             <div>{label}</div>
+            <NodeOutputs capability={data.capability} />
             <Handle
                 type="target"
                 position={Position.Left}

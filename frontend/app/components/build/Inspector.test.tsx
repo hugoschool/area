@@ -2,6 +2,7 @@ import { fireEvent, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import type { FlowNode } from "~/lib/workflow";
 import {
+    emailTriggerCapability,
     richReactionCapability,
     simpleReactionCapability,
 } from "~/test/fixtures";
@@ -177,6 +178,52 @@ describe("Inspector", () => {
 
         fireEvent.change(retries, { target: { value: "" } });
         expect(onParamChange).toHaveBeenLastCalledWith("retries", null);
+    });
+
+    it("lists node outputs and explains how to reference them", async () => {
+        const user = userEvent.setup();
+        const writeText = vi.fn().mockResolvedValue(undefined);
+        Object.defineProperty(navigator, "clipboard", {
+            configurable: true,
+            value: { writeText },
+        });
+        const selected = selectedNode();
+        selected.id = "trigger";
+        selected.data.capability = emailTriggerCapability;
+        selected.data.params = {};
+        render(
+            <Inspector
+                name=""
+                enabled
+                selected={selected}
+                onNameChange={vi.fn()}
+                onEnabledChange={vi.fn()}
+                onParamChange={vi.fn()}
+                onRemove={vi.fn()}
+            />,
+        );
+
+        expect(
+            screen.getByRole("heading", { name: "Outputs" }),
+        ).toBeInTheDocument();
+        expect(screen.getByText("subject")).toBeInTheDocument();
+        expect(screen.getByText("Decoded subject.")).toBeInTheDocument();
+        expect(
+            screen.getByRole("heading", { name: "How to use outputs" }),
+        ).toBeInTheDocument();
+        expect(screen.getAllByText("{{trigger.subject}}")).toHaveLength(2);
+
+        await user.click(
+            screen.getByRole("button", {
+                name: "Copy reference for trigger.subject",
+            }),
+        );
+        expect(writeText).toHaveBeenCalledWith("{{trigger.subject}}");
+        expect(
+            screen.getByRole("button", {
+                name: "Copy reference for trigger.subject",
+            }),
+        ).toHaveTextContent("Copied");
     });
 
     it("renders select options and empty number bounds", () => {

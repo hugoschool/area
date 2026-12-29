@@ -18,6 +18,36 @@ export const actionCapability: CatalogCapability = {
     ],
 };
 
+export const emailTriggerCapability: CatalogCapability = {
+    kind: "action",
+    service: "google",
+    name: "email_received",
+    displayName: "Email received",
+    description: "Starts when a new email arrives.",
+    trigger: "event",
+    params: [],
+    publishes: [
+        {
+            key: "subject",
+            label: "Subject",
+            type: "string",
+            description: "Decoded subject.",
+        },
+        {
+            key: "from",
+            label: "From",
+            type: "string",
+            description: "Sender header.",
+        },
+        {
+            key: "message",
+            label: "Message",
+            type: "object",
+            description: "Normalized email object.",
+        },
+    ],
+};
+
 export const timerCapability: CatalogCapability = {
     kind: "action",
     service: "timer",

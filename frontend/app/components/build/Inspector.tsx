@@ -20,7 +20,130 @@ interface InspectorProps {
 }
 
 const fieldClass =
-    "w-full border border-neutral-300 bg-transparent px-2 py-1 dark:border-neutral-700";
+    "w-full rounded-md border border-neutral-300 bg-transparent px-2 py-1.5 dark:border-neutral-700";
+
+function OutputsGuide() {
+    const { t } = useTranslation();
+
+    return (
+        <section
+            aria-labelledby="outputs-guide-heading"
+            className="rounded-lg bg-neutral-50 p-3 text-xs dark:bg-neutral-900"
+        >
+            <h3 id="outputs-guide-heading" className="font-medium">
+                {t("build.outputs.guideTitle")}
+            </h3>
+            <p className="mt-1 text-neutral-500">{t("build.outputs.guide")}</p>
+            <p className="mt-2 flex flex-wrap items-center gap-1.5 text-neutral-500">
+                {t("build.outputs.example")}
+                <code className="rounded bg-white px-1.5 py-0.5 font-mono text-[10px] text-neutral-800 dark:bg-neutral-800 dark:text-neutral-100">
+                    {"{{trigger.subject}}"}
+                </code>
+            </p>
+            <p className="mt-1 text-neutral-500">
+                {t("build.outputs.conditionHint")}
+            </p>
+        </section>
+    );
+}
+
+function OutputsSection({
+    refName,
+    capability,
+}: {
+    refName: string;
+    capability: CatalogCapability;
+}) {
+    const { t } = useTranslation();
+    const [copiedKey, setCopiedKey] = useState<string | null>(null);
+
+    async function copyReference(key: string) {
+        if (!navigator.clipboard?.writeText) {
+            return;
+        }
+        const reference = `{{${refName}.${key}}}`;
+        try {
+            await navigator.clipboard.writeText(reference);
+            setCopiedKey(key);
+            window.setTimeout(() => {
+                setCopiedKey((current) => (current === key ? null : current));
+            }, 1500);
+        } catch {
+            // Clipboard access can be denied; the reference stays selectable.
+        }
+    }
+
+    return (
+        <section
+            aria-labelledby="inspector-outputs-heading"
+            className="flex flex-col gap-2 border-t border-neutral-200 pt-3 dark:border-neutral-800"
+        >
+            <h3 id="inspector-outputs-heading" className="font-medium">
+                {t("build.outputs.title")}
+            </h3>
+            {capability.publishes.length === 0 ? (
+                <p className="text-neutral-500">{t("build.outputs.none")}</p>
+            ) : (
+                <ul className="flex flex-col gap-2">
+                    {capability.publishes.map((publish) => {
+                        const reference = `{{${refName}.${publish.key}}}`;
+                        const copied = copiedKey === publish.key;
+                        const typeLabel = t(
+                            `build.outputs.types.${publish.type}`,
+                            { defaultValue: publish.type },
+                        );
+                        return (
+                            <li
+                                key={publish.key}
+                                className="flex items-start justify-between gap-2 rounded-lg border border-neutral-200 p-2 dark:border-neutral-800"
+                            >
+                                <div className="flex min-w-0 flex-col gap-0.5">
+                                    <div className="flex flex-wrap items-center gap-1.5">
+                                        <code className="text-xs font-semibold">
+                                            {publish.key}
+                                        </code>
+                                        <span className="rounded bg-neutral-100 px-1.5 py-0.5 text-[10px] text-neutral-600 dark:bg-neutral-800 dark:text-neutral-300">
+                                            {typeLabel}
+                                        </span>
+                                        {publish.label &&
+                                            publish.label !== publish.key && (
+                                                <span className="text-[10px] text-neutral-500">
+                                                    {publish.label}
+                                                </span>
+                                            )}
+                                    </div>
+                                    {publish.description && (
+                                        <p className="text-xs text-neutral-500">
+                                            {publish.description}
+                                        </p>
+                                    )}
+                                    <code className="break-all text-[10px] text-neutral-500">
+                                        {reference}
+                                    </code>
+                                </div>
+                                <button
+                                    type="button"
+                                    onClick={() =>
+                                        void copyReference(publish.key)
+                                    }
+                                    aria-label={t("build.outputs.copy", {
+                                        key: `${refName}.${publish.key}`,
+                                    })}
+                                    className="shrink-0 rounded-md border border-neutral-300 px-2 py-1 text-[10px] font-medium hover:bg-neutral-100 dark:border-neutral-700 dark:hover:bg-neutral-800"
+                                >
+                                    {copied
+                                        ? t("build.outputs.copied")
+                                        : t("build.outputs.copyShort")}
+                                </button>
+                            </li>
+                        );
+                    })}
+                </ul>
+            )}
+            <OutputsGuide />
+        </section>
+    );
+}
 
 function JsonParamField({
     id,
@@ -232,7 +355,7 @@ export default function Inspector({
 
     if (!selected) {
         return (
-            <div className="flex flex-col gap-3 p-3 text-sm">
+            <div className="flex flex-col gap-3 p-3 text-sm sm:p-4">
                 <h2 className="font-medium">{t("build.inspector.settings")}</h2>
                 <label htmlFor="workflow-name" className="flex flex-col gap-1">
                     {t("build.inspector.name")}
@@ -257,6 +380,7 @@ export default function Inspector({
                 <p className="text-neutral-500">
                     {t("build.inspector.noSelection")}
                 </p>
+                <OutputsGuide />
             </div>
         );
     }
@@ -271,10 +395,10 @@ export default function Inspector({
     });
 
     return (
-        <div className="flex flex-col gap-3 p-3 text-sm">
+        <div className="flex flex-col gap-3 p-3 text-sm sm:p-4">
             <div className="flex items-start justify-between gap-2">
-                <div>
-                    <h2 className="font-medium">{title}</h2>
+                <div className="min-w-0">
+                    <h2 className="break-words font-medium">{title}</h2>
                     <p className="text-xs text-neutral-500">
                         {kindLabel} · {capability.service}/{capability.name}
                     </p>
@@ -285,7 +409,7 @@ export default function Inspector({
                 <button
                     type="button"
                     onClick={onRemove}
-                    className="text-neutral-500 hover:text-neutral-900 dark:hover:text-white"
+                    className="shrink-0 text-neutral-500 hover:text-neutral-900 dark:hover:text-white"
                 >
                     {t("build.inspector.remove")}
                 </button>
@@ -304,6 +428,7 @@ export default function Inspector({
                     onChange={(value) => onParamChange(param.key, value)}
                 />
             ))}
+            <OutputsSection refName={selected.id} capability={capability} />
         </div>
     );
 }

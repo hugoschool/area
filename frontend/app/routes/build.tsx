@@ -58,7 +58,9 @@ export default function Build() {
     const [catalogRetry, setCatalogRetry] = useState(0);
     const [initial, setInitial] = useState<DraftWorkflow | null>(null);
     const [loadFailed, setLoadFailed] = useState(false);
-    const [catalogOpen, setCatalogOpen] = useState(true);
+    const [catalogOpen, setCatalogOpen] = useState(
+        () => typeof window === "undefined" || window.innerWidth >= 1024,
+    );
     const [status, setStatus] = useState<SaveStatus>(null);
     const [webhookUrl, setWebhookUrl] = useState<string | null>(null);
     const [workspaceKey, setWorkspaceKey] = useState(0);
@@ -301,11 +303,11 @@ function BuildWorkspace({
         trigger?.service === "webhook";
 
     return (
-        <div className="flex h-screen flex-col bg-white dark:bg-neutral-900">
-            <header className="flex items-center gap-3 border-b border-neutral-300 px-3 py-2 text-sm dark:border-neutral-700">
+        <div className="flex min-h-dvh flex-col bg-white dark:bg-neutral-900 lg:h-screen lg:overflow-hidden">
+            <header className="flex flex-wrap items-center gap-2 border-b border-neutral-300 px-3 py-2 text-sm dark:border-neutral-700">
                 <Link
                     to="/"
-                    className="text-neutral-500 hover:text-neutral-900 dark:hover:text-white"
+                    className="py-1 text-neutral-500 hover:text-neutral-900 dark:hover:text-white"
                 >
                     {t("build.back")}
                 </Link>
@@ -315,45 +317,54 @@ function BuildWorkspace({
                     onChange={(event) => editor.setName(event.target.value)}
                     placeholder={t("build.untitled")}
                     aria-label={t("build.inspector.name")}
-                    className="min-w-0 flex-1 border border-neutral-300 bg-transparent px-2 py-1 dark:border-neutral-700"
+                    className="min-w-0 flex-1 basis-40 rounded-md border border-neutral-300 bg-transparent px-2 py-1.5 dark:border-neutral-700"
                 />
-                {status === "saved" && (
-                    <span className="text-neutral-500">{t("build.saved")}</span>
-                )}
-                {status === "failed" && (
-                    <span className="text-red-600 dark:text-red-400">
-                        {t("build.saveFailed")}
-                    </span>
-                )}
-                <button
-                    type="button"
-                    onClick={handleNewWorkflow}
-                    className="border border-neutral-300 px-2 py-1 dark:border-neutral-700"
-                >
-                    {t("build.newWorkflow")}
-                </button>
-                <WorkflowPicker
-                    key={listVersion}
-                    currentId={editor.draft.id}
-                    dirty={editor.dirty}
-                />
-                <button
-                    type="button"
-                    onClick={() => setCatalogOpen(!catalogOpen)}
-                    className="border border-neutral-300 px-2 py-1 dark:border-neutral-700"
-                >
-                    {t("build.catalog.title")}
-                </button>
-                <button
-                    type="button"
-                    onClick={() => void handleSave()}
-                    disabled={editor.hasErrors || saving}
-                    className="border border-neutral-300 px-2 py-1 disabled:opacity-40 dark:border-neutral-700"
-                >
-                    {t("build.save")}
-                </button>
+                <div className="flex flex-wrap items-center gap-2">
+                    {status === "saved" && (
+                        <span role="status" className="text-neutral-500">
+                            {t("build.saved")}
+                        </span>
+                    )}
+                    {status === "failed" && (
+                        <span
+                            role="alert"
+                            className="text-red-600 dark:text-red-400"
+                        >
+                            {t("build.saveFailed")}
+                        </span>
+                    )}
+                    <button
+                        type="button"
+                        onClick={handleNewWorkflow}
+                        className="rounded-md border border-neutral-300 px-2.5 py-1.5 dark:border-neutral-700"
+                    >
+                        {t("build.newWorkflow")}
+                    </button>
+                    <WorkflowPicker
+                        key={listVersion}
+                        currentId={editor.draft.id}
+                        dirty={editor.dirty}
+                    />
+                    <button
+                        type="button"
+                        onClick={() => setCatalogOpen(!catalogOpen)}
+                        aria-expanded={catalogOpen}
+                        aria-controls="editor-catalog"
+                        className="rounded-md border border-neutral-300 px-2.5 py-1.5 dark:border-neutral-700"
+                    >
+                        {t("build.catalog.title")}
+                    </button>
+                    <button
+                        type="button"
+                        onClick={() => void handleSave()}
+                        disabled={editor.hasErrors || saving}
+                        className="rounded-md border border-neutral-300 px-2.5 py-1.5 font-medium disabled:opacity-40 dark:border-neutral-700"
+                    >
+                        {t("build.save")}
+                    </button>
+                </div>
             </header>
-            <div className="flex min-h-0 flex-1">
+            <div className="flex min-h-0 flex-1 flex-col lg:flex-row">
                 {catalogOpen && (
                     <CatalogPanel
                         index={index}
@@ -363,7 +374,7 @@ function BuildWorkspace({
                         onClose={() => setCatalogOpen(false)}
                     />
                 )}
-                <main className="min-w-0 flex-1">
+                <main className="h-[55vh] min-h-72 min-w-0 flex-1 lg:h-auto lg:min-h-0">
                     <WorkflowCanvas
                         nodes={editor.nodes}
                         edges={editor.edges}
@@ -375,7 +386,7 @@ function BuildWorkspace({
                         onAddNode={editor.addNode}
                     />
                 </main>
-                <aside className="flex w-80 flex-col border-l border-neutral-300 dark:border-neutral-700">
+                <aside className="flex w-full shrink-0 flex-col border-t border-neutral-300 dark:border-neutral-700 lg:h-full lg:w-80 lg:border-l lg:border-t-0">
                     <div className="min-h-0 flex-1 overflow-y-auto">
                         <Inspector
                             name={editor.draft.name}

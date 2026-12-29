@@ -26,7 +26,7 @@ export default function ValidationBar({
     ).length;
 
     return (
-        <div className="flex flex-col gap-1 border-t border-neutral-300 bg-white px-3 py-2 text-sm text-neutral-500 dark:border-neutral-700 dark:bg-neutral-950">
+        <div className="flex max-h-40 flex-col gap-1 overflow-y-auto border-t border-neutral-300 bg-white px-3 py-2 text-xs text-neutral-500 dark:border-neutral-700 dark:bg-neutral-950 sm:text-sm">
             <span>
                 {t("build.validation.triggers", { count: triggerCount })}
                 {" · "}

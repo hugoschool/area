@@ -41,6 +41,7 @@ describe("workflow node components", () => {
 
         expect(screen.getByText("Webhook")).toBeInTheDocument();
         expect(screen.getByText("Incoming webhook")).toBeInTheDocument();
+        expect(screen.getByText("Outputs: payload, title")).toBeInTheDocument();
         const handles = screen.getAllByTestId("handle");
         expect(handles).toHaveLength(1);
         expect(handles[0]).toHaveAttribute("data-handle-type", "source");

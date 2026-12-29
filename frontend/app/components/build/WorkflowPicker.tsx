@@ -63,7 +63,7 @@ export default function WorkflowPicker({
                 onChange={handleChange}
                 disabled={empty}
                 aria-label={t("build.resume.label")}
-                className="max-w-56 border border-neutral-300 bg-transparent px-2 py-1 disabled:opacity-40 dark:border-neutral-700"
+                className="max-w-full border border-neutral-300 bg-transparent px-2 py-1.5 disabled:opacity-40 dark:border-neutral-700 sm:max-w-56"
             >
                 <option value="">
                     {empty
